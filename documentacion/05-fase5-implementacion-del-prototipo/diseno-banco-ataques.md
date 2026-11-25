@@ -93,15 +93,22 @@ En `casos.py` y `demo.py`:
 Cada servicio recibe un ataque con firma; su regla de Wazuh lo mapea a una familia **existente**. Tabla
 propuesta (el builder/usuario confirma el mapeo):
 
-| Servicio (puerto) | Ataque | Señal (log) | Grupo regla | Familia MDR | Respuesta |
+Reparto decidido (25/11): **SWIFT y HSM se CONTIENEN** (acceso externo no autorizado al servicio crítico →
+bloquear la IP; necesitan decoder propio que saque el `srcip`); **Oracle, middleware y ATM se ENRUTAN** a
+appsec (son exploits de aplicación; basta `program_name`, sin IP en la alerta). Web y API siguen como hoy.
+
+| Servicio (puerto) | Ataque | Señal (log) | Decoder srcip | Familia MDR | Respuesta |
 |---|---|---|---|---|---|
-| web-banking 443/80 | exploits web (ya hay 4) | web-accesslog | attack | explotacion_conocida | enrutada a appsec |
-| api-movil 443 | abuso de API (ruta/token) | web-accesslog | attack | explotacion_conocida | enrutada |
-| atm 8080 | exploit web contra el cajero | web-accesslog | attack | explotacion_conocida | enrutada |
-| middleware 8443 | SSRF / deserialización | web-accesslog | attack | explotacion_conocida | enrutada |
-| core-db 1521 | SQL injection / TNS probe | `ossec-db` | attack | explotacion_conocida | enrutada |
-| swift-alliance 48002 | mensaje SWIFT fraudulento | `ossec-swift` | attack | explotacion_conocida | enrutada |
-| hsm 9000 | operación de clave no autorizada | `ossec-hsm` | attack | explotacion_conocida | enrutada |
+| web-banking 443/80 | exploits web (ya hay 4) | web-accesslog | (ya) | explotacion_conocida | enrutada a appsec |
+| api-movil 443 | abuso de API (ruta/token) | web-accesslog | (ya) | explotacion_conocida | enrutada |
+| atm 8080 | exploit web contra el cajero | web-accesslog | (ya) | explotacion_conocida | enrutada |
+| middleware 8443 | SSRF / deserialización | web-accesslog | (ya) | explotacion_conocida | enrutada |
+| core-db 1521 | SQL injection / TNS probe | `ossec-db` | no (sin IP) | explotacion_conocida | enrutada |
+| **swift-alliance 48002** | **conexión no autorizada a la pasarela** | `ossec-swift` | **sí (nuevo)** | **servicio_expuesto** | **BLOQUEAR_IP** |
+| **hsm 9000** | **acceso no autorizado al módulo** | `ossec-hsm` | **sí (nuevo)** | **servicio_expuesto** | **BLOQUEAR_IP** |
+
+Además, recon y fuerza bruta (SSH) se lanzan contra TODOS los nodos (contención real), así que cada equipo
+tiene al menos un ataque que el MDR bloquea, con o sin su ataque de servicio.
 
 - Además, **todo** nodo acepta fuerza bruta y recon por SSH (contención real, BLOQUEAR_IP), que ya existen
   y se extienden a todos los objetivos.
