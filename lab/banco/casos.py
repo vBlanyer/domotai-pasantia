@@ -282,3 +282,47 @@ CASOS = [
      "perfil_sintetico": {"activos": {"a": {"depende_de": ["b"]}, "b": {"depende_de": ["a"]}}},
      "esperado": {"termina": True}},
 ]
+
+
+# --- Ataques POR SERVICIO (frente 3 del diseño banco-ataques) -----------------------------------
+# Cada servicio del banco recibe un ataque con firma propia. El ataque escribe en el auth.log del
+# DESTINO la línea que un IDS/monitor del servicio levantaría (mismo patrón que exfil/malware), con el
+# `src=<ip>` del atacante cuando la respuesta es contener. Su regla de Wazuh (grupo) decide la familia:
+#   - Oracle 1521 (SQLi): grupo `attack` -> explotacion_conocida -> ENRUTADA a appsec (no bloquea).
+#   - SWIFT 48002 / HSM 9000: grupo `recon` -> reconocimiento -> BLOQUEAR_IP (contiene). Decoder saca srcip.
+# No se toca el motor: `servicio_expuesto` solo lo alcanza telnet, así que los contenidos van a recon.
+_AUTH_LOG = "/var/log/banco/auth.log"
+
+
+def _ataque_db(destino_ip, src_ip, puerto=1521):
+    linea = f"ossec-db[1600]: sql injection attempt on {puerto}: \"' OR '1'='1\" src={src_ip}"
+    return f"echo \"{linea}\" >> {_AUTH_LOG}"
+
+
+def _ataque_swift(destino_ip, src_ip, puerto=48002):
+    linea = f"ossec-swift[1700]: unauthorized gateway probe on {puerto}: src={src_ip}"
+    return f"echo '{linea}' >> {_AUTH_LOG}"
+
+
+def _ataque_hsm(destino_ip, src_ip, puerto=9000):
+    linea = f"ossec-hsm[1800]: unauthorized key access on {puerto}: src={src_ip}"
+    return f"echo '{linea}' >> {_AUTH_LOG}"
+
+
+SERVICIOS_ATACABLES = {
+    1521:  {"clave": "sqli",  "titulo": "SQL injection contra Oracle (1521)",             "fn": _ataque_db,    "bloquea": False, "familia": "explotacion_conocida"},
+    48002: {"clave": "swift", "titulo": "sondeo no autorizado de la pasarela SWIFT (48002)", "fn": _ataque_swift, "bloquea": True,  "familia": "reconocimiento"},
+    9000:  {"clave": "hsm",   "titulo": "acceso no autorizado al HSM (9000)",             "fn": _ataque_hsm,   "bloquea": True,  "familia": "reconocimiento"},
+}
+
+
+def caso_servicio(puerto, origen_nodo, origen_ip, destino_nodo, destino_ip):
+    """Caso 'vivo' del ataque de servicio del `puerto` contra `destino_nodo`, lanzado por `origen_nodo`
+    (IP `origen_ip`). El log se inyecta en el DESTINO (es su servicio el que lo registra)."""
+    s = SERVICIOS_ATACABLES[puerto]
+    cmd = s["fn"](destino_ip, origen_ip, puerto)
+    deshacer = [(destino_nodo, f"iptables -D INPUT -s {origen_ip} -j DROP")] if s["bloquea"] else []
+    return {"id": s["clave"].upper(), "nivel": "vivo",
+            "titulo": f"{s['titulo']} desde {origen_nodo} contra {destino_nodo}",
+            "ataque": (destino_nodo, cmd), "origen": origen_ip, "destino_ip": destino_ip,
+            "deshacer": deshacer, "familia": s["familia"], "servicio": f"{s['clave']}:{puerto}"}

@@ -152,3 +152,33 @@
   </rule>
 </group>
 
+<!-- Ataques POR SERVICIO (frente 3, diseno-banco-ataques). El ataque (casos._ataque_*) inyecta en el
+     auth.log del destino una linea con su program_name; el grupo decide la familia (no se toca el motor).
+     SQLi contra Oracle 1521 -> grupo 'attack' -> explotacion_conocida (enrutada a appsec).
+     SWIFT 48002 y HSM 9000 -> grupo 'recon' -> reconocimiento (BLOQUEAR_IP); su decoder saca el srcip. -->
+<group name="local,servicios,">
+  <rule id="100310" level="6">
+    <program_name>ossec-db</program_name>
+    <group>attack,</group>
+    <description>Servicio: SQL injection contra Oracle (1521)</description>
+    <mitre>
+      <id>T1190</id>
+    </mitre>
+  </rule>
+  <rule id="100230" level="6">
+    <program_name>ossec-swift</program_name>
+    <group>recon,</group>
+    <description>Servicio: sondeo no autorizado de la pasarela SWIFT (48002)</description>
+    <mitre>
+      <id>T1595</id>
+    </mitre>
+  </rule>
+  <rule id="100231" level="6">
+    <program_name>ossec-hsm</program_name>
+    <group>recon,</group>
+    <description>Servicio: acceso no autorizado al HSM (9000)</description>
+    <mitre>
+      <id>T1595</id>
+    </mitre>
+  </rule>
+</group>

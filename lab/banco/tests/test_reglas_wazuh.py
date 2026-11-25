@@ -34,3 +34,31 @@ class TestReglasWeb(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+DECODERS = os.path.join(RAIZ, "lab", "wazuh", "local_decoder_banco.xml")
+
+
+def _decoders():
+    with open(DECODERS, encoding="utf-8") as f:
+        return ET.fromstring(f"<root>{f.read()}</root>")
+
+
+class TestReglasDeServicio(unittest.TestCase):
+    """Los ataques por servicio (SQLi/SWIFT/HSM) tienen su regla, con el grupo que el adaptador del
+    motor mapea a la familia esperada. No se toca el motor: el grupo es lo que decide la familia."""
+
+    def test_reglas_de_servicio_mapean_a_la_familia_esperada(self):
+        from prototipo.entrada import adaptador_wazuh as ad
+        reglas = {r.findtext("program_name"): r for r in _arbol().iter("rule") if r.findtext("program_name")}
+        esperado = {"ossec-db": "explotacion_conocida", "ossec-swift": "reconocimiento", "ossec-hsm": "reconocimiento"}
+        for prog, familia in esperado.items():
+            self.assertIn(prog, reglas, f"falta la regla de {prog}")
+            grupos = [g.strip() for g in (reglas[prog].findtext("group") or "").split(",") if g.strip()]
+            self.assertEqual(ad.familia_de({"groups": grupos}), familia, f"{prog} → {grupos}")
+
+    def test_decoders_de_swift_y_hsm_declaran_srcip(self):
+        por_nombre = {d.get("name"): d for d in _decoders().iter("decoder")}
+        for nombre in ("banco-swift", "banco-hsm"):
+            self.assertIn(nombre, por_nombre, f"falta el decoder {nombre}")
+            self.assertIn("srcip", (por_nombre[nombre].findtext("order") or ""))
