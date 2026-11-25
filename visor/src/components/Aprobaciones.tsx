@@ -10,6 +10,7 @@ import { useToast } from "@/components/ui/use-toast"
 import { AlertDialog } from "@/components/ui/alert-dialog"
 import { Cargando, SinConexion, Vacio, Prioridad, DatosCongelados } from "./bits"
 import { BloqueOrigen, type Vigilancia } from "./BloqueOrigen"
+import { BloqueCadena } from "./BloqueCadena"
 
 // Lo que el aviso confirma tras un veredicto aplicado (mismo vocabulario que el menú del daemon).
 const HECHO: Record<string, string> = {
@@ -237,6 +238,8 @@ function Inspector({ p, edadMs, estado, trazas, nota, onNota, onPulsar, onUbicac
           </div>
         </Seccion>
       )}
+
+      {p.cadena && <BloqueCadena cadena={p.cadena} prioridad={p.severidad} />}
 
       <Seccion titulo="Por qué lo propone el motor">
         <div className="space-y-1">
