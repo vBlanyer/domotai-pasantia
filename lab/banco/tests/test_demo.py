@@ -553,5 +553,47 @@ class TestDetalleDeComandos(unittest.TestCase):
         self.assertNotIn("↳", out)
 
 
+
+class TestCampanas(unittest.TestCase):
+    def _fake(self):
+        llamadas = []
+        def ejecutar(args, **kw):
+            llamadas.append(args)
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return llamadas, ejecutar
+
+    def test_campana_lateral_comete_el_origen_y_luego_ataca_desde_el(self):
+        pasos = demo.campana_lateral("taquilla", "web-banking")
+        self.assertEqual(len(pasos), 2)
+        self.assertEqual(pasos[1]["origen"], red.NODOS["taquilla"]["ip"])     # ataca DESDE taquilla
+        self.assertNotEqual(pasos[1]["origen"], demo.IP_EXTERNA)
+        self.assertEqual(pasos[1]["destino_ip"], red.NODOS["web-banking"]["ip"])
+
+    def test_campana_cadena_son_tres_pasos_desde_la_misma_ip_sin_exfil(self):
+        pasos = demo.campana_cadena("web-banking")
+        self.assertEqual(len(pasos), 3)
+        self.assertEqual({p["origen"] for p in pasos}, {demo.IP_EXTERNA})      # misma IP externa en los tres
+        titulos = " ".join(p["titulo"].lower() for p in pasos)
+        for fase in ("reconocimiento", "fuerza bruta", "acceso"):
+            self.assertIn(fase, titulos, fase)
+        self.assertNotIn("exfil", titulos)
+
+    def test_lanzar_campana_narra_cada_paso_y_cuenta(self):
+        llamadas, ejecutar = self._fake()
+        salida = io.StringIO()
+        r = demo.lanzar_campana(demo.campana_cadena("web-banking"), ejecutar=ejecutar,
+                                dormir=lambda *_: None, escribir=salida.write, gap=0)
+        self.assertEqual(r["pasos"], 3)
+        self.assertIn("▶", salida.getvalue())                                 # usa la cabecera de la consola
+
+    def test_bloqueo_de_cuenta_se_mapea_a_abuso_de_cuenta(self):
+        from prototipo.entrada import adaptador_wazuh as ad
+        llamadas, ejecutar = self._fake()
+        demo.ataque_bloqueo_cuenta(ejecutar=ejecutar)
+        cmd = llamadas[0][-1]
+        self.assertIn("ossec-lockout", cmd)
+        self.assertEqual(ad.familia_de({"groups": ["account_changed"]}), "abuso_de_cuenta")
+
+
 if __name__ == "__main__":
     unittest.main()

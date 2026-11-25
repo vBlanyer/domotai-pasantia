@@ -182,3 +182,17 @@
     </mitre>
   </rule>
 </group>
+
+<!-- Bloqueo de cuenta (familia abuso_de_cuenta): el ataque (demo.ataque_bloqueo_cuenta) inyecta
+     "ossec-lockout[...]: account locked: user=<u> after N failures". program_name 'ossec-lockout' +
+     grupo 'account_changed' -> el adaptador lo mapea a abuso_de_cuenta -> FORZAR_CAMBIO_PASS, humano. -->
+<group name="local,accounts,">
+  <rule id="100910" level="8">
+    <program_name>ossec-lockout</program_name>
+    <group>account_changed,</group>
+    <description>Cuenta: bloqueo tras multiples fallos de autenticacion</description>
+    <mitre>
+      <id>T1110</id>
+    </mitre>
+  </rule>
+</group>
