@@ -598,6 +598,10 @@ class TestCampanas(unittest.TestCase):
 
 
 class TestIntegracion(unittest.TestCase):
+    def _resp(self, respuestas):
+        r = iter(respuestas)
+        return lambda _="": next(r)
+
     def _fake(self):
         llamadas = []
         def ejecutar(args, **kw):
@@ -624,6 +628,33 @@ class TestIntegracion(unittest.TestCase):
         salida = io.StringIO()
         demo.tanda_automatica(ejecutar=ejecutar, dormir=lambda *_: None, escribir=salida.write)
         self.assertIn("▶", salida.getvalue())
+
+    def test_elegir_un_ataque_de_servicio_construye_su_caso_sin_estrellarse(self):
+        # Crítico: elegir SQLi contra core-db (objetivo 4, tipo 4 = sqli, origen 1 = internet) debe
+        # construir el caso de servicio, no lanzar StopIteration.
+        objetivos = sorted(red.NODOS)
+        i_cdb = objetivos.index("core-db") + 1
+        caso = demo.elegir_a_medida(self._resp([str(i_cdb), "4", "1"]))
+        self.assertIsNotNone(caso)
+        self.assertEqual(caso["id"], "SQLI")
+        self.assertEqual(caso["ataque"][0], "core-db")          # el log se inyecta en el destino
+
+    def test_las_tandas_no_pintan_None_como_familia(self):
+        _, ejecutar = self._fake()
+        salida = io.StringIO()
+        demo.tanda_automatica(ejecutar=ejecutar, dormir=lambda *_: None, escribir=salida.write)
+        self.assertNotIn("None ·", salida.getvalue())
+        self.assertIn("espera del MDR: bloquea la IP del atacante", salida.getvalue())   # un rojo con familia
+
+    def test_la_tanda_imprime_el_resumen_de_tres_cortes(self):
+        _, ejecutar = self._fake()
+        salida = io.StringIO()
+        demo.tanda_continua(ejecutar=ejecutar, dormir=lambda *_: None, restaurar_cada=0,
+                            vueltas=1, escribir=salida.write)
+        t = salida.getvalue().lower()
+        self.assertIn("por familia", t)
+        self.assertIn("por servicio", t)
+        self.assertIn("por origen", t)
 
 
 if __name__ == "__main__":

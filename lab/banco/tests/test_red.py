@@ -56,3 +56,13 @@ class TestDerivados(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRestaurarCubreTodos(unittest.TestCase):
+    def test_restaurar_incluye_taquilla(self):
+        import os
+        raiz = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        with open(os.path.join(raiz, "lab", "banco", "banco.sh"), encoding="utf-8") as f:
+            sh = f.read()
+        bloque = sh[sh.index("Restaurando"):sh.index("Restaurando") + 400]
+        self.assertIn("taquilla", bloque)   # el lateral hace de taquilla un objetivo con posible DROP

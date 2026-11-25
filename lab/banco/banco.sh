@@ -242,7 +242,7 @@ case "${1:-up}" in
     # y reinicia los servicios. Conserva el bloqueo de gestion eth0. Util cuando aprobar un ataque
     # interno (p.ej. K1) tumbo la cascada.
     echo "== Restaurando: quito bloqueos de ataque y reinicio los servicios =="
-    for n in web-banking api-movil swift-alliance middleware core-db hsm atm fw-core fw-edge; do
+    for n in web-banking api-movil swift-alliance middleware core-db hsm atm taquilla fw-core fw-edge; do
       docker exec $P-$n sh -c '
         iptables -S 2>/dev/null | grep -E "^-A (INPUT|FORWARD) -s .* -j DROP" | sed "s/^-A/-D/" | \
           while read -r regla; do iptables $regla 2>/dev/null || true; done' 2>/dev/null || true

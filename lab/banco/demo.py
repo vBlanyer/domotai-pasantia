@@ -331,6 +331,8 @@ def elegir_a_medida(leer):
     if org is None:
         return None
     origen_nodo, origen_ip = ("internet", IP_EXTERNA) if org == "internet" else (org, red.NODOS[org]["ip"])
+    if tipo.get("servicio"):      # ataque de servicio (SQLi/SWIFT/HSM): lo construye caso_servicio
+        return casos.caso_servicio(tipo["puerto"], origen_nodo, origen_ip, obj, red.NODOS[obj]["ip"])
     puerto = next((p for p in puertos if p in casos.PUERTOS_WEB), None)
     return casos.caso_a_medida(tipo["clave"], origen_nodo, origen_ip, obj, red.NODOS[obj]["ip"], puerto)
 
@@ -442,6 +444,16 @@ def restaurar_banco(ejecutar=subprocess.run):
     return ejecutar(["sh", _ruta_banco_sh(), "restaurar"], capture_output=True, text=True)
 
 
+def _acumular(cortes, caso, src=None):
+    """Suma un ataque a los tres cortes (familia, servicio, origen) para el resumen final."""
+    fam, serv, orig = cortes
+    fam[caso.get("familia") or caso.get("id", "?")] = fam.get(caso.get("familia") or caso.get("id", "?"), 0) + 1
+    if caso.get("servicio"):
+        serv[caso["servicio"]] = serv.get(caso["servicio"], 0) + 1
+    o = src or caso.get("origen", "?")
+    orig[o] = orig.get(o, 0) + 1
+
+
 def tanda_automatica(ejecutar=subprocess.run, dormir=time.sleep, repeticiones=1, gap=6, escribir=print):
     """Lanza TODA la batería de ataques vivos (los que atacan desde un origen), uno tras otro y solos,
     con IP de origen ROTADA: sin esperas de 60 s ni supresión, y cada uno aparece como incidente
@@ -451,20 +463,25 @@ def tanda_automatica(ejecutar=subprocess.run, dormir=time.sleep, repeticiones=1,
     vivos = casos_de_tanda()
     # +len(ATAQUES_HOST): los ataques de host (cuenta/FIM/DoS), sin origen de red, se lanzan al final.
     contadores, total, hecho = {}, repeticiones * len(vivos) + len(ATAQUES_HOST), 0
+    cortes = ({}, {}, {})
     escribir(f"== Tanda automática: {total} ataque(s), IP de origen rotada (ve el tablero) ==")
     for _ in range(repeticiones):
         for caso in vivos:
             src = _siguiente_rotada(caso, contadores)
             hecho += 1
             escribir(consola.cabecera(hecho, caso.get("familia"), src, _nombre_destino(caso), caso.get("servicio")) + f"    ({caso['id']} — {caso['titulo']})")
+            _acumular(cortes, caso, src)
             lanzar(caso, ejecutar=ejecutar, src_ip=src)
             dormir(gap)
     # Ataques de host: no rotan (no tienen IP de origen); se lanzan una vez cada uno, al final.
     for host in ATAQUES_HOST:
         hecho += 1
         escribir(consola.cabecera(hecho, host.get("familia"), "host", "web-banking", None) + f"    ({host['id']} — {host['titulo']})")
+        _acumular(cortes, host)
         host["lanzar"](ejecutar=ejecutar)
         dormir(gap)
+    for linea in consola.resumen(*cortes, total):
+        escribir(linea)
     escribir(f"  tanda completa ({total} ataques). Deshaz con: sh lab/banco/banco.sh restaurar")
 
 
@@ -481,6 +498,7 @@ def tanda_continua(ejecutar=subprocess.run, dormir=time.sleep, gap=6, restaurar_
     rng = random.Random(semilla)
     rotables = casos_de_tanda()
     contadores, tally, lanzados, vuelta = {}, {}, 0, 0
+    cortes = ({}, {}, {})
     limite = "sin fin (Ctrl+C para parar)" if vueltas is None else f"{vueltas} vuelta(s)"
     escribir(f"== Tanda CONTINUA — {limite}: ataques variados, IP de origen rotada, "
              f"restaura cada {restaurar_cada or 'nunca'} ==")
@@ -499,8 +517,11 @@ def tanda_continua(ejecutar=subprocess.run, dormir=time.sleep, gap=6, restaurar_
                     escribir(f"  [{lanzados}] vuelta {vuelta} · LAT — movimiento lateral")
                     lanzar_campana(item, ejecutar=ejecutar, dormir=lambda *_: None, escribir=escribir, gap=0)
                     tally["LAT"] = tally.get("LAT", 0) + 1
+                    for paso in item:
+                        _acumular(cortes, paso)
                     continue
                 tally[item["id"]] = tally.get(item["id"], 0) + 1
+                _acumular(cortes, item, src)
                 desde = f" desde {src}" if src else ""
                 escribir(consola.cabecera(lanzados, item.get("familia"), src or "host", _nombre_destino(item) if tipo == "red" else "web-banking", item.get("servicio")) + f"    ({item['id']} — {item['titulo']}{desde})")
                 if tipo == "red":
@@ -514,8 +535,8 @@ def tanda_continua(ejecutar=subprocess.run, dormir=time.sleep, gap=6, restaurar_
     except (KeyboardInterrupt, EOFError):
         pass
     escribir(f"\n== parada: {lanzados} ataque(s) en {vuelta} vuelta(s) ==")
-    for id_, n in sorted(tally.items(), key=lambda kv: (-kv[1], kv[0])):
-        escribir(f"   {id_}: {n}")
+    for linea in consola.resumen(*cortes, lanzados):
+        escribir(linea)
     escribir("  restaura el banco con: sh lab/banco/banco.sh restaurar")
     return {"lanzados": lanzados, "vueltas": vuelta, "tally": tally}
 
