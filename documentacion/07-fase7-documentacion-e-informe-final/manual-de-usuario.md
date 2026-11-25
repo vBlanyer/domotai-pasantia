@@ -404,7 +404,9 @@ acción tumbaría otros servicios) y «escalada» (es un salto al cortafuegos), 
    técnica ATT&CK, y debajo lo que ya pasó con ese origen. Debajo, el **análisis ampliado** reúne, por
    reglas y sin modelo de lenguaje, lo que ayuda a decidir: qué hizo este origen en la última hora, qué
    ofrece el equipo atacado, qué dice el playbook de esa familia y qué conviene comprobar. Un origen que
-   está en la Watchlist sale marcado ⚑, con la nota que dejó quien lo revirtió.
+   está en la Watchlist sale marcado ⚑, con la nota que dejó quien lo revirtió. Si la decisión continúa
+   una fase anterior del mismo origen, «Cadena de este origen» enseña las fases con su desenlace y cuánto
+   subió la prioridad (Anexo A).
 4. **Si quieres, escribe una observación** en «Observación para la traza». Se guarda en el caso, firmada con tu nombre, y se ve en Decisiones (paso «Analista») y en Trazas.
 5. **Decide:**
 
@@ -547,6 +549,10 @@ del motor, la política del cliente («automática», «retenida — espera tu a
 «vetada»), el analista y la ejecución, con dónde quedó contenida y el comando exacto. Si después se
 revirtió, un **séptimo paso** cuenta quién, cuándo, por qué y el comando que la quitó (o que la regla se
 perdió fuera del MDR), y si el mismo origen volvió y se contuvo de nuevo.
+
+Si la decisión continuaba una fase anterior del mismo origen, el paso de la clasificación lo dice («forma
+parte de una cadena del mismo origen: reconocimiento → fuerza bruta → acceso consumado») y el bloque
+«Origen» lleva una línea «Cadena:» con la hora de cada fase (Anexo A).
 
 **Si la contención falló**, cada intento lleva su causa en lenguaje claro y la evidencia debajo, por
 ejemplo «intento en atm: equipo sin aprovisionar — dalo de alta o fija su clave del host en
@@ -1032,6 +1038,13 @@ intrusión y su login llega suelto. El MDR lo correlaciona él: un login correct
 autenticación del mismo origen contra el mismo equipo en los 240 s anteriores pasa a acceso_consumado. La
 justificación termina con «…lo correlacionó el MDR». No toca los logins del propio MDR.
 `TRIAJE_CORRELACION_LOGIN=0` la apaga.
+
+**Cadena del origen.** El MDR recuerda 24 h las fases que ya decidió de cada origen. Si una fuerza bruta
+llega después de un reconocimiento del mismo origen, la prioridad sube un nivel; si un acceso consumado
+llega después de una fuerza bruta, sube a P4 y la decisión dice «fase avanzada: el atacante ya entró». No
+retiene nada: la acción y si espera o no a un analista son las mismas que sin la cadena. No encadena la IP
+de gestión, y una fase que el analista reclasificó como falso positivo no cuenta.
+`TRIAJE_CORRELACION_CADENA=0` la apaga.
 
 Lo que no encaja en ninguna familia se marca «no soportada» y no se actúa. Si es grave y el perfil lo
 activa (`continuidad.revisar_no_soportada_nivel`, como `bancario.yml`), pasa a un analista.

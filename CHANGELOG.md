@@ -227,6 +227,14 @@ capítulo de resultados, y `evaluacion/resultados/`).
   pudo guardar, lo dice y devuelve el texto para no perderlo.
 
 ### Añadido
+- **Cadena del origen.** El MDR en vivo recuerda 24 h las fases que ya decidió de cada IP de origen. Una
+  fuerza bruta tras un reconocimiento sube la prioridad un nivel; un acceso consumado tras una fuerza
+  bruta, a P4 con «fase avanzada: el atacante ya entró». No retiene nada: acción, analista y filtro son los
+  mismos. La decisión lleva `cadena` y la justificación lo dice. Aprobaciones la enseña en un bloque del
+  detalle y Decisiones en el paso de la clasificación y en «Origen»; las listas no cambian. Se reconstruye
+  de la traza al arrancar (solo de una íntegra). Nunca la IP de gestión; una fase reclasificada como falso
+  positivo no cuenta. `TRIAJE_CORRELACION_CADENA=0` la apaga. Solo en el daemon: las cifras canónicas no
+  se mueven.
 - **Login correcto tras fuerza bruta: lo correlaciona el MDR.** La regla de fuerza bruta de Wazuh (5763)
   calla 60 s para todos los orígenes; un segundo ataque en ese minuto no dejaba la intrusión (100600) y su
   login llegaba suelto como `no_soportada`. Ahora un login correcto con ≥ 5 fallos del mismo origen contra
