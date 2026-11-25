@@ -67,3 +67,98 @@ class LoginTrasFuerzaBruta:
             "texto": (f"login correcto tras {n} fallos de autenticación desde {ip} contra {activo} en los últimos "
                       f"{self.ventana_s} s: el SIEM no lo marcó como intrusión; lo correlacionó el MDR")}
         return True
+
+
+# ------------------------------------------------------------------ cadena del origen (25/11) --
+# Las fases de un mismo origen (reconocimiento → fuerza bruta → acceso) se decidían cada una por su cuenta.
+# El daemon recuerda, por IP de origen, las fases que ya decidió (de los registros que escribe en la traza) y
+# anota la alerta que llega con `cadena` cuando continúa una. El motor solo sube la prioridad y lo dice: no
+# retiene ninguna contención (diseno-correlacion-ampliada.md, parte 1).
+VENTANA_CADENA_S = 24 * 3600
+FASE_DE_FAMILIA = {"reconocimiento": "reconocimiento", "acceso_credenciales": "fuerza_bruta",
+                   "acceso_consumado": "acceso"}
+# (fase actual, fase previa necesaria) -> regla
+_REGLAS = {("fuerza_bruta", "reconocimiento"): "reconocimiento→fuerza_bruta",
+           ("acceso", "fuerza_bruta"): "fuerza_bruta→acceso"}
+_ORDEN = ("reconocimiento", "fuerza_bruta", "acceso")
+
+
+def _desenlace(reg):
+    if reg.get("tipo") == "pendiente":
+        return "pendiente"
+    if str(reg.get("clase_reclasificada") or "").startswith("fp_"):
+        return "falso_positivo"
+    if reg.get("veredicto_humano") == "rechazar":
+        return "rechazada"
+    ej, ver = reg.get("ejecucion") or {}, reg.get("verificacion") or {}
+    if (ej.get("exito") and ver.get("verificado")) or (reg.get("escalada") or {}).get("resultado") == "mitigado":
+        return "contenida"
+    if not reg.get("accion_final"):
+        return "sin_accion"
+    return "fallida"
+
+
+def fase_de_registro(reg):
+    """(origen_ip, fase) de un registro de decisión o pendiente de la traza, o None si no es una fase."""
+    if not isinstance(reg, dict) or reg.get("tipo") not in (None, "decision", "pendiente"):
+        return None
+    ctx = reg.get("contexto") or {}
+    familia = ctx.get("familia") or (((reg.get("restaurar") or {}).get("alerta")) or {}).get("familia")
+    origen = ctx.get("origen_ip") or reg.get("origen_ip")
+    fase = FASE_DE_FAMILIA.get(familia)
+    if not fase or not origen:
+        return None
+    return origen, {"fase": fase, "hora": reg.get("timestamp"), "id_decision": reg.get("id_decision"),
+                    "activo": reg.get("activo"), "desenlace": _desenlace(reg)}
+
+
+class CadenaOrigen:
+    def __init__(self, ventana_s=VENTANA_CADENA_S, excluir=(), max_origenes=MAX_ORIGENES):
+        self.ventana_s, self.max_origenes = ventana_s, max_origenes
+        self.excluir = {str(x) for x in excluir or () if x}
+        self._fases = collections.OrderedDict()       # origen -> {id_decision: fase}
+
+    def __len__(self):
+        return len(self._fases)
+
+    @classmethod
+    def desde_registros(cls, registros, excluir=()):
+        c = cls(excluir=excluir)
+        for r in registros or ():
+            f = fase_de_registro(r)
+            if f:
+                c.observar(*f)
+        return c
+
+    def observar(self, origen, fase):
+        """Guarda la fase (sustituye la del mismo id_decision: un pendiente que luego se resuelve)."""
+        if not origen or str(origen) in self.excluir:
+            return
+        por_id = self._fases.setdefault(origen, {})
+        por_id[fase.get("id_decision") or f"_{len(por_id)}"] = dict(fase)
+        self._fases.move_to_end(origen)
+        while len(self._fases) > self.max_origenes:
+            self._fases.popitem(last=False)
+
+    def anotar(self, alerta):
+        """Añade `cadena` a la alerta si continúa una fase anterior del mismo origen. True si la anotó."""
+        ip = alerta.get("origen_ip")
+        actual = FASE_DE_FAMILIA.get(alerta.get("familia"))
+        t = rafaga._instante(alerta) if ip and actual else None
+        if t is None or str(ip) in self.excluir or ip not in self._fases:
+            return False
+        ultimas = {}
+        for f in self._fases[ip].values():
+            h = rafaga._instante({"timestamp": f.get("hora")})
+            if (h is None or f.get("desenlace") == "falso_positivo" or not h < t
+                    or (t - h).total_seconds() > self.ventana_s):
+                continue
+            if f["fase"] not in ultimas or h >= ultimas[f["fase"]][0]:
+                ultimas[f["fase"]] = (h, f)
+        regla = next((r for (a, previa), r in _REGLAS.items() if a == actual and previa in ultimas), None)
+        if regla is None:
+            return False
+        previas = sorted(ultimas.values(), key=lambda x: (x[0], _ORDEN.index(x[1]["fase"])))
+        alerta["cadena"] = {"regla": regla, "fase_actual": actual, "fase_avanzada": actual == "acceso",
+                            "fases": [dict(f) for _, f in previas]}
+        return True

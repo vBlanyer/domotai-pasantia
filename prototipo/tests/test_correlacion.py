@@ -159,3 +159,131 @@ class TestEnElDaemon(unittest.TestCase):
             decisiones = self._correr()
         self.assertFalse([d for d in decisiones if d.get("correlacion")])
         self.assertTrue([d for d in decisiones if d.get("clase") == "no_soportada"])
+
+
+def _fase(fase, minuto, id_decision=None, desenlace="contenida", activo="web-banking", seg=0, dia=24):
+    return {"fase": fase, "hora": f"2026-11-{dia:02d}T19:{minuto:02d}:{seg:02d}+0000",
+            "id_decision": id_decision or f"BCO-{fase}-{minuto}", "activo": activo, "desenlace": desenlace}
+
+
+def _llega(familia, minuto, ip="198.51.100.10", dia=24):
+    return {"familia": familia, "origen_ip": ip, "activo": "web-banking",
+            "timestamp": f"2026-11-{dia:02d}T19:{minuto:02d}:00+0000"}
+
+
+class TestCadenaOrigen(unittest.TestCase):
+    IP = "198.51.100.10"
+
+    def test_reconocimiento_y_despues_fuerza_bruta(self):
+        c = co.CadenaOrigen()
+        c.observar(self.IP, _fase("reconocimiento", 18))
+        a = _llega("acceso_credenciales", 20)
+        self.assertTrue(c.anotar(a))
+        self.assertEqual(a["cadena"]["regla"], "reconocimiento→fuerza_bruta")
+        self.assertEqual(a["cadena"]["fase_actual"], "fuerza_bruta")
+        self.assertFalse(a["cadena"]["fase_avanzada"])
+        self.assertEqual([f["fase"] for f in a["cadena"]["fases"]], ["reconocimiento"])
+
+    def test_fuerza_bruta_y_despues_acceso_es_fase_avanzada(self):
+        c = co.CadenaOrigen()
+        c.observar(self.IP, _fase("reconocimiento", 18))
+        c.observar(self.IP, _fase("fuerza_bruta", 20))
+        c.observar(self.IP, _fase("fuerza_bruta", 20, seg=30, id_decision="BCO-otra"))   # la última de cada tipo
+        a = _llega("acceso_consumado", 21)
+        self.assertTrue(c.anotar(a))
+        self.assertEqual(a["cadena"]["regla"], "fuerza_bruta→acceso")
+        self.assertTrue(a["cadena"]["fase_avanzada"])
+        self.assertEqual([f["fase"] for f in a["cadena"]["fases"]], ["reconocimiento", "fuerza_bruta"])
+        self.assertEqual(a["cadena"]["fases"][1]["id_decision"], "BCO-otra")
+
+    def test_una_fase_suelta_no_es_cadena(self):
+        c = co.CadenaOrigen()
+        c.observar(self.IP, _fase("fuerza_bruta", 20))
+        sola = _llega("acceso_credenciales", 21)
+        self.assertFalse(c.anotar(sola))
+        self.assertNotIn("cadena", sola)
+        c2 = co.CadenaOrigen()
+        c2.observar(self.IP, _fase("reconocimiento", 18))
+        acceso = _llega("acceso_consumado", 21)                    # acceso sin fuerza bruta previa
+        self.assertFalse(c2.anotar(acceso))
+        self.assertNotIn("cadena", acceso)
+
+    def test_fuera_de_la_ventana_no_cuenta(self):
+        c = co.CadenaOrigen()
+        c.observar(self.IP, _fase("reconocimiento", 20, seg=0, dia=23))
+        a = {**_llega("acceso_credenciales", 20), "timestamp": "2026-11-24T19:20:01+0000"}   # 24 h + 1 s
+        self.assertFalse(c.anotar(a))
+        b = {**_llega("acceso_credenciales", 20), "timestamp": "2026-11-24T19:19:59+0000"}   # dentro
+        self.assertTrue(c.anotar(b))
+
+    def test_solo_cuentan_las_fases_anteriores(self):
+        c = co.CadenaOrigen()
+        c.observar(self.IP, _fase("reconocimiento", 25))
+        self.assertFalse(c.anotar(_llega("acceso_credenciales", 20)))
+
+    def test_la_ip_de_gestion_nunca_se_encadena(self):
+        c = co.CadenaOrigen(excluir={"10.100.0.10"})
+        c.observar("10.100.0.10", _fase("reconocimiento", 18))
+        self.assertFalse(c.anotar(_llega("acceso_credenciales", 20, ip="10.100.0.10")))
+
+    def test_pendiente_y_luego_resuelta_es_una_sola_fase(self):
+        c = co.CadenaOrigen()
+        c.observar(self.IP, _fase("reconocimiento", 18, id_decision="BCO-1", desenlace="pendiente"))
+        c.observar(self.IP, _fase("reconocimiento", 18, id_decision="BCO-1", desenlace="contenida"))
+        a = _llega("acceso_credenciales", 20)
+        c.anotar(a)
+        self.assertEqual(len(a["cadena"]["fases"]), 1)
+        self.assertEqual(a["cadena"]["fases"][0]["desenlace"], "contenida")
+
+    def test_reclasificada_como_falso_positivo_no_cuenta(self):
+        c = co.CadenaOrigen()
+        c.observar(self.IP, _fase("reconocimiento", 18, desenlace="falso_positivo"))
+        self.assertFalse(c.anotar(_llega("acceso_credenciales", 20)))
+
+    def test_sin_hora_sin_origen_o_sin_fase(self):
+        c = co.CadenaOrigen()
+        c.observar(self.IP, _fase("reconocimiento", 18))
+        for a in ({**_llega("acceso_credenciales", 20), "timestamp": None},
+                  {**_llega("acceso_credenciales", 20), "origen_ip": None},
+                  _llega("malware", 20), {}):
+            self.assertFalse(c.anotar(a))
+            self.assertNotIn("cadena", a)
+
+    def test_fase_de_registro(self):
+        dec = {"tipo": "decision", "id_decision": "BCO-20261124-0029", "timestamp": "2026-11-24T19:20:45.000+0000",
+               "activo": "web-banking", "clase": "vp_intento_acceso", "accion_final": "BLOQUEAR_IP",
+               "contexto": {"familia": "acceso_credenciales", "origen_ip": self.IP},
+               "ejecucion": {"exito": True}, "verificacion": {"verificado": True}}
+        ip, f = co.fase_de_registro(dec)
+        self.assertEqual(ip, self.IP)
+        self.assertEqual(f, {"fase": "fuerza_bruta", "hora": "2026-11-24T19:20:45.000+0000",
+                             "id_decision": "BCO-20261124-0029", "activo": "web-banking", "desenlace": "contenida"})
+        pend = {"tipo": "pendiente", "id_decision": "BCO-2", "timestamp": "t", "activo": "web-banking",
+                "origen_ip": self.IP, "restaurar": {"alerta": {"familia": "reconocimiento"}}}
+        self.assertEqual(co.fase_de_registro(pend)[1]["desenlace"], "pendiente")
+        self.assertEqual(co.fase_de_registro(pend)[1]["fase"], "reconocimiento")
+        casos = [({"veredicto_humano": "rechazar"}, "rechazada"),
+                 ({"veredicto_humano": "reclasificar", "clase_reclasificada": "fp_actividad_legitima"}, "falso_positivo"),
+                 ({"ejecucion": {"exito": False}, "escalada": {"resultado": "mitigado"}}, "contenida"),
+                 ({"accion_final": None, "ejecucion": None, "verificacion": None}, "sin_accion"),
+                 ({"ejecucion": {"exito": False}, "verificacion": {"verificado": False}}, "fallida")]
+        for extra, esperado in casos:
+            self.assertEqual(co.fase_de_registro({**dec, **extra})[1]["desenlace"], esperado, extra)
+        self.assertIsNone(co.fase_de_registro({**dec, "contexto": {"familia": "acceso_credenciales"}}))   # sin origen
+        self.assertIsNone(co.fase_de_registro({**dec, "contexto": {"familia": "malware", "origen_ip": self.IP}}))
+        self.assertIsNone(co.fase_de_registro({"tipo": "actividad_propia", "origen_ip": self.IP}))
+
+    def test_desde_registros_reconstruye(self):
+        reg = {"tipo": "decision", "id_decision": "BCO-1", "timestamp": "2026-11-24T19:18:00+0000",
+               "activo": "api-movil", "accion_final": "BLOQUEAR_IP",
+               "contexto": {"familia": "reconocimiento", "origen_ip": self.IP},
+               "ejecucion": {"exito": True}, "verificacion": {"verificado": True}}
+        c = co.CadenaOrigen.desde_registros([reg, {"tipo": "politica_cargada"}], excluir={"10.100.0.10"})
+        self.assertEqual(len(c), 1)
+        self.assertTrue(c.anotar(_llega("acceso_credenciales", 20)))
+
+    def test_la_memoria_no_crece_sin_limite(self):
+        c = co.CadenaOrigen(max_origenes=50)
+        for i in range(500):
+            c.observar(f"203.0.{i // 250}.{i % 250}", _fase("reconocimiento", 18, id_decision=f"x{i}"))
+        self.assertLessEqual(len(c), 50)
