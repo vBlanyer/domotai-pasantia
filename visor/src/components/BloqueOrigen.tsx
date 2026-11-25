@@ -1,6 +1,7 @@
 // El origen de un ataque, igual en Aprobaciones y en Decisiones: IP, equipo atacado, alcance y
 // clasificación (OrigenBadges), ubicación y lo que ya pasó con ese origen.
-import type { Decision } from "@/api"
+import type { Cadena, Decision } from "@/api"
+import { lineaCadena } from "@/cadena"
 import { ubicacionLabelDe } from "@/datos"
 import { historialOrigen } from "@/aprobaciones"
 import { OrigenBadges } from "./OrigenBadges"
@@ -9,11 +10,12 @@ type ConOrigen = Pick<Decision, "origen_ip" | "activo" | "enriquecimiento_origen
 
 export type Vigilancia = { indicador: string; nota?: string | null; agregado_en?: string | null }
 
-export function BloqueOrigen({ d, trazas, onUbicacion, vigilancia }: {
+export function BloqueOrigen({ d, trazas, onUbicacion, vigilancia, cadena }: {
   d: ConOrigen
   trazas: Decision[]                    // de donde sale el historial (sin el propio registro)
   onUbicacion?: (u: string) => void     // con él, la ubicación filtra (Aprobaciones)
   vigilancia?: Vigilancia | null        // el origen está en la watchlist («Revertir y vigilar»)
+  cadena?: Cadena | null                // la cadena del origen (solo Decisiones; Aprobaciones tiene su bloque)
 }) {
   if (!d.origen_ip && !d.enriquecimiento_origen) return null
   const ubic = d.enriquecimiento_origen ? ubicacionLabelDe(d) : null
@@ -35,6 +37,11 @@ export function BloqueOrigen({ d, trazas, onUbicacion, vigilancia }: {
         <p className="mt-1.5 text-xs text-muted-foreground">
           {vigilancia.nota}{vigilancia.agregado_en ? `${vigilancia.nota ? " · " : ""}desde ${new Date(vigilancia.agregado_en).toLocaleString()}` : ""}
           {vigilancia.indicador !== d.origen_ip && ` · por ${vigilancia.indicador}`}
+        </p>
+      )}
+      {cadena && (
+        <p className="mt-3 rounded border border-critico/30 bg-critico/10 px-2 py-1 text-xs">
+          <b className="font-semibold">Cadena:</b> {lineaCadena(cadena)}
         </p>
       )}
       {historia.length > 0 && (

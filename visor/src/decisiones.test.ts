@@ -41,6 +41,19 @@ describe("resumen y filtros", () => {
   })
 })
 
+describe("la cadena del origen en «Cómo se decidió»", () => {
+  const CAD = { regla: "fuerza_bruta→acceso", fase_actual: "acceso", fase_avanzada: true, prioridad_antes: 3,
+    fases: [{ fase: "reconocimiento", hora: "2026-11-24T19:18:00Z" }, { fase: "fuerza_bruta", hora: "2026-11-24T19:20:00Z" }] }
+  it("el paso «Clasificación» dice que forma parte de una cadena, con sus fases", () => {
+    const p = pasosDe(d({ clase: "vp_acceso_consumado", prioridad: 4 }), { cadena: CAD })
+    expect(p[1].titulo).toBe("Clasificación")
+    expect(p[1].texto).toContain("forma parte de una cadena del mismo origen: reconocimiento → fuerza bruta → acceso consumado")
+  })
+  it("sin cadena, el paso no cambia", () => {
+    expect(pasosDe(d({ clase: "vp_acceso_consumado" }), {})[1].texto).not.toContain("cadena")
+  })
+})
+
 describe("una decisión revertida cuenta su final", () => {
   const rev = { timestamp: "2026-11-23T14:48:22Z", operador: "ana", motivo: "des-bloqueo individual", indice: 18 }
   it("su desenlace es «revertida», no «contenida»", () => {

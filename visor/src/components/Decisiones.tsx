@@ -201,7 +201,7 @@ export function InspectorDecision({ d, notas = [], otras = [], vigilancia = null
         </Seccion>
       )}
 
-      <BloqueOrigen d={d} trazas={otras} vigilancia={vigilancia} />
+      <BloqueOrigen d={d} trazas={otras} vigilancia={vigilancia} cadena={detalle?.cadena} />
 
       {(runbook.length > 0 || detalle?.recomendacion?.respuesta) && (
         <Seccion titulo="Qué hacer después">

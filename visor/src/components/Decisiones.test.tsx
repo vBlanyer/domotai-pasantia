@@ -100,6 +100,24 @@ describe("Detalle de una decisión", () => {
   })
 })
 
+describe("Detalle de una decisión: cadena del origen", () => {
+  const CAD = { regla: "fuerza_bruta→acceso", fase_actual: "acceso", fase_avanzada: true, prioridad_antes: 3,
+    fases: [{ fase: "reconocimiento", hora: "2026-11-24T19:18:00Z", id_decision: "d-1", activo: "api-movil", desenlace: "contenida" }] }
+  it("con cadena, el bloque Origen lleva la línea «Cadena:» encima de lo que ya pasó", async () => {
+    h.detalle = { id_decision: "s9", justificacion: "x", cadena: CAD }
+    fila({ id_decision: "s9", clase: "vp_acceso_consumado", origen_ip: "198.51.100.10", activo: "web-banking" })
+    const origen = screen.getByRole("region", { name: "Origen" })
+    expect(await within(origen).findByText("Cadena:")).toBeInTheDocument()
+    expect(within(origen).getByText(/reconocimiento \d\d:\d\d → acceso consumado · fase avanzada/)).toBeInTheDocument()
+  })
+  it("sin cadena, el bloque Origen no la lleva", async () => {
+    h.detalle = { id_decision: "s9", justificacion: "x" }
+    fila({ id_decision: "s9", clase: "vp_acceso_consumado", origen_ip: "198.51.100.10", activo: "web-banking" })
+    await screen.findByText("x")
+    expect(within(screen.getByRole("region", { name: "Origen" })).queryByText("Cadena:")).not.toBeInTheDocument()
+  })
+})
+
 describe("Lista de decisiones", () => {
   beforeEach(() => { h.detalle = {} })
   const lista = (ds: Decision[], sistema = false) => {

@@ -10,6 +10,10 @@ const DESENLACES: Record<string, string> = {
 export const etiquetaFase = (f: string) => FASES[f] ?? f
 export const textoDesenlace = (d?: string | null) => (d ? DESENLACES[d] ?? d : "")
 
+// «reconocimiento → fuerza bruta → acceso consumado» (sin horas), para el paso «Clasificación»
+export const recorridoCadena = (c: Cadena) =>
+  [...c.fases.map((f) => f.fase), c.fase_actual].map((f) => etiquetaFase(f).toLowerCase()).join(" → ")
+
 // HH:MM local, igual en cualquier idioma del navegador; vacío si no hay hora válida
 export function horaCorta(h?: string | null): string {
   const t = h ? new Date(h) : null
