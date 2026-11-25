@@ -79,7 +79,10 @@ En `casos.py` y `demo.py`:
   (2) lanzar fuerza bruta/ِexploit **desde** ese equipo contra el destino (web-banking, core-db). Reutiliza
   `caso_a_medida` con `origen_nodo` interno. La consola lo narra como campaña.
 - **Cadena completa de un origen** (`banco.sh atacar cadena [destino]`): recon → fuerza bruta → acceso
-  consumado → exfiltración, todo desde la misma IP, con pausas, para ejercitar la correlación de cadena.
+  consumado, todo desde la **misma IP externa**, con pausas. Son las TRES familias que encadena
+  `CadenaOrigen` (`FASE_DE_FAMILIA`); la exfiltración NO entra, porque su origen es el host interno que
+  baliza (contrato de la familia y de su decoder `banco-ids-c2`), no el atacante. La prueba EN VIVO de
+  esta cadena necesita la rama `feat/correlacion-cadena` fusionada; el ataque se lanza igual sin ella.
 - **Bloqueo de cuenta** (familia `abuso_de_cuenta`, variante): N intentos fallidos de `su`/login de una
   cuenta hasta que se marca el bloqueo; línea `program_name=ossec-lockout` + regla, mapeada a
   `abuso_de_cuenta` → FORZAR_CAMBIO_PASS.
@@ -106,6 +109,21 @@ propuesta (el builder/usuario confirma el mapeo):
   100700/100800: `program_name` + grupo; el reenviador inyecta la línea. Decisión abierta para el builder:
   si alguna conviene mapearla a `servicio_expuesto` (bloqueo de IP) en vez de `explotacion_conocida`
   (enrutada), para que no todo sea «enrutada».
+
+## Decisiones tras la revisión (25/11)
+
+- **Lateral y cadena no son casos de un paso ni entran en la regresión** (`pruebas.evaluar`, que exige
+  `deshacer` y `CLAVES_VIVO`). Son flujos de demo/en-vivo: subcomandos (`banco.sh atacar lateral|cadena`) y
+  opciones de menú, con su propio runner de varios pasos. El **lateral** sí puede entrar en el pool del soak
+  como ítem compuesto (comprometer + atacar); la **cadena** es un guión aparte, no un ítem del pool. Así el
+  menú, `auto`, `continuo` y `lab/banco/tests` siguen funcionando sin cambios de contrato.
+- **El «espera del MDR» de la consola no se inventa: se ancla al motor.** La tabla familia→respuesta vive en
+  el lab (para no importar el motor), pero una prueba la contrasta contra `prototipo/familias.yml` +
+  catalogo, de modo que si el motor cambia una respuesta, la prueba falla (no deriva en silencio).
+- **Ataques de servicio no-web y el origen:** depende de la decisión del usuario (ver abajo). Si un ataque de
+  servicio se **contiene** (bloqueo de IP), su regla necesita un **decoder propio** que saque el `srcip` del
+  atacante (como `banco-ids-c2`); si se **enruta** a appsec, basta casar `program_name` (como la 100800), sin
+  IP en la alerta.
 
 ## Validación
 
