@@ -103,9 +103,13 @@ appsec (son exploits de aplicación; basta `program_name`, sin IP en la alerta).
 | api-movil 443 | abuso de API (ruta/token) | web-accesslog | (ya) | explotacion_conocida | enrutada |
 | atm 8080 | exploit web contra el cajero | web-accesslog | (ya) | explotacion_conocida | enrutada |
 | middleware 8443 | SSRF / deserialización | web-accesslog | (ya) | explotacion_conocida | enrutada |
-| core-db 1521 | SQL injection / TNS probe | `ossec-db` | no (sin IP) | explotacion_conocida | enrutada |
-| **swift-alliance 48002** | **conexión no autorizada a la pasarela** | `ossec-swift` | **sí (nuevo)** | **servicio_expuesto** | **BLOQUEAR_IP** |
-| **hsm 9000** | **acceso no autorizado al módulo** | `ossec-hsm` | **sí (nuevo)** | **servicio_expuesto** | **BLOQUEAR_IP** |
+| core-db 1521 | SQL injection / TNS probe | `ossec-db` (grupo `attack`) | no (sin IP) | explotacion_conocida | enrutada |
+| **swift-alliance 48002** | **sondeo no autorizado de la pasarela** | `ossec-swift` (grupo `recon`) | **sí (nuevo)** | **reconocimiento** | **BLOQUEAR_IP** |
+| **hsm 9000** | **acceso no autorizado al módulo** | `ossec-hsm` (grupo `recon`) | **sí (nuevo)** | **reconocimiento** | **BLOQUEAR_IP** |
+
+`servicio_expuesto` solo lo alcanza hoy el grupo telnet en `adaptador_wazuh.familia_de`, y el motor no se
+toca; por eso los dos contenidos van a **reconocimiento** (sondeo no autorizado de un servicio crítico
+desde fuera → BLOQUEAR_IP), con su decoder para el `srcip`.
 
 Además, recon y fuerza bruta (SSH) se lanzan contra TODOS los nodos (contención real), así que cada equipo
 tiene al menos un ataque que el MDR bloquea, con o sin su ataque de servicio.
