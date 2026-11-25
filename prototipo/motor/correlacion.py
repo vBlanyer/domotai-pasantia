@@ -162,3 +162,30 @@ class CadenaOrigen:
         alerta["cadena"] = {"regla": regla, "fase_actual": actual, "fase_avanzada": actual == "acceso",
                             "fases": [dict(f) for _, f in previas]}
         return True
+
+
+_NOMBRE_FASE = {"reconocimiento": "reconocimiento", "fuerza_bruta": "fuerza bruta", "acceso": "acceso consumado"}
+
+
+def endurecer_prioridad(prioridad, alerta):
+    """La prioridad con la cadena del origen: +1 (tope 4) tras reconocimiento → fuerza bruta; 4 en fase
+    avanzada. Nunca menor que la de entrada: la correlación solo endurece."""
+    if prioridad is None:
+        return None
+    regla = (alerta.get("cadena") or {}).get("regla")
+    return max(prioridad, {"reconocimiento→fuerza_bruta": min(4, prioridad + 1), "fuerza_bruta→acceso": 4}.get(regla, prioridad))
+
+
+def frases(alerta):
+    """Las frases que la justificación añade por las correlaciones del MDR, en orden: login, cadena."""
+    out = []
+    correlacion = alerta.get("correlacion") or {}
+    if correlacion.get("texto"):
+        out.append(f"{correlacion['texto'][:1].upper()}{correlacion['texto'][1:]}.")
+    cadena = alerta.get("cadena") or {}
+    if cadena.get("regla") in _REGLAS.values():
+        recorrido = " → ".join(_NOMBRE_FASE[f["fase"]] for f in cadena.get("fases") or [] if f.get("fase") in _NOMBRE_FASE)
+        recorrido = " → ".join(x for x in (recorrido, _NOMBRE_FASE.get(cadena.get("fase_actual"), "")) if x)
+        out.append(f"Fase avanzada: el atacante ya entró ({recorrido})." if cadena.get("fase_avanzada")
+                   else f"Forma parte de una cadena del mismo origen: {recorrido}.")
+    return out

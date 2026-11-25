@@ -370,4 +370,6 @@ def construir(id_decision, timestamp, alerta, analisis_out, accion_prop, impacto
         "contexto": _contexto(alerta, contexto),
         # la familia la puso una correlación del MDR (motor/correlacion), no el SIEM; solo cuando la hay
         **({"correlacion": alerta["correlacion"]} if alerta.get("correlacion") else {}),
+        # la cadena del origen (motor/correlacion), con la prioridad que tenía antes de subirla
+        **({"cadena": alerta["cadena"]} if alerta.get("cadena") else {}),
     }

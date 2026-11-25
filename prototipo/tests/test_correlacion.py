@@ -287,3 +287,60 @@ class TestCadenaOrigen(unittest.TestCase):
         for i in range(500):
             c.observar(f"203.0.{i // 250}.{i % 250}", _fase("reconocimiento", 18, id_decision=f"x{i}"))
         self.assertLessEqual(len(c), 50)
+
+
+class TestEndurecerPorCadena(unittest.TestCase):
+    R1 = {"regla": "reconocimiento→fuerza_bruta", "fase_actual": "fuerza_bruta", "fase_avanzada": False,
+          "fases": [_fase("reconocimiento", 18)]}
+    R2 = {"regla": "fuerza_bruta→acceso", "fase_actual": "acceso", "fase_avanzada": True,
+          "fases": [_fase("reconocimiento", 18), _fase("fuerza_bruta", 20)]}
+
+    def test_sube_uno_con_reconocimiento_y_fuerza_bruta(self):
+        self.assertEqual(co.endurecer_prioridad(2, {"cadena": self.R1}), 3)
+
+    def test_fase_avanzada_es_prioridad_4(self):
+        self.assertEqual(co.endurecer_prioridad(2, {"cadena": self.R2}), 4)
+
+    def test_nunca_baja(self):
+        self.assertEqual(co.endurecer_prioridad(4, {"cadena": self.R1}), 4)
+        self.assertEqual(co.endurecer_prioridad(3, {}), 3)
+        self.assertEqual(co.endurecer_prioridad(3, {"cadena": {"regla": "otra"}}), 3)
+
+    def test_frases(self):
+        self.assertEqual(co.frases({"cadena": self.R1}),
+                         ["Forma parte de una cadena del mismo origen: reconocimiento → fuerza bruta."])
+        self.assertEqual(co.frases({"cadena": self.R2}),
+                         ["Fase avanzada: el atacante ya entró (reconocimiento → fuerza bruta → acceso consumado)."])
+        sin_recon = {**self.R2, "fases": [_fase("fuerza_bruta", 20)]}
+        self.assertEqual(co.frases({"cadena": sin_recon}),
+                         ["Fase avanzada: el atacante ya entró (fuerza bruta → acceso consumado)."])
+        self.assertEqual(co.frases({}), [])
+
+    def _decidir(self, **extra):
+        a = {**_fx("alerta_vp.json"), "familia": "acceso_consumado", **extra}
+        return lazo.decidir_incidente(a, _fx("hallazgos.json"), _fx("perfil.yml"), "prueba", CAT, "d1", "t")
+
+    def test_no_retiene_ni_cambia_la_accion(self):
+        sin = self._decidir()
+        con = self._decidir(cadena=self.R2)
+        for k in ("accion_final", "requiere_humano", "resultado_filtro", "accion_propuesta"):
+            self.assertEqual(con[k], sin[k], k)
+        self.assertGreaterEqual(con["prioridad"], sin["prioridad"])
+        self.assertEqual(con["prioridad"], 4)
+
+    def test_la_justificacion_lo_dice_antes_de_la_marca(self):
+        j = self._decidir(cadena=self.R2)["justificacion"]
+        self.assertIn("Fase avanzada: el atacante ya entró", j)
+        self.assertTrue(j.endswith("[justificación de plantilla]"), j)
+
+    def test_login_y_cadena_juntos(self):
+        j = self._decidir(cadena=self.R2, correlacion={"texto": "login correcto tras 6 fallos …; lo correlacionó el MDR"})["justificacion"]
+        self.assertLess(j.index("Login correcto tras 6 fallos"), j.index("Fase avanzada"))
+
+    def test_la_decision_lleva_cadena_y_prioridad_antes(self):
+        sin, con = self._decidir(), self._decidir(cadena=self.R2)
+        self.assertEqual(con["cadena"]["regla"], "fuerza_bruta→acceso")
+        self.assertEqual(con["cadena"]["prioridad_antes"], sin["prioridad"])
+
+    def test_sin_cadena_nada_cambia(self):
+        self.assertNotIn("cadena", self._decidir())
