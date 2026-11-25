@@ -160,6 +160,29 @@ llegó a bloquear (lo rechazaste, o fue amenaza enrutada), el deshacer no encuen
 - **INTRUSION** — acceso consumado (login tras fuerza bruta): **cortar la sesión viva** (`MATAR_CONEXION`).
 - **EXFIL** — exfiltración/C2 (conexión a destino malicioso): **bloquear el destino** en el borde, humano.
 - **MALWARE** — malware/rootkit (veredicto tipo VirusTotal): **aislar** el host, humano.
+- **SQLI/SWIFT/HSM** — ataques por servicio (Oracle 1521, SWIFT 48002, HSM 9000): SQLi **enruta** a appsec;
+  SWIFT y HSM (sondeo/acceso no autorizado a un servicio crítico) **bloquean la IP** (familia `reconocimiento`;
+  `servicio_expuesto` solo lo alcanza telnet sin tocar el motor). Cada uno con su regla local y, los
+  contenidos, su decoder para sacar la IP del atacante.
+- **LAT/CAD** — campañas de varios pasos (ver abajo).
+
+**Campañas (`banco.sh atacar lateral|cadena`):**
+
+```bash
+sh lab/banco/banco.sh atacar lateral [origen] [destino]   # def. taquilla -> web-banking
+sh lab/banco/banco.sh atacar cadena  [destino]            # def. web-banking
+```
+
+- **lateral:** compromete el `origen` interno (acceso consumado en él) y luego ataca **desde** él al
+  `destino`. El MDR lo etiqueta «movimiento lateral» con la parte 2 de la correlación; sin ella, un ataque
+  interno más. También entra en el soak (`atacar continuo`).
+- **cadena:** recon -> fuerza bruta -> acceso consumado contra el `destino`, los tres desde la **misma IP
+  externa**, para ejercitar la correlación de cadena del origen (necesita la rama de esa correlación para
+  verse etiquetada; sin ella, tres incidentes del mismo origen).
+
+> **Al tocar las reglas de Wazuh** (`lab/wazuh/local_rules_banco.xml`, `local_decoder_banco.xml`): el banco
+> las recarga al levantar Wazuh. Si cambias una regla con el banco ya en marcha, reinicia Wazuh
+> (`banco.sh down && banco.sh up`, o recarga el ruleset del contenedor) para que surtan efecto.
 
 **IP de origen rotativa (tecla `r`):** por defecto cada caso ataca desde su IP fija (p. ej. D1 desde
 `198.51.100.10`), así que al repetirlo choca con el bloqueo automático y con la supresión del MDR y "no pasa
