@@ -42,7 +42,7 @@ campo `cadena`. El visor lo enseña en el detalle de Aprobaciones y de Decisione
 
 ---
 
-### Tarea 1: el correlador `CadenaOrigen`
+### Task 1: el correlador `CadenaOrigen`
 
 **Ficheros:**
 - Modificar: `prototipo/motor/correlacion.py` (añadir; no tocar `LoginTrasFuerzaBruta`)
@@ -104,7 +104,7 @@ campo `cadena`. El visor lo enseña en el detalle de Aprobaciones y de Decisione
 - [ ] **Paso 4:** la misma orden → OK.
 - [ ] **Paso 5:** commit `feat(correlacion): CadenaOrigen recuerda las fases de cada origen`.
 
-### Tarea 2: el motor sube la prioridad y lo dice
+### Task 2: el motor sube la prioridad y lo dice
 
 **Ficheros:**
 - Modificar: `prototipo/motor/correlacion.py`, `prototipo/motor/triaje.py`, `prototipo/servicio/traza.py`
@@ -143,7 +143,7 @@ campo `cadena`. El visor lo enseña en el detalle de Aprobaciones y de Decisione
   del 24/11 siguen en verde.
 - [ ] **Paso 5:** commit `feat(correlacion): la cadena del origen sube la prioridad y lo dice`.
 
-### Tarea 3: el daemon alimenta y usa la cadena
+### Task 3: el daemon alimenta y usa la cadena
 
 **Ficheros:**
 - Modificar: `prototipo/servicio/stream.py` (`ejecutar`, `_al_llegar`, `escribir_traza`, `main`)
@@ -178,7 +178,7 @@ campo `cadena`. El visor lo enseña en el detalle de Aprobaciones y de Decisione
   `lab/banco/tests` → OK y con las mismas cuentas.
 - [ ] **Paso 5:** commit `feat(correlacion): el daemon recuerda la cadena de cada origen y la reconstruye al arrancar`.
 
-### Tarea 4: Aprobaciones — bloque «Cadena de este origen»
+### Task 4: Aprobaciones — bloque «Cadena de este origen»
 
 **Ficheros:**
 - Modificar: `prototipo/servicio/tablero.py` (`_vista_pendiente` añade `"cadena": dec.get("cadena")`),
@@ -222,7 +222,7 @@ campo `cadena`. El visor lo enseña en el detalle de Aprobaciones y de Decisione
 - [ ] **Paso 4:** las mismas pruebas, `npx tsc -b` y la suite completa del visor → OK.
 - [ ] **Paso 5:** commit `feat(visor): la cadena del origen en el detalle de Aprobaciones`.
 
-### Tarea 5: Decisiones — dos líneas en el detalle
+### Task 5: Decisiones — dos líneas en el detalle
 
 **Ficheros:**
 - Modificar: `visor/src/decisiones.ts` (`pasosDe`: el paso «Clasificación» añade a su `texto`, con
@@ -242,7 +242,7 @@ campo `cadena`. El visor lo enseña en el detalle de Aprobaciones y de Decisione
 - [ ] **Paso 4:** la suite completa del visor, `npx tsc -b` y `npm run build` → OK.
 - [ ] **Paso 5:** commit `feat(visor): la cadena del origen en el detalle de Decisiones`.
 
-### Tarea 6: comprobación con alertas reales, documentación y cierre
+### Task 6: comprobación con alertas reales, documentación y cierre
 
 **Ficheros:**
 - Modificar: `documentacion/07-fase7-documentacion-e-informe-final/manual-de-usuario.md` y
