@@ -151,7 +151,9 @@ class CadenaOrigen:
         for f in self._fases[ip].values():
             h = rafaga._instante({"timestamp": f.get("hora")})
             if (h is None or f.get("desenlace") == "falso_positivo" or not h < t
-                    or (t - h).total_seconds() > self.ventana_s):
+                    or (t - h).total_seconds() > self.ventana_s
+                    # solo las fases ANTERIORES en el orden: un segundo acceso no repite el primero
+                    or _ORDEN.index(f["fase"]) >= _ORDEN.index(actual)):
                 continue
             if f["fase"] not in ultimas or h >= ultimas[f["fase"]][0]:
                 ultimas[f["fase"]] = (h, f)

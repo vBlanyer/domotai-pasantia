@@ -208,6 +208,21 @@ class TestCadenaOrigen(unittest.TestCase):
         self.assertFalse(c2.anotar(acceso))
         self.assertNotIn("cadena", acceso)
 
+    def test_una_fase_igual_o_posterior_a_la_actual_no_se_repite(self):
+        # Reproducción con alertas reales (25/11): el segundo acceso del mismo origen decía
+        # «… → acceso consumado → acceso consumado». Solo cuentan las fases anteriores en el orden.
+        c = co.CadenaOrigen()
+        c.observar(self.IP, _fase("reconocimiento", 18))
+        c.observar(self.IP, _fase("fuerza_bruta", 20))
+        c.observar(self.IP, _fase("acceso", 21))
+        a = _llega("acceso_consumado", 22)
+        self.assertTrue(c.anotar(a))
+        self.assertEqual([f["fase"] for f in a["cadena"]["fases"]], ["reconocimiento", "fuerza_bruta"])
+        self.assertEqual(co.frases(a), ["Fase avanzada: el atacante ya entró (reconocimiento → fuerza bruta → acceso consumado)."])
+        b = _llega("acceso_credenciales", 23)                     # otra fuerza bruta: sin la de antes ni el acceso
+        self.assertTrue(c.anotar(b))
+        self.assertEqual([f["fase"] for f in b["cadena"]["fases"]], ["reconocimiento"])
+
     def test_fuera_de_la_ventana_no_cuenta(self):
         c = co.CadenaOrigen()
         c.observar(self.IP, _fase("reconocimiento", 20, seg=0, dia=23))
