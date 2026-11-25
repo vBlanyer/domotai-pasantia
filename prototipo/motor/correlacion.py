@@ -103,12 +103,16 @@ def fase_de_registro(reg):
     if not isinstance(reg, dict) or reg.get("tipo") not in (None, "decision", "pendiente"):
         return None
     ctx = reg.get("contexto") or {}
-    familia = ctx.get("familia") or (((reg.get("restaurar") or {}).get("alerta")) or {}).get("familia")
+    alerta_pend = ((reg.get("restaurar") or {}).get("alerta")) or {}
+    familia = ctx.get("familia") or alerta_pend.get("familia")
     origen = ctx.get("origen_ip") or reg.get("origen_ip")
     fase = FASE_DE_FAMILIA.get(familia)
     if not fase or not origen:
         return None
-    return origen, {"fase": fase, "hora": reg.get("timestamp"), "id_decision": reg.get("id_decision"),
+    # La hora del EVENTO: una tarjeta pendiente guarda en `timestamp` la hora de pared (registro_pendiente
+    # usa _ahora_iso), asi que para un pendiente se toma la de su alerta, como la decision resuelta.
+    hora = alerta_pend.get("timestamp") if reg.get("tipo") == "pendiente" else None
+    return origen, {"fase": fase, "hora": hora or reg.get("timestamp"), "id_decision": reg.get("id_decision"),
                     "activo": reg.get("activo"), "desenlace": _desenlace(reg)}
 
 
@@ -131,14 +135,36 @@ class CadenaOrigen:
         return c
 
     def observar(self, origen, fase):
-        """Guarda la fase (sustituye la del mismo id_decision: un pendiente que luego se resuelve)."""
+        """Guarda la fase. Clave = (fase, hora del evento): asi el pendiente, su decision resuelta y la
+        provisional de `observar_alerta` del mismo evento colapsan en una (misma hora de alerta). Poda las
+        mas viejas que la ventana para no crecer sin limite con un origen persistente."""
         if not origen or str(origen) in self.excluir:
             return
-        por_id = self._fases.setdefault(origen, {})
-        por_id[fase.get("id_decision") or f"_{len(por_id)}"] = dict(fase)
+        por_ev = self._fases.setdefault(origen, {})
+        clave = (fase.get("fase"), fase.get("hora") or fase.get("id_decision") or f"_{len(por_ev)}")
+        # una fase provisional (sin desenlace resuelto) no pisa una ya resuelta del mismo evento
+        previa = por_ev.get(clave)
+        if not (previa and fase.get("desenlace") == "pendiente" and previa.get("desenlace") != "pendiente"):
+            por_ev[clave] = dict(fase)
+        reciente = max((rafaga._instante({"timestamp": f.get("hora")}) for f in por_ev.values()
+                        if rafaga._instante({"timestamp": f.get("hora")})), default=None)
+        if reciente is not None:
+            for k, f in list(por_ev.items()):
+                h = rafaga._instante({"timestamp": f.get("hora")})
+                if h is not None and (reciente - h).total_seconds() > self.ventana_s:
+                    del por_ev[k]
         self._fases.move_to_end(origen)
         while len(self._fases) > self.max_origenes:
             self._fases.popitem(last=False)
+
+    def observar_alerta(self, alerta):
+        """Recuerda la alerta que llega como fase PROVISIONAL (desenlace pendiente), para que otra alerta
+        del mismo lote de agrupacion vea la fase antes de que su decision se escriba. La decision la
+        sustituye despues con su desenlace real (misma clave por la hora del evento)."""
+        fase = FASE_DE_FAMILIA.get(alerta.get("familia"))
+        if fase and alerta.get("origen_ip") and alerta.get("timestamp"):
+            self.observar(alerta["origen_ip"], {"fase": fase, "hora": alerta["timestamp"],
+                                                "id_decision": None, "activo": alerta.get("activo"), "desenlace": "pendiente"})
 
     def anotar(self, alerta):
         """Añade `cadena` a la alerta si continúa una fase anterior del mismo origen. True si la anotó."""

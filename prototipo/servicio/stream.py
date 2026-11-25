@@ -1021,6 +1021,9 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
             correlador.anotar(alerta)
         if cadena_origen is not None:              # después del login: puede haberla hecho acceso_consumado
             cadena_origen.anotar(alerta)
+            # y se recuerda al LLEGAR (fase provisional), para que otra alerta del mismo lote de agrupación
+            # la vea antes de que se escriba su decisión; la decisión la actualiza luego con su desenlace real.
+            cadena_origen.observar_alerta(alerta)
         ventana_rafaga.registrar(alerta)
         ventana_larga.registrar(alerta)
     def _suprimir(inc, previa):

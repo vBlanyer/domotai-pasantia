@@ -288,6 +288,15 @@ class TestCadenaOrigen(unittest.TestCase):
         self.assertIsNone(co.fase_de_registro({**dec, "contexto": {"familia": "malware", "origen_ip": self.IP}}))
         self.assertIsNone(co.fase_de_registro({"tipo": "actividad_propia", "origen_ip": self.IP}))
 
+    def test_la_fase_pendiente_usa_la_hora_del_evento_no_la_de_pared(self):
+        # La tarjeta pendiente guarda la hora de PARED en timestamp (registro_pendiente usa _ahora_iso);
+        # la fase debe tomar la hora del EVENTO (restaurar.alerta.timestamp), o la cadena «fuerza bruta →
+        # acceso» se pierde en modo web cuando la fuerza bruta aún espera a un analista.
+        pend = {"tipo": "pendiente", "id_decision": "BCO-9", "timestamp": "2026-11-24T19:25:00+0000",
+                "activo": "web-banking", "origen_ip": self.IP,
+                "restaurar": {"alerta": {"familia": "acceso_credenciales", "timestamp": "2026-11-24T19:20:00+0000"}}}
+        self.assertEqual(co.fase_de_registro(pend)[1]["hora"], "2026-11-24T19:20:00+0000")
+
     def test_desde_registros_reconstruye(self):
         reg = {"tipo": "decision", "id_decision": "BCO-1", "timestamp": "2026-11-24T19:18:00+0000",
                "activo": "api-movil", "accion_final": "BLOQUEAR_IP",
@@ -416,6 +425,20 @@ class TestCadenaEnElDaemon(unittest.TestCase):
             previa = co.CadenaOrigen.desde_registros(regs)
             _, decs = self._correr(self.INTRUSION, cadena_origen=previa)
         self.assertEqual(decs[-1]["cadena"]["regla"], "fuerza_bruta→acceso")
+
+    def test_con_ventana_de_agrupacion_la_cadena_no_se_pierde(self):
+        # El camino real del daemon agrupa 5 s; si la fase anterior solo se recuerda al ESCRIBIR su
+        # decision, una alerta del mismo lote no la ve. Con un reloj fijo, todo se decide en un lote.
+        buf = io.StringIO()
+        with self._sin_variable():
+            stream.ejecutar(self.RECON + self.FALLOS + self.LOGIN, hallazgos=_fx("hallazgos.json"),
+                            perfil=_fx("perfil.yml"), perfil_nombre="prueba", catalogo=CAT,
+                            ejecutor=lazo._EjecutorAuto(), justificar_fn=None, ventana_agrupacion=5,
+                            reloj=lambda: 1000.0, salida_traza=buf, escribir=lambda *a, **k: None, leer=lambda *_: "2")
+        decs = [json.loads(l) for l in buf.getvalue().splitlines() if l.strip() and json.loads(l).get("tipo") == "decision"]
+        acceso = [d for d in decs if d["contexto"]["familia"] == "acceso_consumado"]
+        self.assertTrue(acceso, "ninguna decision de acceso consumado")
+        self.assertEqual(acceso[0].get("cadena", {}).get("regla"), "fuerza_bruta→acceso")
 
     def test_decisiones_de_hace_mas_de_24h_no_cuentan(self):
         with self._sin_variable():
