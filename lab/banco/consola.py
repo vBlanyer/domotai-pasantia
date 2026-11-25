@@ -28,7 +28,9 @@ def cabecera(n, familia, origen, destino, servicio=None):
     if servicio:
         partes.append(f"· {servicio}")
     cab = " ".join(partes)
-    return f"{cab}\n   espera del MDR: {RESPUESTA_FAMILIA.get(familia, 'desconocida')}"
+    if familia in RESPUESTA_FAMILIA:
+        return f"{cab}\n   espera del MDR: {RESPUESTA_FAMILIA[familia]}"
+    return cab
 
 
 def linea_paso(clase, texto):

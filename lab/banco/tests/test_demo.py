@@ -271,8 +271,9 @@ class TestDemo(unittest.TestCase):
         i_cdb = objetivos.index("core-db") + 1                     # core-db presta sql (1521), no web
         tipos = casos.tipos_para(red.SERVICIOS["core-db"]["puertos"])
         self.assertNotIn("exploit_web", [t["clave"] for t in tipos])
-        # elegir el "cuarto tipo" ya no existe: la opción 4 es inválida y cancela
-        self.assertIsNone(demo.elegir_a_medida(self._resp([str(i_cdb), "4"])))
+        self.assertIn("sqli", [t["clave"] for t in tipos])          # core-db sí tiene su ataque de servicio
+        # hay 4 tipos (ssh, recon, telnet, sqli): la opción 5 no existe y cancela
+        self.assertIsNone(demo.elegir_a_medida(self._resp([str(i_cdb), "5"])))
 
     def test_elegir_a_medida_cancela_con_cero(self):
         self.assertIsNone(demo.elegir_a_medida(self._resp(["0"])))
@@ -368,11 +369,11 @@ class TestTandaContinua(unittest.TestCase):
     def _ids_lanzados(self, lineas):
         """Los ids de ataque en el orden en que la tanda los narró ('  [N] vuelta V · ID — ...')."""
         import re
-        return [m.group(1) for l in lineas for m in [re.search(r"· (\S+) —", l)] if m]
+        return [m.group(1) for l in lineas for m in [re.search(r"[·(]\s*(\S+) —", l)] if m]
 
     def _pool_por_vuelta(self):
         rotables = demo.casos_de_tanda()
-        return len(rotables) + len(demo.ATAQUES_HOST)
+        return len(rotables) + len(demo.ATAQUES_HOST) + 1   # +1: el movimiento lateral (ítem compuesto)
 
     def test_para_tras_las_vueltas_pedidas_y_cubre_todas_las_familias(self):
         llamadas, ejecutar = self._fake()
@@ -593,6 +594,36 @@ class TestCampanas(unittest.TestCase):
         cmd = llamadas[0][-1]
         self.assertIn("ossec-lockout", cmd)
         self.assertEqual(ad.familia_de({"groups": ["account_changed"]}), "abuso_de_cuenta")
+
+
+
+class TestIntegracion(unittest.TestCase):
+    def _fake(self):
+        llamadas = []
+        def ejecutar(args, **kw):
+            llamadas.append(args)
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return llamadas, ejecutar
+
+    def test_el_menu_a_medida_ofrece_el_ataque_de_servicio_solo_en_su_puerto(self):
+        titulos_swift = [t["titulo"] for t in casos.tipos_para([48002])]
+        self.assertTrue(any("SWIFT" in t for t in titulos_swift))
+        titulos_coredb = [t["titulo"] for t in casos.tipos_para([1521])]
+        self.assertFalse(any("SWIFT" in t for t in titulos_coredb))      # Review Focus 1
+        self.assertTrue(any("SQL" in t for t in titulos_coredb))
+
+    def test_la_tanda_continua_incluye_el_lateral_en_el_pool(self):
+        llamadas, ejecutar = self._fake()
+        salida = io.StringIO()
+        demo.tanda_continua(ejecutar=ejecutar, dormir=lambda *_: None, restaurar_cada=0,
+                            vueltas=1, escribir=salida.write)
+        self.assertIn("movimiento lateral", salida.getvalue())           # el lateral aparece en el soak
+
+    def test_auto_y_continuo_usan_la_consola(self):
+        _, ejecutar = self._fake()
+        salida = io.StringIO()
+        demo.tanda_automatica(ejecutar=ejecutar, dormir=lambda *_: None, escribir=salida.write)
+        self.assertIn("▶", salida.getvalue())
 
 
 if __name__ == "__main__":

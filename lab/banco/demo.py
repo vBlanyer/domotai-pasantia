@@ -456,13 +456,13 @@ def tanda_automatica(ejecutar=subprocess.run, dormir=time.sleep, repeticiones=1,
         for caso in vivos:
             src = _siguiente_rotada(caso, contadores)
             hecho += 1
-            escribir(f"  [{hecho}/{total}] {caso['id']} — {caso['titulo']} desde {src}")
+            escribir(consola.cabecera(hecho, caso.get("familia"), src, _nombre_destino(caso), caso.get("servicio")) + f"    ({caso['id']} — {caso['titulo']})")
             lanzar(caso, ejecutar=ejecutar, src_ip=src)
             dormir(gap)
     # Ataques de host: no rotan (no tienen IP de origen); se lanzan una vez cada uno, al final.
     for host in ATAQUES_HOST:
         hecho += 1
-        escribir(f"  [{hecho}/{total}] {host['id']} — {host['titulo']}")
+        escribir(consola.cabecera(hecho, host.get("familia"), "host", "web-banking", None) + f"    ({host['id']} — {host['titulo']})")
         host["lanzar"](ejecutar=ejecutar)
         dormir(gap)
     escribir(f"  tanda completa ({total} ataques). Deshaz con: sh lab/banco/banco.sh restaurar")
@@ -491,12 +491,18 @@ def tanda_continua(ejecutar=subprocess.run, dormir=time.sleep, gap=6, restaurar_
             # para que el orden no sea siempre el mismo (un soak realista, no un guion fijo).
             pool = [("red", c, _siguiente_rotada(c, contadores)) for c in rotables]
             pool += [("host", h, None) for h in ATAQUES_HOST]
+            pool += [("campana", campana_lateral(), None)]      # movimiento lateral como ítem compuesto
             rng.shuffle(pool)
             for tipo, item, src in pool:
                 lanzados += 1
+                if tipo == "campana":
+                    escribir(f"  [{lanzados}] vuelta {vuelta} · LAT — movimiento lateral")
+                    lanzar_campana(item, ejecutar=ejecutar, dormir=lambda *_: None, escribir=escribir, gap=0)
+                    tally["LAT"] = tally.get("LAT", 0) + 1
+                    continue
                 tally[item["id"]] = tally.get(item["id"], 0) + 1
                 desde = f" desde {src}" if src else ""
-                escribir(f"  [{lanzados}] vuelta {vuelta} · {item['id']} — {item['titulo']}{desde}")
+                escribir(consola.cabecera(lanzados, item.get("familia"), src or "host", _nombre_destino(item) if tipo == "red" else "web-banking", item.get("servicio")) + f"    ({item['id']} — {item['titulo']}{desde})")
                 if tipo == "red":
                     lanzar(item, ejecutar=ejecutar, src_ip=src)
                 else:

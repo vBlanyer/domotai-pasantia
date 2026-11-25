@@ -35,7 +35,8 @@ class TestAtaqueAMedida(unittest.TestCase):
         self.assertTrue(web <= set(claves([443, 80])))         # web-banking: todos los web
         self.assertTrue(web <= set(claves([8080])))            # atm
         for p in ([1521], [443], [], None):                    # ssh/recon/telnet, siempre
-            self.assertEqual({"fuerza_bruta", "recon", "telnet"}, set(claves(p)) - web)
+            self.assertTrue({"fuerza_bruta", "recon", "telnet"} <= set(claves(p)))
+        self.assertIn("sqli", claves([1521]))                  # y el ataque de servicio de su puerto
 
     def test_caso_a_medida_externo_ssh_trae_ataque_origen_y_deshacer(self):
         c = casos.caso_a_medida("fuerza_bruta", "internet", "198.51.100.10", "web-banking", "10.10.0.10")

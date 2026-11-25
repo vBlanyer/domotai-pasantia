@@ -98,7 +98,11 @@ def tipos_para(puertos):
     """Los tipos de ataque que tienen sentido contra un objetivo con esos puertos: la explotación
     web solo si presta un servicio HTTP; SSH, reconocimiento y telnet siempre."""
     tiene_web = bool(set(puertos or ()) & PUERTOS_WEB)
-    return [t for t in TIPOS_ATAQUE if tiene_web or not t["web"]]
+    base = [t for t in TIPOS_ATAQUE if tiene_web or not t["web"]]
+    # y el ataque de servicio de cada puerto presente en el objetivo (solo en su puerto): Review Focus 1.
+    servicios = [{"clave": SERVICIOS_ATACABLES[p]["clave"], "titulo": SERVICIOS_ATACABLES[p]["titulo"],
+                  "puerto": p, "servicio": True} for p in (puertos or ()) if p in SERVICIOS_ATACABLES]
+    return base + servicios
 
 
 def caso_a_medida(tipo, origen_nodo, origen_ip, destino_nodo, destino_ip, puerto=None):
