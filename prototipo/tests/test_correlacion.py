@@ -344,3 +344,68 @@ class TestEndurecerPorCadena(unittest.TestCase):
 
     def test_sin_cadena_nada_cambia(self):
         self.assertNotIn("cadena", self._decidir())
+
+
+def _cruda_t(ts, rule_id, grupos, ip="198.51.100.10"):
+    return json.dumps({"id": f"w{rule_id}{ts}", "timestamp": ts,
+                       "rule": {"id": rule_id, "level": 6, "groups": ["syslog", "sshd", *grupos], "mitre": {"id": ["T1078"]}},
+                       "predecoder": {"hostname": "objetivo-vuln", "program_name": "sshd"}, "data": {"srcip": ip},
+                       "full_log": f"sshd {rule_id} {ip}"})
+
+
+class TestCadenaEnElDaemon(unittest.TestCase):
+    RECON = [_cruda_t("2026-11-24T19:18:00+0000", "5706", ["recon"])]
+    FALLOS = [_cruda_t(f"2026-11-24T19:20:{s:02d}+0000", "5760", ["authentication_failed"]) for s in range(10, 16)]
+    LOGIN = [_cruda_t("2026-11-24T19:20:40+0000", "5715", ["authentication_success"])]
+
+    def _correr(self, lineas, **kw):
+        buf = io.StringIO()
+        stream.ejecutar(lineas, hallazgos=_fx("hallazgos.json"), perfil=_fx("perfil.yml"), perfil_nombre="prueba",
+                        catalogo=CAT, ejecutor=lazo._EjecutorAuto(), justificar_fn=None, ventana_agrupacion=0,
+                        salida_traza=buf, escribir=lambda *a, **k: None, leer=lambda *_: "2", **kw)
+        regs = [json.loads(l) for l in buf.getvalue().splitlines() if l.strip()]
+        return regs, [r for r in regs if r.get("tipo") == "decision"]
+
+    def _sin_variable(self):
+        return mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if k != "TRIAJE_CORRELACION_CADENA"}, clear=True)
+
+    def test_la_secuencia_completa_deja_la_cadena_en_las_decisiones(self):
+        with self._sin_variable():
+            _, decs = self._correr(self.RECON + self.FALLOS + self.LOGIN)
+        por_familia = {d["contexto"]["familia"]: d for d in decs}
+        self.assertEqual(por_familia["acceso_credenciales"]["cadena"]["regla"], "reconocimiento→fuerza_bruta")
+        acceso = por_familia["acceso_consumado"]
+        self.assertEqual(acceso["cadena"]["regla"], "fuerza_bruta→acceso")
+        self.assertTrue(acceso["cadena"]["fase_avanzada"])
+        self.assertEqual(acceso["prioridad"], 4)
+        self.assertNotIn("cadena", por_familia["reconocimiento"])
+
+    def test_mismo_desenlace_con_y_sin_cadena(self):
+        with self._sin_variable():
+            _, con = self._correr(self.RECON + self.FALLOS + self.LOGIN)
+        with mock.patch.dict(os.environ, {"TRIAJE_CORRELACION_CADENA": "0"}):
+            _, sin = self._correr(self.RECON + self.FALLOS + self.LOGIN)
+        clave = lambda d: (d["contexto"]["familia"], d.get("accion_final"), d.get("requiere_humano"), d.get("resultado_filtro"))
+        self.assertEqual([clave(d) for d in con], [clave(d) for d in sin])
+
+    def test_se_puede_apagar(self):
+        with mock.patch.dict(os.environ, {"TRIAJE_CORRELACION_CADENA": "0"}):
+            _, decs = self._correr(self.RECON + self.FALLOS + self.LOGIN)
+        self.assertFalse([d for d in decs if d.get("cadena")])
+
+    INTRUSION = [_cruda_t("2026-11-24T19:21:00+0000", "100600", ["intrusion"])]
+
+    def test_tras_reiniciar_se_reconstruye_desde_la_traza(self):
+        with self._sin_variable():
+            regs, _ = self._correr(self.RECON + self.FALLOS)
+            previa = co.CadenaOrigen.desde_registros(regs)
+            _, decs = self._correr(self.INTRUSION, cadena_origen=previa)
+        self.assertEqual(decs[-1]["cadena"]["regla"], "fuerza_bruta→acceso")
+
+    def test_decisiones_de_hace_mas_de_24h_no_cuentan(self):
+        with self._sin_variable():
+            regs, _ = self._correr(self.RECON + self.FALLOS)
+            previa = co.CadenaOrigen.desde_registros(regs)
+            tarde = [_cruda_t("2026-11-25T19:21:00+0000", "100600", ["intrusion"])]
+            _, decs = self._correr(tarde, cadena_origen=previa)
+        self.assertNotIn("cadena", decs[-1])

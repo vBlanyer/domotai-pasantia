@@ -9,7 +9,7 @@ contenedor: se canaliza `docker exec ... tail -F ... | python3 -m prototipo.serv
 import collections, hashlib, io, json, os, select, sys, threading, time
 import yaml
 from prototipo.entrada import ingesta, adaptador_wazuh
-from prototipo.motor import analisis, agrupacion, rafaga
+from prototipo.motor import analisis, agrupacion, correlacion, rafaga
 from prototipo.motor import perfil as perfilm
 from prototipo.servicio import casos, lazo, traza, validacion
 from prototipo.accion import fallos
@@ -862,7 +862,7 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
              hash_previo=traza.GENESIS, n_previos=0, nombre_traza="", linaje=None, estado_web=None,
              resumen=None, ruta_traza=None, lector_incidente=None, silencio_s=120, memoria=None,
              latido=None, actividad=None, perfil_fn=None, al_arrancar=(), numerador=None, restaurar=(),
-             reloj_comprobacion=time.monotonic):
+             reloj_comprobacion=time.monotonic, cadena_origen=None):
     """Consume `fuente_lineas` (iterable de str crudas o None en reposo) y triaja cada incidente.
 
     `salida_traza` es un objeto fichero; los registros se escriben encadenados por hash (RF-09)
@@ -908,6 +908,10 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
                     _indices[reg["id_decision"]] = cadena.n - 1
                     while len(_indices) > MemoriaDecisiones.MAX_ENTRADAS:
                         _indices.popitem(last=False)
+        if cadena_origen is not None:
+            fase = correlacion.fase_de_registro(reg)
+            if fase:
+                cadena_origen.observar(*fase)
     def _recordar(clave, d):
         memoria.recordar(clave, d, indice=_indices.get(d.get("id_decision")), ahora=reloj_comprobacion())
     for reg in al_arrancar or ():          # p. ej. la política de la empresa cargada (politica_cargada)
@@ -1001,13 +1005,22 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
     # Login correcto tras fuerza bruta del mismo origen (motor/correlacion): se anota al llegar cada alerta,
     # antes de agrupar y suprimir. Encendida por defecto; TRIAJE_CORRELACION_LOGIN=0 la apaga. El nodo de
     # gestión no se correlaciona: sus logins son actividad propia.
-    from prototipo.motor import correlacion
     correlador = (correlacion.LoginTrasFuerzaBruta(excluir={(perfil or {}).get("ip_gestion")})
                   if os.environ.get("TRIAJE_CORRELACION_LOGIN", "1") != "0" else None)
+
+    # Cadena del origen (motor/correlacion.CadenaOrigen): se alimenta de las decisiones que se escriben y anota
+    # la alerta que continúa una fase. `cadena_origen` llega reconstruido de la traza al arrancar (main).
+    # TRIAJE_CORRELACION_CADENA=0 la apaga. No se llama `cadena`: así se llama el escritor de la traza.
+    if os.environ.get("TRIAJE_CORRELACION_CADENA", "1") == "0":
+        cadena_origen = None
+    elif cadena_origen is None:
+        cadena_origen = correlacion.CadenaOrigen(excluir={(perfil or {}).get("ip_gestion")})
 
     def _al_llegar(alerta):
         if correlador is not None:
             correlador.anotar(alerta)
+        if cadena_origen is not None:              # después del login: puede haberla hecho acceso_consumado
+            cadena_origen.anotar(alerta)
         ventana_rafaga.registrar(alerta)
         ventana_larga.registrar(alerta)
     def _suprimir(inc, previa):
@@ -1704,6 +1717,10 @@ def main(argv):
         # segmentos (traza.leer_familia) queda para la Opción B de #6, que además debe pasar la
         # exclusión de revertidas a basarse en el hash del registro (único al concatenar), no en el índice.
         memoria = MemoriaDecisiones.desde_traza(previos, perfil)
+        # La cadena del origen también vuelve de la traza, pero solo de una íntegra: sin ella se empieza
+        # vacía (perder correlación no relaja nada). TRIAJE_CORRELACION_CADENA=0 la apaga dentro de ejecutar.
+        cadena_origen = (correlacion.CadenaOrigen.desde_registros(previos, excluir={perfil.get("ip_gestion")})
+                         if previos and traza.verificar(previos)["valida"] else None)
         # #1: la cola vive en memoria; las tarjetas sin resolver vuelven a ella si la traza es íntegra
         restaurables, perdidas = restaurar_al_arrancar(previos, web=bool(cfg["web"]))
         if perdidas:
@@ -1719,7 +1736,7 @@ def main(argv):
                      hash_previo=hash_previo, n_previos=n_previos, numerador=identificador.desde_traza(previos, identificador.prefijo_de(perfil)),
                      nombre_traza=os.path.basename(cfg["salida"]), linaje=linaje,
                      estado_web=estado_web, resumen=resumen, ruta_traza=cfg["salida"],
-                     lector_incidente=lector_incidente, memoria=memoria,
+                     lector_incidente=lector_incidente, memoria=memoria, cadena_origen=cadena_origen,
                      latido=(servidor.latido if servidor else None), actividad=actividad,
                      # el perfil vivo con la watchlist: «Revertir y vigilar» llega al motor y a la Consola
                      perfil_fn=((lambda: perfil_con_vigilancia(servidor.perfil, servidor.watchlist_ruta))
