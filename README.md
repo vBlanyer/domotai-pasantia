@@ -19,8 +19,8 @@ recomendado para una primera prueba. El **completo** levanta la demo en vivo.
 **Requisitos:** Python 3 (probado en 3.14) + PyYAML. Nada más (sin `pip`/`venv`/`pytest`). Desde la raíz del repo:
 
 ```bash
-# a. Las suites del núcleo deben dar OK (≈20 s en total)
-python3 -m unittest discover -s prototipo/tests      # 1467 tests
+# a. Las suites del núcleo deben dar OK (≈80 s en total)
+python3 -m unittest discover -s prototipo/tests      # 1729 tests
 python3 -m unittest discover -s evaluacion/tests      # 70 tests
 
 # b. Reproduce la evaluación frente al baseline de Wazuh (determinista, sin modelo)
@@ -35,8 +35,9 @@ ya están comprometidas en [`evaluacion/resultados/`](evaluacion/resultados/READ
 
 ### 2) Completo — demo en vivo con Docker
 
-**Requisitos:** Docker + Containerlab. (El visor web ya viene **construido** en `visor/dist` y lo sirve el
-daemon, así que **no hace falta Node/npm** para la demo.)
+**Requisitos:** Docker + Containerlab + Node/npm (para compilar el visor una sola vez tras clonar,
+ya que `visor/dist` está en `.gitignore`: `cd visor && npm ci && npm run build`; en el paquete de
+distribución `deploy/empaquetar.sh` ya viene precompilado).
 
 ```bash
 sh lab/banco/construir-imagen.sh        # construir la imagen de los nodos (una sola vez)
@@ -71,7 +72,7 @@ En otra terminal, **lanza ataques** por menú: `sh lab/banco/banco.sh atacar`. A
 
 | Componente | Dónde | Estado |
 |------------|-------|--------|
-| **Motor de triaje** (ingesta → clasifica → política → perfil de cliente → traza → acción con validación humana) | [`prototipo/`](prototipo/) | Funcional, **1467 tests** |
+| **Motor de triaje** (ingesta → clasifica → política → perfil de cliente → traza → acción con validación humana) | [`prototipo/`](prototipo/) | Funcional, **1729 tests** |
 | **Justificador con LLM real + RAG** (LLM local —1B por defecto; Llama-3.1-8B en GPU como objetivo—; recuperación aumentada local con embedder bge-m3 sobre corpus de MITRE/D3FEND/reglas/descartes, dependiente de la clase decidida) | [`prototipo/explicacion/justificador_llm.py`](prototipo/explicacion/justificador_llm.py), [`prototipo/explicacion/rag.py`](prototipo/explicacion/rag.py) | Funcional (requiere GPU; sustituto [`lab/scripts/llm_claude.py`](lab/scripts/llm_claude.py)) |
 | **Daemon en tiempo real** (agrupa en incidentes; valida con el analista; `--sin-llm`/`--con-llm`/`--agente`; healthcheck `/healthz`) | [`prototipo/servicio/stream.py`](prototipo/servicio/stream.py) | Funcional |
 | **Consola web** (14 vistas en el menú: Panel, Consola, Aprobaciones, Contenciones activas + *kill switch*, Decisiones, Incidentes, **Red** —mapa del cliente—, Ubicaciones, Watchlist, Trazas, Informe en PDF, Políticas de respuesta, Conectividad y Estado de servicios; acceso con un token por analista) | [`prototipo/servicio/tablero.py`](prototipo/servicio/tablero.py), [`visor/`](visor/) | Funcional, **492 tests** (React/TS) |

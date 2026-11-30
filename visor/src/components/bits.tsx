@@ -52,6 +52,8 @@ export function Vacio({ children }: { children: ReactNode }) {
 export function SinConexion({ causa }: { causa?: "auth" | "red" | "http" | "datos" }) {
   const cuerpo = causa === "auth"
     ? <>El daemon rechazó las credenciales (401): revisa el <b>token</b> de la consola (arriba a la derecha).</>
+    : causa === "http"
+    ? <>El daemon respondió con un error interno (HTTP 5xx): la consola sigue conectada, revisa el registro del servicio.</>
     : causa === "datos"
     ? <>El daemon respondió, pero con datos que este visor no entiende: ¿versiones distintas de visor y daemon?</>
     : <>Sin conexión con el daemon. Arráncalo con <code className="rounded bg-foreground/10 px-1 font-mono text-xs">--web</code> y
@@ -68,6 +70,7 @@ export function SinConexion({ causa }: { causa?: "auth" | "red" | "http" | "dato
 export function DatosCongelados({ fallo }: { fallo: { error?: string; causa?: "auth" | "red" | "http" | "datos"; desde?: number } }) {
   const hora = fallo.desde ? new Date(fallo.desde).toLocaleTimeString() : null
   const motivo = fallo.causa === "auth" ? "el daemon rechazó el token (401)"
+    : fallo.causa === "http" ? "el daemon devolvió un error interno (HTTP 5xx)"
     : fallo.causa === "datos" ? "la última respuesta no validó"
     : "se perdió la conexión con el daemon"
   return (

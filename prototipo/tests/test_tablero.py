@@ -2064,3 +2064,34 @@ class TestPostPolitica(unittest.TestCase):
         self.assertIs(srv.perfil, antes)
         self.assertFalse(os.path.exists(self.ov))
         self.assertFalse(os.path.exists(self.au))
+
+
+class TestRegresionValidacion(unittest.TestCase):
+    def test_reversion_con_escalada_booleana_no_rompe_trazas(self):
+        # Regresión: POST /api/revertir sobre una contención de agente/escalada escribe
+        # `"escalada": True` (bool). causa_de/contencion_de no pueden hacer .get() sobre bool.
+        reg = {"tipo": "reversion", "id_decision_revertida": "BCO-20261130-0001",
+               "escalada": True, "accion_id": "BLOQUEAR_IP", "nodo": "web-banking", "exito": True}
+        self.assertIsNone(tablero.causa_de(reg))
+        self.assertEqual(tablero.contencion_de(reg), ("sin_accion", None))
+
+    def test_lector_web_propaga_operador_en_modo_bloqueante(self):
+        # Regresión: en --web --agente (ruta bloqueante de LectorWeb), POST /api/aprobar debe
+        # conservar el operador para que stream.py lo anote en veredicto_por.
+        estado = tablero.EstadoTablero()
+        lector = tablero.LectorWeb(estado, timeout=2)
+        res = {}
+        def correr():
+            res["resp"] = lector("Elige [1-3]: ")
+            res["op"] = lector.ultimo_operador
+        hilo = threading.Thread(target=correr)
+        hilo.start()
+        for _ in range(50):
+            pends = estado.pendientes()
+            if pends:
+                self.assertTrue(estado.resolver(pends[0]["id"], "2", operador="qa.validator"))
+                break
+            time.sleep(0.01)
+        hilo.join(timeout=2)
+        self.assertEqual(res.get("resp"), "2")
+        self.assertEqual(res.get("op"), "qa.validator")

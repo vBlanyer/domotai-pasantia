@@ -466,10 +466,9 @@ def informe(resultados, cuando):
     for r in resultados:
         detalle = "; ".join(r["detalle"]) if r["detalle"] else r["titulo"]
         lineas.append(f"| {r['id']} | {r.get('nivel','')} | {r['resultado']} | {r['segundos']} s | {detalle} |")
-    lineas += ["", "**Notas:** K1 codifica un fallo conocido del prototipo (predice cascada `[]` aunque "
-               "middleware, web-banking, api-movil y atm caen de verdad); cuenta OK mientras el fallo "
-               "persista, y su título lo señala. Los casos de nivel `vivo` requieren `--con-vivo` con el "
-               "banco levantado; sin esa bandera salen OMITIDO."]
+    lineas += ["", "**Notas:** K1 avisa la cascada declarada (`api-movil`, `middleware`, `web-banking`; "
+               "`atm` queda fuera a propósito como dependencia no declarada, ver K3). Los casos de nivel "
+               "`vivo` requieren `--con-vivo` con el banco levantado; sin esa bandera salen OMITIDO."]
     return "\n".join(lineas) + "\n"
 
 

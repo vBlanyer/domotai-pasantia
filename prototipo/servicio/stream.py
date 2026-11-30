@@ -543,6 +543,9 @@ def _procesar_incidente(inc, hallazgos, perfil, perfil_nombre, catalogo, ejecuto
     d = lazo.procesar_lazo(rep, hallazgos, perfil, perfil_nombre, catalogo, ejecutor,
                            id_decision, rep.get("timestamp", ""), leer=leer, escribir=escribir, **kw)
     d = {**d, **meta, "decidido_en": conector.ahora_iso()}
+    operador = getattr(leer, "ultimo_operador", None)
+    if operador and (d.get("veredicto_humano") or d.get("veredicto_escalada")) and not d.get("veredicto_por"):
+        d["veredicto_por"] = operador
     if d.get("en_cola"):            # modo web no bloqueante: se resolverá y trazará al aprobar
         escribir(_linea_en_cola(d))
         for l in _lineas_porque(d):              # el porqué espera CON la tarjeta (caja negra)
@@ -1357,8 +1360,8 @@ def construir_mitigar_fn(agente, perfil, catalogo, ejecutor, escribir=print, hal
                                     activo=alerta.get("activo"))
         # Solo el generador por servidor entiende el esquema; con el subproceso se cae al formato
         # textual, que `parsear_accion` sigue aceptando.
-        gen = ((lambda p: base(p, esquema=esquema))
-               if base is justificador_llm.generador_servidor else base)
+        usa_esquema = base is justificador_llm.generador_servidor
+        gen = (lambda p: base(p, esquema=esquema)) if usa_esquema else base
         # `escribir` llega del lazo: en la web es el que alimenta la tarjeta; con print, las preguntas
         # del agente solo salían por la terminal del daemon y la tarjeta quedaba sin contexto.
         return ag.bucle_react(alerta, decision.get("clase"), perfil, catalogo, ejecutor,
@@ -1366,7 +1369,7 @@ def construir_mitigar_fn(agente, perfil, catalogo, ejecutor, escribir=print, hal
                               timestamp=decision.get("timestamp", ""),
                               indice=indice, embedder=rag.embedder_por_defecto(), escribir=escribir,
                               hallazgos=hallazgos, confianza=decision.get("confianza", 1.0),
-                              recomendacion=decision.get("recomendacion"))
+                              recomendacion=decision.get("recomendacion"), json_schema=usa_esquema)
     return _fn
 
 def _servidor_responde(url, plazo=2):
