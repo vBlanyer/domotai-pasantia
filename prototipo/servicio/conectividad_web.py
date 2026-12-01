@@ -231,7 +231,11 @@ def _rotacion_vista(srv):
 def _vigente(prueba, clave, fijada):
     """Una prueba solo vale con la MISMA clave del conector y la MISMA clave del host con las que se hizo:
     tras recrear el laboratorio, rotar la clave o aceptar otra del host, la vieja ya no dice nada."""
-    return bool(prueba) and prueba.get("clave_conector") == (clave or {}).get("huella") and prueba.get("huella_host") == fijada
+    if not prueba:
+        return False
+    if prueba.get("transporte") == "api_https":
+        return True
+    return prueba.get("clave_conector") == (clave or {}).get("huella") and prueba.get("huella_host") == fijada
 
 
 _CAMPOS_OPERATIVO = ("clase", "descripcion", "accion", "posible_ataque", "regresion")
@@ -367,7 +371,51 @@ def _efectivo(srv, usuario):
     return usuario or ajustes.get("usuario_defecto") or conector.SSH_USUARIO
 
 
+def _probar_api_https(srv, e, operador=None):
+    from prototipo.accion.conector import ahora_iso
+    cfg = e.get("conexion_api") or {}
+    url_base = str(cfg.get("url") or "").strip()
+    env_var = str(cfg.get("secreto_env") or "").strip()
+    pasos = []
+    if not url_base:
+        pasos.append({"paso": "URL de API configurada", "ok": False, "detalle": "falta conexion_api.url"})
+        estado, ok = "sin_aprovisionar", False
+    else:
+        pasos.append({"paso": "URL de API configurada", "ok": True, "detalle": url_base})
+        if not env_var or not os.environ.get(env_var):
+            pasos.append({"paso": "credencial en variable de entorno", "ok": False,
+                          "detalle": f"define {env_var or 'la variable secreto_env'} en el entorno del daemon"})
+            estado, ok = "sin_aprovisionar", False
+        else:
+            pasos.append({"paso": "credencial en variable de entorno", "ok": True, "detalle": f"{env_var} presente (secreto nunca expuesto)"})
+            abrir = getattr(srv, "conectividad_api_abrir", None)
+            ej = (transportes.ejecutor_api_https(e.get("backend"), cfg, _abrir=abrir)
+                  if abrir else transportes.ejecutor_api_https(e.get("backend"), cfg))
+            rc, out = ej(e["ip"], "api check_ip 0.0.0.0")
+            auth_err = isinstance(out, str) and ("HTTP 401" in out or "HTTP 403" in out)
+            if rc in (0, 1) and not auth_err:
+                pasos.append({"paso": "consulta HTTPS de solo lectura", "ok": True, "detalle": "endpoint accesible y autenticado"})
+                estado, ok = "verificada", True
+            else:
+                pasos.append({"paso": "consulta HTTPS de solo lectura", "ok": False, "detalle": (out or f"rc={rc}")[:180]})
+                estado, ok = ("sin_aprovisionar" if auth_err else "sin_acceso"), False
+    r = {"ok": ok, "estado": estado, "pasos": pasos, "en": ahora_iso(), "puerto": 443,
+         "usuario": env_var or "api", "por": operador, "transporte": "api_https",
+         "clave_conector": None, "huella_host": None}
+    with _lock:
+        srv.conectividad_pruebas[e["ip"]] = r
+        if ok:
+            srv.conectividad_operativo.pop(e["ip"], None)
+        try:
+            cx.guardar_pruebas(srv.ruta_pruebas, srv.conectividad_pruebas)
+        except OSError:
+            pass
+    return r
+
+
 def _probar(srv, modo, e, usuario, puerto, operador=None):
+    if e.get("transporte") == "api_https":
+        return _probar_api_https(srv, e, operador=operador)
     from prototipo.accion.conector import ahora_iso
     efectivo = _efectivo(srv, usuario)
     esperadas = _esperadas(srv, e)
@@ -782,15 +830,45 @@ def _post_maniobra(srv, modo, cuerpo, operador):
 
     # Escribir en la traza encadenada SHA-256 (si el daemon tiene ruta_traza)
     ruta_traza = getattr(srv, "ruta_traza", None)
+    estado = getattr(srv, "estado", None)
+    revertidos_ids = []
     if ruta_traza and os.path.exists(os.path.dirname(os.path.abspath(ruta_traza))):
+        from prototipo.accion import contenciones
         with traza.abrir_append(ruta_traza) as f:
             previos = traza.leer_registros(ruta_traza)
-            traza.Cadena(f, traza.ultimo_hash(ruta_traza), n=len(previos),
-                         nombre=os.path.basename(ruta_traza), linaje=traza.linaje_de(previos),
-                         ruta=ruta_traza).escribir(reg_traza)
+            cadena = traza.Cadena(f, traza.ultimo_hash(ruta_traza), n=len(previos),
+                                  nombre=os.path.basename(ruta_traza), linaje=traza.linaje_de(previos),
+                                  ruta=ruta_traza)
+            cadena.escribir(reg_traza)
+            if sentido == "liberar" and ok:
+                if params.get("ip") and params.get("puerto"):
+                    objetivo = f"{params['ip']}:{params['puerto']}/{params.get('proto') or 'tcp'}"
+                elif params.get("puerto") and not params.get("ip"):
+                    objetivo = f"{params['puerto']}/{'udp' if accion_id == 'BLOQUEAR_PUERTO_UDP' else 'tcp'}"
+                else:
+                    objetivo = params.get("ip") or params.get("servicio")
+                for act in contenciones.activas(previos, cat):
+                    if act.get("objetivo") == objetivo and act.get("nodo") == e["nombre"] and act.get("accion_id") == accion_id:
+                        cadena.escribir({
+                            "tipo": "reversion",
+                            "id_decision_revertida": act.get("id_decision"),
+                            "indice_revertido": act["indice"],
+                            "accion_id": accion_id,
+                            "nodo": e["nombre"],
+                            "comando_ejecutado": cmd_ejec,
+                            "codigo_salida": rc,
+                            "salida": f"liberado mediante maniobra manual ({op})",
+                            "exito": True,
+                            "motivo": motivo,
+                            "operador": operador,
+                            "timestamp": ahora,
+                        })
+                        if act.get("id_decision"):
+                            revertidos_ids.append(act["id_decision"])
+    if revertidos_ids and estado is not None:
+        estado.olvidar(revertidos_ids)
     _auditar(srv, operador, "maniobra", e["nombre"], None,
              {"operacion": op, "params": params, "exito": ok, "motivo": motivo, **({"ttl_min": ttl_min} if ttl_min else {})})
-    estado = getattr(srv, "estado", None)
     if estado is not None:
         estado.anotar_linea(f"⚙ maniobra {op} en {e['nombre']} ({params}) -> {'OK' if ok else 'FALLÓ'} · por {operador}")
     return (200 if ok else 409), {
@@ -947,11 +1025,12 @@ def _post_alta(srv, modo, cuerpo, operador):
     e = _equipo(srv, nombre)
     if not e or e.get("alta") != "pendiente":
         return 400, {"error": "no hay un alta pendiente de ese equipo"}
-    correr = srv.conectividad_correr(modo)
-    rc, kh = correr(["cat", conector.SSH_KNOWN_HOSTS])
-    fijada = (cx.huellas_fijadas(kh) if rc == 0 else {}).get(e["ip"])
-    if not fijada or fijada != cuerpo.get("huella"):
-        return 409, {"error": "fija antes la clave del host del equipo con la huella que imprimió el paquete"}
+    if e.get("transporte") != "api_https":
+        correr = srv.conectividad_correr(modo)
+        rc, kh = correr(["cat", conector.SSH_KNOWN_HOSTS])
+        fijada = (cx.huellas_fijadas(kh) if rc == 0 else {}).get(e["ip"])
+        if not fijada or fijada != cuerpo.get("huella"):
+            return 409, {"error": "fija antes la clave del host del equipo con la huella que imprimió el paquete"}
     _, usuario, puerto = _candidatos(srv, e, {})
     prueba = _probar(srv, modo, e, usuario, puerto, operador)
     _auditar(srv, operador, "prueba", e["nombre"], None, {"estado": prueba["estado"], "reglas": (prueba.get("reglas") or {}).get("estado")})

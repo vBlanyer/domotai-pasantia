@@ -156,6 +156,8 @@ export function AltaEquipo({ d, equipo, pasoInicial, abrirPrompt, onCerrar, onCa
   const [simulando, setSimulando] = useState(false)
   const [simRes, setSimRes] = useState<ResultadoSimulacion[] | null>(null)
   const [simPuerto, setSimPuerto] = useState("80")
+  const [simProto, setSimProto] = useState<"tcp" | "udp">("tcp")
+  const [simServicio, setSimServicio] = useState("")
   const [simIp, setSimIp] = useState("203.0.113.50")
 
   useEffect(() => {
@@ -239,11 +241,15 @@ export function AltaEquipo({ d, equipo, pasoInicial, abrirPrompt, onCerrar, onCa
     if (!nombre) return
     setSimulando(true); setError(null)
     const pt = Number(simPuerto) || 80
-    const escenarios = [
-      { nombre: `Prueba puerto ${pt}/tcp`, origen_ip: simIp.trim() || "203.0.113.50", puerto_destino: pt, protocolo: "tcp", servicio: pt === 80 ? "http" : pt === 443 ? "https" : pt === 22 ? "ssh" : "app" },
+    const svc = simServicio.trim() || (pt === 80 ? "http" : pt === 443 ? "https" : pt === 22 ? "ssh" : pt === 53 ? "dns" : "app")
+    const escenarios: Record<string, unknown>[] = [
+      { nombre: `Prueba puerto ${pt}/${simProto}`, origen_ip: simIp.trim() || "203.0.113.50", puerto_destino: pt, protocolo: simProto, servicio: svc },
       { nombre: "Ataque HTTPS (443/tcp)", origen_ip: simIp.trim() || "203.0.113.50", puerto_destino: 443, protocolo: "tcp", servicio: "https" },
       { nombre: "Fuerza bruta SSH (22/tcp)", origen_ip: simIp.trim() || "203.0.113.50", puerto_destino: 22, protocolo: "tcp", servicio: "ssh" },
     ]
+    if (simServicio.trim()) {
+      escenarios.push({ nombre: `Parar servicio ${simServicio.trim()}`, origen_ip: simIp.trim() || "203.0.113.50", puerto_destino: pt, protocolo: simProto, servicio: simServicio.trim(), accion_prueba: "CERRAR_SERVICIO" })
+    }
     const r = await simularPoliticaEquipo(nombre, payloadPolitica(), escenarios)
     setSimulando(false)
     if (r.status !== 200) { setError(String(r.datos.error ?? `HTTP ${r.status}`)); return }
@@ -291,9 +297,9 @@ export function AltaEquipo({ d, equipo, pasoInicial, abrirPrompt, onCerrar, onCa
     else setError(String(r.datos.error ?? `HTTP ${r.status}`))
   }
   async function alta() {
-    if (!host?.presentada) return
+    if (!esApi && !host?.presentada) return
     setOcupado(true); setError(null)
-    if (host.fijada !== host.presentada) {
+    if (!esApi && host?.presentada && host.fijada !== host.presentada) {
       const a = await aceptarClaveHost(nombre, host.presentada, !!host.fijada)
       if (a.status !== 200) { setOcupado(false); setError(String(a.datos.error ?? `HTTP ${a.status}`)); return }
     }
@@ -307,7 +313,7 @@ export function AltaEquipo({ d, equipo, pasoInicial, abrirPrompt, onCerrar, onCa
       } else setError(p.status === 200 ? "la prueba no pasa: revisa sus pasos" : String(p.datos.error ?? `HTTP ${p.status}`))
       return
     }
-    const r = await darDeAlta(nombre, host.presentada)
+    const r = await darDeAlta(nombre, esApi ? null : (host?.presentada ?? null))
     setOcupado(false)
     if (r.datos.prueba) setPrueba(r.datos.prueba as PruebaConexion)
     onCambio()
@@ -686,10 +692,14 @@ export function AltaEquipo({ d, equipo, pasoInicial, abrirPrompt, onCerrar, onCa
                 ))}
                 <div className="flex flex-wrap items-center gap-2">
                   <Boton className="h-7 text-xs" onClick={agregarRegla}><Plus className="size-3.5" />Añadir regla</Boton>
-                  {existente && (
+                  {(existente || primeraVez) && (
                     <>
-                      <span className="ml-auto text-xs text-muted-foreground">Simular ataque a puerto:</span>
+                      <span className="ml-auto text-xs text-muted-foreground">Simular:</span>
                       <input inputMode="numeric" aria-label="Puerto a simular" className="h-7 w-16 rounded border border-border bg-card px-2 font-mono text-xs" value={simPuerto} onChange={(e) => setSimPuerto(e.target.value.replace(/[^\d]/g, ""))} />
+                      <select aria-label="Protocolo a simular" className="h-7 rounded border border-border bg-card px-1.5 font-mono text-xs" value={simProto} onChange={(e) => setSimProto(e.target.value as "tcp" | "udp")}>
+                        <option value="tcp">tcp</option><option value="udp">udp</option>
+                      </select>
+                      <input aria-label="Servicio a simular (opcional)" className="h-7 w-24 rounded border border-border bg-card px-2 font-mono text-xs" placeholder="servicio" value={simServicio} onChange={(e) => setSimServicio(e.target.value.trim())} />
                       <input aria-label="IP origen a simular" className="h-7 w-28 rounded border border-border bg-card px-2 font-mono text-xs" value={simIp} onChange={(e) => setSimIp(e.target.value.trim())} />
                       <Boton className="h-7 text-xs" onClick={simularAhora} disabled={simulando}><Play className="size-3" />{simulando ? "Simulando…" : "Simular reglas"}</Boton>
                     </>
@@ -747,23 +757,35 @@ export function AltaEquipo({ d, equipo, pasoInicial, abrirPrompt, onCerrar, onCa
         {paso === 4 && (
           <>
             <div className="grid gap-4 sm:grid-cols-[1.25fr_1fr]">
-              <div className="space-y-2 text-[12.5px]">
-                <div className="font-medium">Clave que presenta {nombre} ahora</div>
-                {host ? <div className="rounded-md border border-border bg-muted px-2.5 py-2 font-mono text-[12.5px] [overflow-wrap:anywhere]">{host.presentada ?? "no responde"}</div>
-                  : <Boton onClick={leer} disabled={ocupado}>Leer la clave del equipo</Boton>}
-                <p className="text-[11.5px] text-muted-foreground">Compárala con la línea {host?.tipo ? `(${host.tipo})` : ""} que imprimió el paquete en el equipo. Si no coincide, o la imprimió otro equipo (mira su <code>root@…</code>), no sigas.</p>
-                {host?.presentada && (
-                  <label className="flex items-center gap-2"><input type="checkbox" className="size-4 accent-primary" checked={coincide} onChange={(e) => setCoincide(e.target.checked)} />Coincide con la que imprimió el equipo</label>
-                )}
-              </div>
+              {esApi ? (
+                <div className="space-y-2 text-[12.5px]">
+                  <div className="font-medium">Verificación API HTTPS de {nombre}</div>
+                  <div className="space-y-1 rounded-md border border-border bg-muted px-3 py-2 text-xs">
+                    <div>Endpoint: <span className="font-mono text-foreground">{apiUrl || "sin configurar"}</span></div>
+                    <div>Variable de secreto en el daemon: <span className="font-mono text-foreground">{apiEnv || "sin configurar"}</span></div>
+                    <div>Certificado TLS: <span className="font-mono text-foreground">{apiTls ? "verificado" : "autofirmado permitido"}</span></div>
+                  </div>
+                  <p className="text-[11.5px] text-muted-foreground">Este equipo usa API REST HTTPS (no requiere clave de host SSH). El token se lee únicamente desde la variable de entorno del proceso.</p>
+                </div>
+              ) : (
+                <div className="space-y-2 text-[12.5px]">
+                  <div className="font-medium">Clave que presenta {nombre} ahora</div>
+                  {host ? <div className="rounded-md border border-border bg-muted px-2.5 py-2 font-mono text-[12.5px] [overflow-wrap:anywhere]">{host.presentada ?? "no responde"}</div>
+                    : <Boton onClick={leer} disabled={ocupado}>Leer la clave del equipo</Boton>}
+                  <p className="text-[11.5px] text-muted-foreground">Compárala con la línea {host?.tipo ? `(${host.tipo})` : ""} que imprimió el paquete en el equipo. Si no coincide, o la imprimió otro equipo (mira su <code>root@…</code>), no sigas.</p>
+                  {host?.presentada && (
+                    <label className="flex items-center gap-2"><input type="checkbox" className="size-4 accent-primary" checked={coincide} onChange={(e) => setCoincide(e.target.checked)} />Coincide con la que imprimió el equipo</label>
+                  )}
+                </div>
+              )}
               <div className="space-y-2 text-[12.5px]">
                 <div className="font-medium">Prueba</div>
-                {prueba ? <Pasos p={prueba} /> : <p className="text-muted-foreground">Al dar de alta se prueba la conexión completa: entrar, el catálogo, la denegación y que sudo coincida con su papel.</p>}
+                {prueba ? <Pasos p={prueba} /> : <p className="text-muted-foreground">{esApi ? "Al dar de alta se comprueba que la URL responde y que la variable de entorno del token está disponible en el daemon." : "Al dar de alta se prueba la conexión completa: entrar, el catálogo, la denegación y que sudo coincida con su papel."}</p>}
               </div>
             </div>
             <div className="flex justify-between">
               <Boton onClick={() => setPaso(3)}>Atrás</Boton>
-              <Boton tono="pri" onClick={alta} disabled={!host?.presentada || !coincide || ocupado}>{ocupado ? "Probando…" : `Dar de alta ${nombre}`}</Boton>
+              <Boton tono="pri" onClick={alta} disabled={(!esApi && (!host?.presentada || !coincide)) || ocupado}>{ocupado ? "Probando…" : `Dar de alta ${nombre}`}</Boton>
             </div>
           </>
         )}

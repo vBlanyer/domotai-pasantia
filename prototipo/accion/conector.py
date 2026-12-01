@@ -84,7 +84,28 @@ def ahora_iso():
     import datetime
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds")
 
+def resolver_ejecutor(orden, ejecutor):
+    """Despacha el transporte específico del equipo (`api_https`, `docker_exec`, `ssh_windows`,
+    `ssh_routeros`) cuando la orden lo declara y `ejecutor` es uno de los ejecutores SSH de
+    producción (preservando ejecutores inyectados por pruebas unitarias)."""
+    tr = (orden or {}).get("transporte")
+    if tr not in ("api_https", "docker_exec", "ssh_windows", "ssh_routeros"):
+        return ejecutor
+    if ejecutor not in (ejecutor_ssh_clave, ejecutor_ssh_directo, _ejecutor_rearmable):
+        return ejecutor
+    from prototipo.accion import transportes
+    modo = "directo" if ejecutor is ejecutor_ssh_directo else modo_actual()
+    eq = {
+        "nombre": orden.get("nodo_objetivo"),
+        "backend": orden.get("backend") or backends.BACKEND_DEFECTO,
+        "transporte": tr,
+        "conexion_api": orden.get("conexion_api"),
+    }
+    return transportes.ejecutor_para_equipo(eq, modo)
+
+
 def ejecutar_orden(orden, catalogo, ejecutor, timestamp):
+    ejecutor = resolver_ejecutor(orden, ejecutor)
     cat = backends.catalogo_para_backend(catalogo, orden.get("backend")) if orden.get("backend") else catalogo
     acc = cat[orden["accion_id"]]
     if not ip_valida(orden.get("nodo_ip")):

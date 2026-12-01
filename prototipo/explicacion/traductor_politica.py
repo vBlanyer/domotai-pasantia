@@ -159,10 +159,11 @@ def _detectar_papel(t, backend, actual=None):
 
 def _parsear_lista_puertos(trozo, proto_def="tcp"):
     out = []
-    for m in re.finditer(r"\b(\d{1,5})(?:/(tcp|udp))?\b", trozo):
+    # Soporta "80", "80/tcp", "53 udp", "80 y 443"
+    for m in re.finditer(r"\b(\d{1,5})(?:\s*/\s*(tcp|udp)|\s+(tcp|udp))?\b", trozo):
         n = int(m.group(1))
         if 1 <= n <= 65535:
-            pr = m.group(2) or proto_def
+            pr = m.group(2) or m.group(3) or proto_def
             spec = f"{n}/{pr}"
             if spec not in out:
                 out.append(spec)
@@ -171,15 +172,28 @@ def _parsear_lista_puertos(trozo, proto_def="tcp"):
 
 def _extraer_puertos_protegidos(t):
     puertos = []
-    lista_nums = r"(\d{1,5}(?:/(?:tcp|udp))?(?:\s*(?:,|y|ni)\s*\d{1,5}(?:/(?:tcp|udp))?)*)"
+    p_tok = r"\d{1,5}(?:\s*/\s*(?:tcp|udp)|\s+(?:tcp|udp))?"
+    lista_nums = rf"({p_tok}(?:\s*(?:,|y|ni)\s*(?:el\s+)?{p_tok})*)"
     patron = re.compile(
         r"(?:proteg\w*|(?:no|nunca|ni|jamas|sin|evit\w*|prohib\w*)[^.;\n]{0,30}?(?:bloqu\w*|cerr\w*|cierr\w*|cort\w*|toc\w*|toqu\w*)|"
         r"mantener|siempre\s+abiert\w*|critico\w*|salvo|excepto)[^.;\n]{0,45}?"
-        r"(?:puertos?\s*(?:(tcp|udp)\s*)?|(tcp|udp)\s+)" + lista_nums
+        r"(?:(?:puertos?\s*(?:(tcp|udp)\s*)?|(tcp|udp)\s+)|(?:el|los)\s+)" + lista_nums
     )
     for m in patron.finditer(t):
         pr = m.group(1) or m.group(2) or "tcp"
         for spec in _parsear_lista_puertos(m.group(3), pr):
+            if spec not in puertos:
+                puertos.append(spec)
+    # También patrones explícitos "no toques 5432" / "no bloquees 443/tcp" sin artículo
+    patron_dir = re.compile(
+        r"(?:proteg\w*|(?:no|nunca|ni|jamas)\s+(?:bloqu\w*|cerr\w*|cierr\w*|toc\w*|toqu\w*))\s+" + lista_nums
+    )
+    for m in patron_dir.finditer(t):
+        # Evitar falsos positivos de IPs (seguidas de punto)
+        fin = m.end()
+        if fin < len(t) and t[fin] == ".":
+            continue
+        for spec in _parsear_lista_puertos(m.group(1), "tcp"):
             if spec not in puertos:
                 puertos.append(spec)
     patron_inv = re.compile(
@@ -195,17 +209,18 @@ def _extraer_puertos_protegidos(t):
 
 
 def _extraer_puertos_objetivo_bloqueo(t, protegidos):
-    """Extrae puertos explícitamente autorizados para bloquear/filtrar (ej. 'solo puerto 80', 'bloquear 80 y 8080')."""
+    """Extrae puertos explícitamente autorizados para bloquear/filtrar (ej. 'solo puerto 80', 'bloquear 80/tcp', 'puerto 53 udp')."""
     puertos = []
     prot_set = set(protegidos)
-    lista_nums = r"(\d{1,5}(?:/(?:tcp|udp))?(?:\s*(?:,|y)\s*\d{1,5}(?:/(?:tcp|udp))?)*)"
+    p_tok = r"\d{1,5}(?:\s*/\s*(?:tcp|udp)|\s+(?:tcp|udp))?"
+    lista_nums = rf"({p_tok}(?:\s*(?:,|y)\s*(?:el\s+)?{p_tok})*)"
     patrones = (
         r"(?:solo|unicamente|solamente)[^.;\n]{0,45}?(?:puerto|puertos)\s*(?:(tcp|udp)\s*)?" + lista_nums,
         r"(?:bloqu\w*|filtr\w*|contener|limitar)[^.;\n]{0,40}?(?:al\s+|el\s+|los\s+|en\s+(?:el\s+|los\s+)?)?(?:puerto|puertos)\s*(?:(tcp|udp)\s*)?" + lista_nums,
+        r"(?:solo|unicamente|solamente|bloqu\w*|filtr\w*|contener|limitar)\s+(?:en\s+|al\s+|el\s+|los\s+)?()(\d{1,5}\s*/\s*(?:tcp|udp)(?:\s*(?:,|y)\s*\d{1,5}\s*/\s*(?:tcp|udp))*)",
     )
     for pat in patrones:
         for m in re.finditer(pat, t):
-            # Evitar falsos positivos si el fragmento es negativo ("no bloquear puerto 443")
             inicio = max(0, m.start() - 15)
             previo = t[inicio:m.start()]
             if re.search(r"\b(?:no|nunca|ni|jamas|sin|evit\w*)\s*$", previo):
@@ -236,12 +251,26 @@ def _extraer_origenes_protegidos(t):
 
 
 def _extraer_ttl(t):
-    m = re.search(r"(?:durante|por|ttl(?:\s+de)?|expir\w*\s+en)\s+(\d{1,4})\s*(minutos?|min|horas?|h)\b", t)
+    if re.search(r"\bmedia\s+hora\b", t):
+        return 30
+    if re.search(r"\b(?:una|1)\s+hora\b", t):
+        return 60
+    m = re.search(
+        r"(?:durante|por|ttl(?:\s+de)?|expir\w*\s+en|temporal\w*(?:\s+de)?)\s+(\d{1,4})\s*(minutos?|mins?|m|horas?|hrs?|h|dias?|d)\b",
+        t,
+    )
+    if not m:
+        m = re.search(r"\bttl\s*[:=]?\s*(\d{1,4})\s*(minutos?|mins?|m|horas?|hrs?|h|dias?|d)\b", t)
     if not m:
         return None
     val = int(m.group(1))
     unit = m.group(2)
-    mins = val * 60 if unit.startswith("h") else val
+    if unit.startswith("d"):
+        mins = val * 1440
+    elif unit.startswith("h"):
+        mins = val * 60
+    else:
+        mins = val
     return mins if 1 <= mins <= 10080 else None
 
 
@@ -346,7 +375,13 @@ def interpretar_prompt_determinista(prompt, catalogo, equipo=None):
         base_ips = ["BLOQUEAR_IP"] + (["BLOQUEAR_IP_FIREWALL"] if papel == "cortafuegos" else [])
         acciones = [a for a in (catalogom._OBSERVAR + base_ips) if a in catalogo]
     elif solo_otros_no and puertos_objetivo:
-        acciones = [a for a in (catalogom._OBSERVAR + ["BLOQUEAR_IP_PUERTO", "BLOQUEAR_PUERTO"]) if a in catalogo]
+        pide_cerrar_puerto = bool(re.search(r"\b(cerr\w*\s+(?:el\s+)?puerto|bloqu\w*\s+(?:el\s+)?puerto\s+completo|bloqu\w*\s+todo\s+el\s+puerto)\b", t))
+        base_p = ["BLOQUEAR_IP_PUERTO"]
+        if pide_cerrar_puerto:
+            base_p.append("BLOQUEAR_PUERTO")
+        if any(p.endswith("/udp") for p in puertos_objetivo) and pide_cerrar_puerto:
+            base_p.append("BLOQUEAR_PUERTO_UDP")
+        acciones = [a for a in (catalogom._OBSERVAR + base_p) if a in catalogo]
 
     quitar = set()
     if negar_servicios:
@@ -482,14 +517,68 @@ def _prompt_sistema_llm(prompt_operador, catalogo, equipo=None):
     )
 
 
+def _extraer_json_objeto(texto):
+    """Extrae un dict JSON aunque el LLM remoto (p. ej. Pepo / OpenAI) lo envuelva en bloques
+    Markdown ```json ... ``` o texto introductorio breve."""
+    s = (texto or "").strip()
+    if not s:
+        return None
+    # 1. Intento directo
+    try:
+        datos = json.loads(s)
+        if isinstance(datos, dict):
+            return datos
+    except ValueError:
+        pass
+    # 2. Quitar cercas ```json ... ```
+    m_fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", s, flags=re.DOTALL | re.IGNORECASE)
+    if m_fence:
+        try:
+            datos = json.loads(m_fence.group(1))
+            if isinstance(datos, dict):
+                return datos
+        except ValueError:
+            pass
+    # 3. Primer objeto {...} balanceado
+    inicio = s.find("{")
+    if inicio >= 0:
+        prof = 0
+        en_str = False
+        esc = False
+        for i in range(inicio, len(s)):
+            ch = s[i]
+            if en_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    en_str = False
+                continue
+            if ch == '"':
+                en_str = True
+            elif ch == "{":
+                prof += 1
+            elif ch == "}":
+                prof -= 1
+                if prof == 0:
+                    try:
+                        datos = json.loads(s[inicio : i + 1])
+                        if isinstance(datos, dict):
+                            return datos
+                    except ValueError:
+                        return None
+    return None
+
+
 def interpretar_prompt_llm(prompt, catalogo, equipo=None, generador=None, timeout=180):
-    """Traduce `prompt` con el LLM local (`json_schema`, `temperature=0`, `prioridad=True`)."""
+    """Traduce `prompt` con el LLM (local o remoto Pepo, `json_schema`, `temperature=0`, `prioridad=True`)."""
     gen = generador or justificador_llm.generador_servidor
     enunciado = _prompt_sistema_llm(prompt, catalogo, equipo=equipo)
     esquema = esquema_propuesta(catalogo)
     try:
         if gen is justificador_llm.generador_servidor:
-            salida = gen(enunciado, n_tokens=360, temperatura=0, esquema=esquema, timeout=timeout, prioridad=True)
+            salida = gen(enunciado, n_tokens=700, temperatura=0, esquema=esquema, timeout=timeout, prioridad=True)
         else:
             try:
                 salida = gen(enunciado, esquema=esquema, temperatura=0)
@@ -498,18 +587,15 @@ def interpretar_prompt_llm(prompt, catalogo, equipo=None, generador=None, timeou
     except Exception:
         salida = ""
     if salida:
-        try:
-            datos = json.loads(salida)
-            if isinstance(datos, dict):
-                modelo = ((justificador_llm._modelo_api_entorno() or justificador_llm._MODELO_SERVIDOR or "llm")
-                          if gen is justificador_llm.generador_servidor else "llm")
-                return datos, "llm", modelo, None
-        except ValueError:
-            pass
+        datos = _extraer_json_objeto(salida)
+        if isinstance(datos, dict):
+            modelo = ((justificador_llm._modelo_api_entorno() or justificador_llm._MODELO_SERVIDOR or "llm")
+                      if gen is justificador_llm.generador_servidor else "llm")
+            return datos, "llm", modelo, None
     det = interpretar_prompt_determinista(prompt, catalogo, equipo=equipo)
     return (
         det, "determinista_fallback", None,
-        "El modelo LLM local no respondió a tiempo o devolvió salida no válida: se usó el intérprete determinista.",
+        "El modelo LLM no respondió a tiempo o devolvió salida no válida: se usó el intérprete determinista.",
     )
 
 

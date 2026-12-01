@@ -68,6 +68,7 @@ def revertir(registro, catalogo, ejecutor, timestamp, motivo=""):
     if not ejec.get("exito") and not ejec.get("idempotente"):
         # Se avisa pero se intenta igual: si la accion fallo a medias, revertir es lo prudente.
         base["aviso"] = "la ejecucion original no consta como exitosa"
+    ejecutor = conector.resolver_ejecutor(orden, ejecutor)
     rc, salida = ejecutor(orden["nodo_ip"], cmd)
     # La verificacion de la ACCION debe dejar de cumplirse (rc != 0) para dar la reversion por buena.
     rc_v, salida_v = (ejecutor(orden["nodo_ip"], verif) if verif else (1, ""))

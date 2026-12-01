@@ -146,6 +146,44 @@ class TestReglasEquipoYTTL(unittest.TestCase):
             self.assertEqual(regs[-1]["operador"], "mdr-ttl")
             self.assertTrue(traza.verificar(regs)["valida"])
 
+    def test_conflicto_puertos_rechazado_y_proteccion_sobre_bloquear_ip_sin_catchall(self):
+        with self.assertRaises(ValueError):
+            reglas_equipo.normalizar_politica_equipo({
+                "puertos_bloqueables": ["80/tcp"],
+                "puertos_protegidos": ["80/tcp"],
+            })
+
+        # Política solo con puertos_bloqueables + puertos_protegidos (SIN reglas condicionales manuales)
+        base = {
+            "version": "v1", "ip_gestion": "10.100.0.10", "redes_internas": ["10.0.0.0/8"],
+            "activos": {"web-2": {"ip": "10.10.0.20", "criticidad": "alta"}},
+            "red": {"zonas": {"DMZ": ["web-2"]}},
+            "continuidad": {"no_cortar_gestion": True, "reversibilidad_obligatoria": True,
+                            "impacto_localizado": "automatica_si_confianza"},
+        }
+        reglas = inv.validar_reglas(self.cat, {
+            "papel": "servidor",
+            "acciones": ["OBS_CONEXIONES", "BLOQUEAR_IP", "BLOQUEAR_IP_PUERTO"],
+            "puertos_bloqueables": ["80/tcp"],
+            "puertos_protegidos": ["443/tcp"],
+        })
+        p = inv.fusionar(base, {"equipos": {"web-2": {**reglas, "nuevo": False, "ip": "10.10.0.20"}}})
+        # Ataque al 443/tcp -> vetado aunque el motor proponga BLOQUEAR_IP
+        f443 = perfilm.filtrar(p, "BLOQUEAR_IP", {"ip": "203.0.113.7"}, self.cat, "web-2", "https", 0.99,
+                               familia="acceso_credenciales", puerto_destino=443, protocolo="tcp")
+        self.assertIsNone(f443["accion_final"])
+        self.assertIn("protegido", f443["impacto"]["motivo"].lower())
+        # Ataque al 8080/tcp (fuera de puertos_bloqueables) -> vetado
+        f8080 = perfilm.filtrar(p, "BLOQUEAR_IP", {"ip": "203.0.113.7"}, self.cat, "web-2", "http", 0.99,
+                                familia="acceso_credenciales", puerto_destino=8080, protocolo="tcp")
+        self.assertIsNone(f8080["accion_final"])
+        self.assertIn("fuera de los puertos", f8080["impacto"]["motivo"].lower())
+        # Ataque al 80/tcp -> refinado quirúrgicamente a BLOQUEAR_IP_PUERTO
+        f80 = perfilm.filtrar(p, "BLOQUEAR_IP", {"ip": "203.0.113.7"}, self.cat, "web-2", "http", 0.99,
+                              familia="acceso_credenciales", puerto_destino=80, protocolo="tcp")
+        self.assertEqual(f80["accion_final"], "BLOQUEAR_IP_PUERTO")
+        self.assertEqual(f80["params_override"], {"puerto": 80, "proto": "tcp"})
+
 
 if __name__ == "__main__":
     unittest.main()

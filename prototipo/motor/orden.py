@@ -38,6 +38,12 @@ def _con_meta(orden, perfil, nodo_ejecutor, decision=None):
              or ((perfil.get("papeles_equipo") or {}).get(nodo_ejecutor) or {}).get("backend"))
         if b and b != "linux_iptables":
             out["backend"] = b
+        tr_info = (perfil.get("transportes_equipo") or {}).get(nodo_ejecutor) or {}
+        tr = tr_info.get("transporte")
+        if tr and tr != "ssh_clave":
+            out["transporte"] = tr
+        if isinstance(tr_info.get("conexion_api"), dict):
+            out["conexion_api"] = dict(tr_info["conexion_api"])
     ttl = (decision or {}).get("ttl_min")
     if isinstance(ttl, int) and ttl > 0:
         out["ttl_min"] = ttl

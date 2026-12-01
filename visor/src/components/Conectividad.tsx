@@ -240,13 +240,26 @@ function Inspector({ d, e, onCambio, onAsistente }: { d: Datos; e: EquipoConecti
             {e.ttl_defecto_min ? <span className="rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[11px] text-primary">TTL {e.ttl_defecto_min}m</span> : null}
             {e.reglas_triaje?.length ? <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[11px] text-primary">{e.reglas_triaje.length} regla(s)</span> : null}
           </p>
-          {(e.puertos_bloqueables?.length || e.puertos_protegidos?.length || e.origenes_protegidos?.length) ? (
+          {(e.puertos_bloqueables?.length || e.puertos_protegidos?.length || e.origenes_protegidos?.length || e.servicios_protegidos?.length) ? (
             <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11.5px] text-muted-foreground">
               {e.puertos_bloqueables?.length ? <span>Puertos bloqueables: <code className="text-foreground">{e.puertos_bloqueables.join(", ")}</code></span> : null}
-              {e.puertos_protegidos?.length ? <span>Protegidos: <code className="text-foreground">{e.puertos_protegidos.join(", ")}</code></span> : null}
+              {e.puertos_protegidos?.length ? <span>Puertos protegidos: <code className="text-foreground">{e.puertos_protegidos.join(", ")}</code></span> : null}
+              {e.servicios_protegidos?.length ? <span>Servicios protegidos: <code className="text-foreground">{e.servicios_protegidos.join(", ")}</code></span> : null}
               {e.origenes_protegidos?.length ? <span>IPs protegidas: <code className="text-foreground">{e.origenes_protegidos.join(", ")}</code></span> : null}
             </div>
           ) : null}
+          {e.reglas_triaje && e.reglas_triaje.length > 0 && (
+            <details className="mt-1.5 text-[11.5px]">
+              <summary className="cursor-pointer text-muted-foreground hover:text-foreground">Ver {e.reglas_triaje.length} regla(s) condicional(es) activa(s)</summary>
+              <ul className="mt-1 space-y-0.5 rounded border border-border bg-muted/30 px-2.5 py-1.5 font-mono text-[11px]">
+                {e.reglas_triaje.map((regla, idx) => (
+                  <li key={idx}>
+                    {idx + 1}. {regla.nombre}: puertos={regla.cuando.puertos === "*" ? "*" : regla.cuando.puertos.join(",")} ({regla.cuando.protocolo}) → <b>{regla.hacer.accion}</b>{regla.hacer.ttl_min ? ` (${regla.hacer.ttl_min}m)` : ""}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           <p className="mt-1.5 flex items-center gap-1.5 text-xs"><span className={cn("size-2 rounded-full", PUNTO[reg.tono])} /><span className={TEXTO[reg.tono]}>Reglas en el equipo: {reg.texto}</span>{reg.sub && <span className="text-muted-foreground">· {reg.sub}</span>}</p>
           {reglas && (reglas.sobran.length > 0 || reglas.faltan.length > 0) && (
             <div className="mt-2 space-y-2">

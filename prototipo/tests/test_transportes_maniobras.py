@@ -190,6 +190,54 @@ class TestTransportesYManiobras(unittest.TestCase):
             }, operador="ana")
             self.assertEqual(c_start, 200)
             self.assertFalse(estado_fw["nginx_parado"])
+            # La liberación manual de 203.0.113.8:80/tcp debe haber retirado la contención de contenciones.activas()
+            regs_traza = traza.leer_registros(srv.ruta_traza)
+            activas = [a for a in contenciones.activas(regs_traza, self.cat) if a.get("ip") == "203.0.113.8"]
+            self.assertEqual(activas, [])
+            self.assertTrue(traza.verificar(regs_traza)["valida"])
+
+    def test_orden_propaga_transporte_y_prueba_api_https_sin_ssh(self):
+        from prototipo.accion import conector
+        from prototipo.motor import orden as ordenm
+        # 1. orden.construir propaga transporte + conexion_api y resolver_ejecutor despacha
+        perfil_api = inv.fusionar({
+            "version": "v1", "ip_gestion": "10.100.0.10", "redes_internas": ["10.0.0.0/8"],
+            "activos": {"fw-opn": {"ip": "10.0.0.254", "criticidad": "alta"}},
+            "red": {"zonas": {"Borde": ["fw-opn"]}},
+        }, {"equipos": {"fw-opn": {
+            "papel": "cortafuegos", "backend": "opnsense_api", "transporte": "api_https",
+            "conexion_api": {"url": "https://10.0.0.254", "secreto_env": "OPN_TEST_KEY", "verificar_tls": False},
+            "acciones": ["OBS_CONEXIONES", "BLOQUEAR_IP"], "nuevo": False, "ip": "10.0.0.254",
+        }}})
+        ord_api = ordenm.construir(
+            {"id_decision": "d1", "activo": "fw-opn", "accion_final": "BLOQUEAR_IP", "impacto": "localizado"},
+            {"origen_ip": "203.0.113.44"}, perfil_api,
+        )
+        self.assertEqual(ord_api["backend"], "opnsense_api")
+        self.assertEqual(ord_api["transporte"], "api_https")
+        self.assertEqual(ord_api["conexion_api"]["secreto_env"], "OPN_TEST_KEY")
+        # Con ejecutor de producción se despacha a api_https; con espía inyectado se conserva el espía
+        despachado = conector.resolver_ejecutor(ord_api, conector.ejecutor_ssh_clave)
+        self.assertIsNot(despachado, conector.ejecutor_ssh_clave)
+        espia = lambda _ip, _cmd: (0, "")
+        self.assertIs(conector.resolver_ejecutor(ord_api, espia), espia)
+
+        # 2. _probar y _post_alta funcionan para api_https sin exigir clave SSH en known_hosts
+        with tempfile.TemporaryDirectory() as td:
+            srv = _SrvManiobra(td, self.cat, lambda _ip, _cmd: (0, ""))
+            srv.conectividad_api_abrir = lambda req, timeout=15, context=None: io.BytesIO(b'{"rows": []}')
+            c_inv, _ = cw.post(srv, "/api/conectividad/inventario", {
+                "nombre": "fw-opn", "ip": "10.10.0.254", "zona": "DMZ", "papel": "cortafuegos",
+                "backend": "opnsense_api", "transporte": "api_https",
+                "conexion_api": {"url": "https://10.10.0.254", "secreto_env": "OPN_TEST_KEY", "verificar_tls": False},
+                "acciones": ["OBS_CONEXIONES", "BLOQUEAR_IP"],
+            }, operador="ana")
+            self.assertEqual(c_inv, 200)
+            with mock.patch.dict(os.environ, {"OPN_TEST_KEY": "k:s"}, clear=False):
+                c_alta, r_alta = cw.post(srv, "/api/conectividad/alta", {"equipo": "fw-opn"}, operador="ana")
+            self.assertEqual(c_alta, 200, r_alta)
+            self.assertEqual(r_alta["alta"], "activo")
+            self.assertTrue(r_alta["prueba"]["ok"])
 
 
 if __name__ == "__main__":

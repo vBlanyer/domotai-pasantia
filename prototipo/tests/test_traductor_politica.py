@@ -291,6 +291,51 @@ class TestTraductorPolitica(unittest.TestCase):
             eq_web1 = next(e for e in resumen["equipos"] if e["nombre"] == "web-1")
             self.assertEqual(eq_web1["backend"], "linux_ufw")
 
+    def test_llm_remoto_con_markdown_fences_y_casos_borde_deterministas(self):
+        # 1. LLM remoto (p. ej. Pepo) que envuelve el JSON en ```json ... ``` y texto previo
+        respuesta_fenced = (
+            "Aquí tienes la propuesta:\n```json\n"
+            + json.dumps({
+                "backend": "linux_iptables", "transporte": "ssh_clave", "papel": "servidor",
+                "acciones_permitidas": ["OBS_CONEXIONES", "BLOQUEAR_IP_PUERTO"],
+                "servicios_permitidos": [], "servicios_protegidos": [],
+                "cuentas_permitidas": [], "cuentas_cualquiera": False,
+                "puertos_bloqueables": ["80/tcp"], "puertos_protegidos": ["443/tcp"],
+                "origenes_protegidos": [], "ttl_defecto_min": 30,
+                "reglas_triaje": [], "automatizacion_equipo": "con_analista",
+                "resumen": "Propuesta desde Pepo",
+            })
+            + "\n```"
+        )
+        res_llm = tp.interpretar_y_compilar(
+            "Solo puerto 80 durante 30 minutos", self.cat, usar_llm=True,
+            generador=lambda _p, **_kw: respuesta_fenced,
+        )
+        self.assertEqual(res_llm["origen"], "llm")
+        self.assertEqual(res_llm["propuesta"]["puertos_bloqueables"], ["80/tcp"])
+
+        # 2. Casos borde deterministas: UDP tras el número, puertos sin palabra "puerto", TTL compacto y media hora
+        res_det = tp.interpretar_y_compilar(
+            "Bloquea puerto 53 udp y 80/tcp durante media hora; protege el 22 y 443; no toques 5432",
+            self.cat, usar_llm=False,
+        )
+        prop = res_det["propuesta"]
+        self.assertIn("53/udp", prop["puertos_bloqueables"])
+        self.assertIn("80/tcp", prop["puertos_bloqueables"])
+        self.assertIn("22/tcp", prop["puertos_protegidos_spec"])
+        self.assertIn("443/tcp", prop["puertos_protegidos_spec"])
+        self.assertIn("5432/tcp", prop["puertos_protegidos_spec"])
+        self.assertEqual(prop["ttl_defecto_min"], 30)
+
+        # 3. "Solo bloquea ataques al puerto 80" usa BLOQUEAR_IP_PUERTO sin abrir BLOQUEAR_PUERTO completo
+        res_quir = tp.interpretar_y_compilar(
+            "Solo bloquea ataques al puerto 80, a los demás puertos no bloquees nada, ttl 2h",
+            self.cat, usar_llm=False,
+        )
+        self.assertIn("BLOQUEAR_IP_PUERTO", res_quir["propuesta"]["acciones_permitidas"])
+        self.assertNotIn("BLOQUEAR_PUERTO", res_quir["propuesta"]["acciones_permitidas"])
+        self.assertEqual(res_quir["propuesta"]["ttl_defecto_min"], 120)
+
 
 if __name__ == "__main__":
     unittest.main()

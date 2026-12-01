@@ -796,7 +796,7 @@ export const generarClaveConector = (tipo: "ed25519" | "rsa") => postConectivida
 export const probarEquipo = (equipo: string) => postConectividad("/api/conectividad/probar", { equipo })
 export const guardarInventario = (datos: DatosInventario) => postConectividad("/api/conectividad/inventario", datos)
 export const quitarInventario = (nombre: string) => postConectividad("/api/conectividad/inventario/quitar", { nombre })
-export const darDeAlta = (equipo: string, huella: string) => postConectividad("/api/conectividad/alta", { equipo, huella })
+export const darDeAlta = (equipo: string, huella: string | null) => postConectividad("/api/conectividad/alta", { equipo, ...(huella ? { huella } : {}) })
 export const rotarClave = (accion: "iniciar" | "preparar" | "retirar" | "finalizar" | "cancelar") =>
   postConectividad("/api/conectividad/rotacion", { accion })
 export type FormatoPaquete = "script" | "ansible" | "sudoers"

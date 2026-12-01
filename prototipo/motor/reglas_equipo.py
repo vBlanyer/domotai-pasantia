@@ -200,6 +200,9 @@ def normalizar_politica_equipo(datos, catalogo=None):
     d = datos if isinstance(datos, dict) else {}
     puertos_bloq = _lista_puertos(d.get("puertos_bloqueables"), "puertos_bloqueables")
     puertos_prot = _lista_puertos(d.get("puertos_protegidos"), "puertos_protegidos")
+    solape = sorted(set(puertos_bloq) & set(puertos_prot))
+    if solape:
+        raise ValueError(f"conflicto de puertos: {', '.join(solape)} figura a la vez en puertos bloqueables y protegidos")
     svcs_prot = _lista_nombres(d.get("servicios_protegidos"), "servicios_protegidos")
     orig_prot = _lista_origenes(d.get("origenes_protegidos"), "origenes_protegidos")
     ttl_def = _ttl_val(d.get("ttl_defecto_min"), "ttl_defecto_min")
@@ -369,6 +372,18 @@ def evaluar(perfil, activo, accion_id, params, catalogo, servicio=None, familia=
     # 4. Verificación dura de puertos protegidos y puertos bloqueables sobre la acción final
     puertos_prot = pol.get("puertos_protegidos") or []
     puertos_bloq = pol.get("puertos_bloqueables") or []
+    # Si el equipo declara puertos protegidos o bloqueables y la acción es un bloqueo de IP
+    # disparado sobre un puerto concreto de la alerta, también se respetan esas fronteras.
+    if accion_nueva in ("BLOQUEAR_IP", "BLOQUEAR_IP_FIREWALL") and puerto is not None:
+        if _coincide_puerto(puertos_prot, puerto, proto):
+            return {"veto": True, "regla": "puertos_protegidos",
+                    "motivo": f"puerto {puerto}/{proto} protegido en {nodo}: prohibido bloquear tráfico hacia ese puerto"}
+        if puertos_bloq:
+            if not _coincide_puerto(puertos_bloq, puerto, proto):
+                return {"veto": True, "regla": "puertos_bloqueables",
+                        "motivo": f"puerto {puerto}/{proto} fuera de los puertos autorizados de {nodo} ({', '.join(puertos_bloq)})"}
+            if accion_nueva == "BLOQUEAR_IP" and "BLOQUEAR_IP_PUERTO" in catalogo and regla_aplicada is None:
+                accion_nueva = "BLOQUEAR_IP_PUERTO"
     if accion_nueva in _ACCIONES_PUERTO:
         proto_eff = "udp" if accion_nueva == "BLOQUEAR_PUERTO_UDP" else proto
         if puerto is None:
