@@ -129,6 +129,8 @@ def _ttl_val(v, campo="ttl_min"):
         n = int(v)
     except (TypeError, ValueError):
         raise ValueError(f"{campo}: entero en minutos (1..10080)")
+    if n == 0:
+        return None
     if not 1 <= n <= 10080:
         raise ValueError(f"{campo}: debe estar entre 1 y 10080 minutos (7 días)")
     return n

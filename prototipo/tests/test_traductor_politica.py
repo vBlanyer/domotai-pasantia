@@ -336,6 +336,30 @@ class TestTraductorPolitica(unittest.TestCase):
         self.assertNotIn("BLOQUEAR_PUERTO", res_quir["propuesta"]["acciones_permitidas"])
         self.assertEqual(res_quir["propuesta"]["ttl_defecto_min"], 120)
 
+        # 4. Guardias específicas de modelos remotos (soresu-llm): ttl_min=0 -> None, regla espuria SOLO_OBSERVAR descartada, y simulación UDP + servicios
+        perfil = {
+            "activos": {"web-1": {"ip": "10.10.0.10", "criticidad": "alta"}},
+            "red": {"zonas": {"DMZ": ["web-1"]}},
+            "continuidad": {"no_cortar_gestion": True, "reversibilidad_obligatoria": True, "impacto_localizado": "humano_siempre"},
+        }
+        res_guard = tp.validar_y_compilar({
+            "backend": "linux_nftables", "transporte": "ssh_clave", "papel": "servidor",
+            "acciones_permitidas": ["OBS_CONEXIONES", "BLOQUEAR_IP", "BLOQUEAR_IP_PUERTO", "CERRAR_SERVICIO"],
+            "servicios_permitidos": ["nginx"], "servicios_protegidos": ["postgresql"],
+            "cuentas_permitidas": [], "cuentas_cualquiera": False,
+            "puertos_bloqueables": ["53/udp"], "puertos_protegidos": ["22/tcp"],
+            "origenes_protegidos": [], "ttl_defecto_min": 0,
+            "reglas_triaje": [{"nombre": "espuria", "puertos": [], "todos_los_puertos": True,
+                               "protocolo": "cualquiera", "accion": "SOLO_OBSERVAR", "postura": "con_analista", "ttl_min": 0}],
+            "automatizacion_equipo": "con_analista", "resumen": "Prueba guardias",
+        }, self.cat, prompt="Bloquea 53/udp y para nginx", equipo={"nombre": "web-1"}, perfil=perfil)
+        self.assertIsNone(res_guard["propuesta"]["ttl_defecto_min"])
+        self.assertEqual(res_guard["propuesta"]["reglas_triaje"], [])
+        escenarios = {s["escenario"]: s["accion_final"] for s in res_guard["simulacion"]}
+        self.assertEqual(escenarios.get("Ataque al puerto 53/udp"), "BLOQUEAR_IP_PUERTO")
+        self.assertEqual(escenarios.get("Parar servicio autorizado (nginx)"), "CERRAR_SERVICIO")
+        self.assertIsNone(escenarios.get("Parar servicio protegido (postgresql)"))
+
 
 if __name__ == "__main__":
     unittest.main()
