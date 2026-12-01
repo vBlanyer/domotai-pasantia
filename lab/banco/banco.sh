@@ -203,14 +203,17 @@ case "${1:-up}" in
     export TRIAJE_NODO_GESTION=clab-banco-mdr-siem            # el escaneo y el conector salen de mdr-siem
     export TRIAJE_SSH_PLAZO_CONEXION=15
     export TRIAJE_SALUD_CONTENEDOR=clab-banco-mdr-siem:/var/log/banco/salud.jsonl
+    export TRIAJE_GEOIP="${TRIAJE_GEOIP:-lab/geo_demo/geoip-muestra.csv}"
+    export TRIAJE_ASN="${TRIAJE_ASN:-lab/geo_demo/asn-muestra.csv}"
     export TRIAJE_ASISTENTE_ABIERTO=1 TRIAJE_CONECTIVIDAD_ABIERTA=1 TRIAJE_POLITICA_ABIERTA=1   # laboratorio
     if [ -f $D/politica.yml ]; then export TRIAJE_POLITICA=$D/politica.yml; fi
+    shift
     SALIDA=$(ls -t $D/trazas-*.jsonl 2>/dev/null | head -n 1)
     [ -n "$SALIDA" ] || SALIDA="$D/trazas-$(date +%F-%H%M).jsonl"
     echo "→ MDR del banco como cliente nuevo: perfil $D/perfil.yml · traza $SALIDA"
     echo "  Consola: http://127.0.0.1:8787  ·  Ctrl+C para detener"
     docker exec "$W" sh -c 'tail -n0 -F /var/ossec/logs/alerts/alerts.json' \
-      | python3 -m prototipo.servicio.stream - $D/perfil.yml $D/postura.json --salida "$SALIDA" --web
+      | python3 -m prototipo.servicio.stream - $D/perfil.yml $D/postura.json --salida "$SALIDA" --web "$@"
     ;;
   comprobar-red)
     if red_viva; then echo "red del banco: ok (IPs 10.x y sshd en su sitio)"; else aviso_red; exit 1; fi
