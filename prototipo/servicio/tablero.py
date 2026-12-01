@@ -291,12 +291,13 @@ class EstadoTablero:
             return [{k: v for k, v in p.items() if not k.startswith("_")}
                     for p in self._pendientes.values()]
 
-    def resolver(self, pid, respuesta):
+    def resolver(self, pid, respuesta, operador=None):
         with self._lock:
             p = self._pendientes.get(pid)
             if p is None or p["respuesta"] is not None:
                 return False
             p["respuesta"] = respuesta
+            p["operador"] = operador
             p["_event"].set()
             return True
 
@@ -304,6 +305,11 @@ class EstadoTablero:
         with self._lock:
             p = self._pendientes.get(pid)
             return p["respuesta"] if p else None
+
+    def operador_de(self, pid):
+        with self._lock:
+            p = self._pendientes.get(pid)
+            return p.get("operador") if p else None
 
     def quitar(self, pid):
         with self._lock:
@@ -317,6 +323,7 @@ class LectorWeb:
         self.estado = estado
         self.timeout = timeout
         self.lineas = lineas          # contexto propio de este incidente (agentes concurrentes); None = buffer compartido
+        self.ultimo_operador = None
 
     @staticmethod
     def _tipo(prompt):
@@ -326,6 +333,7 @@ class LectorWeb:
         pid, ev = self.estado.registrar_pendiente(self._tipo(prompt), prompt, lineas=self.lineas)
         respondio = ev.wait(self.timeout)
         respuesta = self.estado.respuesta_de(pid) if respondio else ""
+        self.ultimo_operador = self.estado.operador_de(pid) if respondio else None
         self.estado.quitar(pid)
         return respuesta if respuesta is not None else ""
 
@@ -479,7 +487,8 @@ def causa_de(reg):
     candidatas = []
     if reg.get("causa_fallo"):
         candidatas.append({**reg["causa_fallo"], "dispositivo": (reg.get("orden") or {}).get("nodo_objetivo")})
-    for p in ((reg.get("escalada") or {}).get("pasos") or []):
+    esc = reg.get("escalada")
+    for p in ((esc.get("pasos") if isinstance(esc, dict) else None) or []):
         if isinstance(p, dict) and p.get("causa"):
             candidatas.append({**p["causa"], "dispositivo": p.get("dispositivo")})
     if not candidatas:
@@ -492,7 +501,7 @@ def contencion_de(reg):
     visor, que la muestra en el detalle. `dispositivo` es donde quedó contenida (o la ruta si se
     enrutó)."""
     agente = reg.get("mitigacion_agente")
-    if agente:
+    if isinstance(agente, dict) and agente:
         return _ESTADO_PLAN.get(agente.get("resultado"), "fallida"), agente.get("dispositivo_ejecutor")
     orden = reg.get("orden")
     if not orden:
@@ -502,7 +511,7 @@ def contencion_de(reg):
     if (reg.get("ejecucion") or {}).get("exito") and (reg.get("verificacion") or {}).get("verificado"):
         return "contenida", orden.get("nodo_objetivo")
     esc = reg.get("escalada")
-    if esc:
+    if isinstance(esc, dict) and esc:
         estado = _ESTADO_PLAN.get(esc.get("resultado"), "fallida")
         return estado, esc.get("dispositivo_ejecutor") if estado == "contenida" else None
     return "fallida", None
@@ -1378,7 +1387,7 @@ class _Manejador(BaseHTTPRequestHandler):
             if getattr(s, "async_web", False):
                 ok = s.estado.resolver_decision(pid, resp, paso=cuerpo.get("paso"), operador=operador)
             else:
-                ok = s.estado.resolver(pid, resp)
+                ok = s.estado.resolver(pid, resp, operador=operador)
             return self._responder({"ok": True}) if ok else self._responder({"error": "pendiente no vigente"}, 409)
         except Exception as e:
             # B5: el detalle de la excepción (rutas, tipos internos) va al stderr del operador,

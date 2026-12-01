@@ -281,20 +281,22 @@ class TestEsquemaAccion(unittest.TestCase):
     def setUp(self):
         self.topo = ag.resolver_topologia(y_perfil())
         self.esq = ag.esquema_accion(CAT, self.topo)
+        self.accion = self.esq["oneOf"][0]
+        self.final = self.esq["oneOf"][1]
 
     def test_los_dispositivos_salen_de_la_topologia(self):
-        disp = self.esq["properties"]["args"]["properties"]["dispositivo"]["enum"]
+        disp = self.accion["properties"]["args"]["properties"]["dispositivo"]["enum"]
         self.assertEqual(disp, ["gateway", "objetivo-vuln"])
         self.assertNotIn("ip_gestion", disp)     # no es un nodo: no tiene rol
 
     def test_las_acciones_salen_del_catalogo(self):
-        self.assertEqual(self.esq["properties"]["args"]["properties"]["accion"]["enum"],
+        self.assertEqual(self.accion["properties"]["args"]["properties"]["accion"]["enum"],
                          ["bloquear_ip"])
 
     def test_un_dispositivo_nuevo_aparece_solo(self):
         # El esquema se DERIVA: al crecer la topologia no hay que tocarlo a mano.
         topo = dict(self.topo, switch={"rol": "firewall_perimetral", "ip": "192.168.1.2"})
-        disp = ag.esquema_accion(CAT, topo)["properties"]["args"]["properties"]["dispositivo"]["enum"]
+        disp = ag.esquema_accion(CAT, topo)["oneOf"][0]["properties"]["args"]["properties"]["dispositivo"]["enum"]
         self.assertIn("switch", disp)
 
     def test_dispositivos_limitados_a_la_cadena_del_activo(self):
@@ -303,10 +305,10 @@ class TestEsquemaAccion(unittest.TestCase):
         topo = {"A": {"rol": "host_victima", "ip": "10.0.0.1", "gateway": "fw"},
                 "B": {"rol": "host_victima", "ip": "10.0.0.2", "gateway": "fw"},
                 "fw": {"rol": "firewall_perimetral", "ip": "10.0.0.254"}}
-        disp = ag.esquema_accion(CAT, topo, activo="A")["properties"]["args"]["properties"]["dispositivo"]["enum"]
+        disp = ag.esquema_accion(CAT, topo, activo="A")["oneOf"][0]["properties"]["args"]["properties"]["dispositivo"]["enum"]
         self.assertEqual(disp, ag.cadena_de_contencion(topo, "A"))   # [A, fw]
         self.assertNotIn("B", disp)                                  # no se bloquea en un equipo ajeno
-        todos = ag.esquema_accion(CAT, topo)["properties"]["args"]["properties"]["dispositivo"]["enum"]
+        todos = ag.esquema_accion(CAT, topo)["oneOf"][0]["properties"]["args"]["properties"]["dispositivo"]["enum"]
         self.assertIn("B", todos)                                    # sin activo: todos (back-compat)
 
     def test_activo_sin_cadena_cae_a_los_cortafuegos(self):
@@ -314,11 +316,31 @@ class TestEsquemaAccion(unittest.TestCase):
         # enum vacío (esquema insatisfacible).
         topo = {"fw-core": {"rol": "firewall_perimetral", "ip": "10.0.0.1", "gateway": "fw-edge"},
                 "fw-edge": {"rol": "firewall_perimetral", "ip": "10.0.0.254"}}
-        disp = ag.esquema_accion(CAT, topo, activo="auditor")["properties"]["args"]["properties"]["dispositivo"]["enum"]
+        disp = ag.esquema_accion(CAT, topo, activo="auditor")["oneOf"][0]["properties"]["args"]["properties"]["dispositivo"]["enum"]
         self.assertEqual(set(disp), {"fw-core", "fw-edge"})
 
     def test_solo_admite_las_herramientas_conocidas(self):
-        self.assertEqual(set(self.esq["properties"]["tool"]["enum"]), set(ag._HERRAMIENTAS))
+        self.assertEqual(set(self.accion["properties"]["tool"]["enum"]), set(ag._HERRAMIENTAS))
+
+    def test_exige_tool_y_args_en_action_y_resultado_en_final(self):
+        # Regresión: con required=["kind"], llama.cpp emitía {"kind": "action"} vacío y degradaba.
+        self.assertTrue({"kind", "thought", "tool", "args"}.issubset(set(self.accion["required"])))
+        self.assertTrue({"kind", "thought", "resultado", "dispositivo_ejecutor"}.issubset(set(self.final["required"])))
+
+    def test_bucle_react_guarda_orden_efectiva_para_contenciones_y_reversion(self):
+        # Regresión: sin orden_efectiva en el plan no degradado, /api/contenciones no mostraba ni
+        # dejaba revertir un bloqueo aplicado por el agente ReAct.
+        salidas = iter([
+            '{"kind":"action","thought":"bloquear","tool":"ejecutar_comando","args":{"dispositivo":"objetivo-vuln","accion":"bloquear_ip"}}',
+            '{"kind":"final","thought":"listo","resultado":"mitigado","dispositivo_ejecutor":"objetivo-vuln"}',
+        ])
+        plan = ag.bucle_react({"origen_ip": "198.51.100.77", "activo": "objetivo-vuln", "id_alerta": "a1"},
+                              "vp_intento_acceso", y_perfil(), CAT, lambda ip, cmd: (0, "ok"),
+                              lambda p: next(salidas), autonomo=True, escribir=lambda *a: None)
+        self.assertFalse(plan["degradado"])
+        self.assertEqual(plan["resultado"], "mitigado")
+        self.assertEqual((plan.get("orden_efectiva") or {}).get("accion_id"), "BLOQUEAR_IP")
+        self.assertEqual((plan.get("orden_efectiva") or {}).get("nodo_objetivo"), "objetivo-vuln")
 
 
 class TestParserJSONDesnudo(unittest.TestCase):

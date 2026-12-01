@@ -137,22 +137,35 @@ def esquema_accion(catalogo, topo, activo=None):
     dispositivos = (cadena_de_contencion(topo, activo) or todos) if activo else todos
     acciones = sorted({a for (a, _rol), aid in _ACCION_POR_ROL.items() if aid in catalogo})
     return {
-        "type": "object",
-        "properties": {
-            "kind": {"enum": ["action", "final"]},
-            "thought": {"type": "string"},
-            "tool": {"enum": list(_HERRAMIENTAS)},
-            "args": {
+        "oneOf": [
+            {
                 "type": "object",
-                "properties": {"dispositivo": {"enum": dispositivos},
-                               "accion": {"enum": acciones}},
+                "properties": {
+                    "kind": {"const": "action"},
+                    "thought": {"type": "string"},
+                    "tool": {"enum": list(_HERRAMIENTAS)},
+                    "args": {
+                        "type": "object",
+                        "properties": {"dispositivo": {"enum": dispositivos},
+                                       "accion": {"enum": acciones}},
+                        "additionalProperties": False,
+                    },
+                },
+                "required": ["kind", "thought", "tool", "args"],
                 "additionalProperties": False,
             },
-            "resultado": {"enum": ["mitigado", "fallido"]},
-            "dispositivo_ejecutor": {"enum": dispositivos},
-        },
-        "required": ["kind"],
-        "additionalProperties": False,
+            {
+                "type": "object",
+                "properties": {
+                    "kind": {"const": "final"},
+                    "thought": {"type": "string"},
+                    "resultado": {"enum": ["mitigado", "fallido"]},
+                    "dispositivo_ejecutor": {"enum": dispositivos},
+                },
+                "required": ["kind", "thought", "resultado", "dispositivo_ejecutor"],
+                "additionalProperties": False,
+            },
+        ],
     }
 
 def _fmt_servicio(x):
@@ -304,11 +317,22 @@ def _linea_recomendacion(recomendacion):
     svc = f" sobre {svc}" if svc else ""
     return f"Recomendacion del triaje (informativa{svc}): {nota}.\n"
 
-def construir_prompt_sistema(alerta, topo, recomendacion=None):
+def construir_prompt_sistema(alerta, topo, recomendacion=None, json_schema=False):
     nodos = ", ".join(f"{k}({v.get('rol')})" for k, v in topo.items() if isinstance(v, dict) and v.get("rol"))
     gestion = topo.get("ip_gestion")
     regla_gestion = (f"nunca actues sobre el canal de gestion ({gestion}): cortarlo impide responder y verificar"
                      if gestion else "nunca toques el plano de gestion")
+    formato = (
+        "Formato EXACTO por paso (responde SOLO con un objeto JSON valido):\n"
+        "{\"kind\": \"action\", \"thought\": \"<una frase>\", \"tool\": \"ejecutar_comando\", "
+        "\"args\": {\"dispositivo\": \"<nodo>\", \"accion\": \"bloquear_ip\"}}\n"
+        "  (o para leer/verificar: \"tool\": \"verificar_mitigacion\", \"args\": {\"dispositivo\": \"<nodo>\"})\n"
+        "  (o al terminar)\n"
+        "{\"kind\": \"final\", \"thought\": \"<una frase>\", \"resultado\": \"mitigado\", \"dispositivo_ejecutor\": \"<nodo>\"}\n"
+        if json_schema else
+        "Formato EXACTO por paso:\nThought: <una frase>\nAction: {\"tool\": \"...\", \"args\": {...}}\n"
+        "  (o al terminar)\nFinal: {\"resultado\": \"mitigado|fallido\", \"dispositivo_ejecutor\": \"<nodo>\"}\n"
+    )
     return (
         _linea_recomendacion(recomendacion) +
         "Eres un agente de respuesta a incidentes. Objetivo: cortar el trafico del atacante "
@@ -326,8 +350,7 @@ def construir_prompt_sistema(alerta, topo, recomendacion=None):
         "TODO lo que enruta y exige aprobacion humana, asi que es el ultimo recurso. "
         "Escala al cortafuegos SOLO si el bloqueo en el equipo atacado devuelve Error (no responde). "
         "Cuando el trafico este bloqueado, responde con Final.\n"
-        "Formato EXACTO por paso:\nThought: <una frase>\nAction: {\"tool\": \"...\", \"args\": {...}}\n"
-        "  (o al terminar)\nFinal: {\"resultado\": \"mitigado|fallido\", \"dispositivo_ejecutor\": \"<nodo>\"}\n"
+        + formato
     )
 
 def _plan(pasos, reversiones, dispositivo_ejecutor, tocados, resultado, degradado, extra=None):
@@ -482,14 +505,14 @@ def escalar_determinista(alerta, clase, perfil, catalogo, ejecutor, leer=input, 
 
 def bucle_react(alerta, clase, perfil, catalogo, ejecutor, generador, leer=input, autonomo=False,
                 max_pasos=6, escribir=print, timestamp="", indice=None, embedder=None, gen_conocimiento=None,
-                hallazgos=None, confianza=1.0, recomendacion=None):
+                hallazgos=None, confianza=1.0, recomendacion=None, json_schema=False):
     """Agente ReAct: itera Thought->Action->Observation, escala host->firewall al recibir un error,
     y degrada al motor determinista si no produce accion valida. El comando lo renderiza el codigo
     (RF-15); la ejecucion reutiliza conector.ejecutar_orden."""
     topo = resolver_topologia(perfil, hallazgos)
     ip_gestion, ip_atacante = topo.get("ip_gestion"), alerta.get("origen_ip")
-    prompt = construir_prompt_sistema(alerta, topo, recomendacion)
-    pasos, reversiones, tocados, dispositivo_ejecutor = [], [], [], None
+    prompt = construir_prompt_sistema(alerta, topo, recomendacion, json_schema=json_schema)
+    pasos, reversiones, tocados, dispositivo_ejecutor, extra_efectiva = [], [], [], None, None
     # El equipo atacado, si está en su propia cadena de contención (host del plano de datos): el
     # agente DEBE intentarlo antes de escalar al perímetro (barrera estructural, no solo el prompt).
     _cadena = cadena_de_contencion(topo, alerta.get("activo"))
@@ -500,7 +523,7 @@ def bucle_react(alerta, clase, perfil, catalogo, ejecutor, generador, leer=input
         except Exception:      # los justificadores ya lo hacian; aqui faltaba, y una
             salida = ""        # excepcion del modelo tumbaba la mitigacion entera
         acc = parsear_accion(salida)
-        thought = _extraer_thought(salida)
+        thought = (acc.get("thought") if isinstance(acc, dict) else "") or _extraer_thought(salida)
         if acc is None:
             pasos.append({"tipo": "invalido", "bruto": salida[:200]})
             prompt += salida + "\nObservation: Error: formato invalido; usa Action con JSON.\n"
@@ -512,7 +535,7 @@ def bucle_react(alerta, clase, perfil, catalogo, ejecutor, generador, leer=input
             # respaldo, y con la salida restringida por esquema es justo lo que un modelo pequeno
             # tiende a producir: JSON impecable y falso. Se ignora la afirmacion y se contiene.
             if dispositivo_ejecutor:
-                return _plan(pasos, reversiones, dispositivo_ejecutor, tocados, "mitigado", False)
+                return _plan(pasos, reversiones, dispositivo_ejecutor, tocados, "mitigado", False, extra=extra_efectiva)
             break
         tool, args = acc.get("tool"), acc.get("args", {}) or {}
         if tool == "consultar_topologia":
@@ -524,6 +547,13 @@ def bucle_react(alerta, clase, perfil, catalogo, ejecutor, generador, leer=input
             obs = herramienta_verificar_mitigacion(topo, catalogo, ejecutor, args.get("dispositivo"), ip_atacante)
         elif tool == "ejecutar_comando":
             disp = args.get("dispositivo")
+            if disp and disp in tocados:
+                obs = (f"Ya se intento ejecutar en {disp}. "
+                       + (f"La contencion ya esta activa en {dispositivo_ejecutor}: verifica o responde con Final."
+                          if dispositivo_ejecutor else "Prueba el siguiente dispositivo de la cadena de contencion."))
+                pasos.append({"tipo": "lectura", "thought": thought, "tool": tool, "args": args, "observacion": obs})
+                prompt += salida + f"\nObservation: {obs}\n"
+                continue
             if (host_local and disp != host_local and host_local not in tocados
                     and (topo.get(disp) or {}).get("rol") == "firewall_perimetral"):
                 # Barrera: contener primero en el equipo atacado (local, de menor impacto); el
@@ -547,13 +577,17 @@ def bucle_react(alerta, clase, perfil, catalogo, ejecutor, generador, leer=input
                     return _plan(pasos, reversiones, dispositivo_ejecutor, tocados, "cancelado_por_humano", False)
                 if reg.get("exito"):
                     dispositivo_ejecutor = disp
+                    extra_efectiva = {
+                        "orden_efectiva": reg.get("orden"),
+                        "impacto_efectivo": {"dispositivo": disp, "motivo": reg.get("consecuencia")},
+                    }
         else:
             obs = f"Error: herramienta desconocida '{tool}'"
         pasos.append({"tipo": "accion" if tool == "ejecutar_comando" else "lectura",
                       "thought": thought, "tool": tool, "args": args, "observacion": obs})
         prompt += salida + f"\nObservation: {obs}\n"
     if dispositivo_ejecutor:
-        return _plan(pasos, reversiones, dispositivo_ejecutor, tocados, "mitigado", False)
+        return _plan(pasos, reversiones, dispositivo_ejecutor, tocados, "mitigado", False, extra=extra_efectiva)
     # El modelo no produjo una accion valida. Antes esto dejaba la amenaza SIN contener y solo
     # anotaba la accion que la politica habria propuesto; ahora se contiene igual recorriendo la
     # cadena de forma determinista. El plan sigue marcado como degradado, para que la traza

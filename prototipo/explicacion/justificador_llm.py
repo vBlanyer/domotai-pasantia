@@ -325,7 +325,9 @@ def generador_servidor(prompt, url=URL, n_tokens=200, temperatura=0, esquema=Non
     # Guardia anti-eco: algunos modelos repiten el prompt en vez de responder. Ese eco
     # **supera** la verificacion de anclaje (RNF-02), porque contiene todos los campos de
     # la alerta, y se colaria como justificacion valida. Se trata como fallo -> plantilla.
-    if texto[:60] and texto[:60] in prompt:
+    # Con `esquema` activo (json-schema en muestreo) el modelo no puede repetir el prompt en prosa,
+    # y un paso JSON corto/repetido en un bucle ReAct multi-paso no es eco.
+    if esquema is None and texto[:60] and texto[:60] in prompt:
         return ""
     _modelo_del_servidor(url, _abrir)
     return texto
