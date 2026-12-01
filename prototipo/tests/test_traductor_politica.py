@@ -145,6 +145,15 @@ class TestTraductorPolitica(unittest.TestCase):
         self.assertIn("firewall-cmd --zone drop --add-source *", res_ok["reglas_envoltorio"])
         self.assertIn("systemctl stop httpd", res_ok["reglas_envoltorio"])
 
+        # Verifica también la ruta real de `generador_servidor` (nombre del modelo desde _MODELO_SERVIDOR)
+        from unittest import mock
+        from prototipo.explicacion import justificador_llm
+        with mock.patch.object(justificador_llm, "generador_servidor", return_value=json.dumps(propuesta_llm)), \
+             mock.patch.object(justificador_llm, "_MODELO_SERVIDOR", "qwen2.5-3b-instruct-q4_0.gguf"):
+            res_real = tp.interpretar_y_compilar("Rocky Linux con firewalld", self.cat, usar_llm=True)
+        self.assertEqual(res_real["origen"], "llm")
+        self.assertEqual(res_real["modelo"], "qwen2.5-3b-instruct-q4_0.gguf")
+
         # Salida rota del LLM -> fallback automático determinista (RNF-09)
         res_fb = tp.interpretar_y_compilar(
             "Ubuntu con UFW, no parar servicios", self.cat, usar_llm=True,
