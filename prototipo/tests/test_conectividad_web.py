@@ -106,6 +106,15 @@ class TestConectividadWeb(_Base):
         self.assertTrue(self._eq(est, "monitor")["protegido"])                  # canal de gestión del MDR
         self.assertTrue(est["editable"])
 
+    def test_nodos_tipo_gestion_son_protegidos(self):
+        # Regresión: un nodo auxiliar del plano de gestión (p. ej. auditor Nmap en bancario.yml,
+        # tipo: gestion) no es contenible y no debe contarse como «sin aprovisionar».
+        srv = self._srv({"tok": "ana"})
+        srv.perfil = {**srv.perfil, "red": {"nodos": {"auditor": {"tipo": "gestion", "ip": "10.0.30.20",
+                                                                   "funcion": "auditor"}}}}
+        _, est = self._req(srv, "GET", "/api/conectividad", token="tok")
+        self.assertTrue(self._eq(est, "auditor")["protegido"])
+
     def test_sin_operador_es_solo_lectura_y_no_guarda(self):
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("TRIAJE_CONECTIVIDAD_ABIERTA", None)

@@ -91,7 +91,7 @@ def _equipos(srv):
         if v.get("ip") and v.get("tipo") != "externo":
             i = inventario.get(n) or {}
             out.append({"nombre": n, "ip": v.get("ip"), "zona": v.get("zona"), "tipo": v.get("tipo"), "funcion": v.get("funcion"),
-                        "protegido": v.get("ip") == gestion, "alta": "activo" if i.get("nuevo") else None, **_reglas_vista(i)})
+                        "protegido": v.get("ip") == gestion or v.get("tipo") == "gestion", "alta": "activo" if i.get("nuevo") else None, **_reglas_vista(i)})
     for n, i in sorted(inventario.items()):
         if i.get("nuevo") and i.get("estado") != "activo":
             out.append({"nombre": n, "ip": i.get("ip"), "zona": i.get("zona"), "tipo": "host", "funcion": i.get("funcion"),
