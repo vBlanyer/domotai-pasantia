@@ -57,3 +57,8 @@ visor/dist
 
 # paquetes generados por deploy/empaquetar.sh
 /dist/
+
+# Credenciales locales de proveedores LLM remotos (nunca se versionan)
+.env
+.env.local
+.env.pepo

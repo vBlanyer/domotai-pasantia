@@ -501,7 +501,8 @@ def interpretar_prompt_llm(prompt, catalogo, equipo=None, generador=None, timeou
         try:
             datos = json.loads(salida)
             if isinstance(datos, dict):
-                modelo = (justificador_llm._MODELO_SERVIDOR or "llm") if gen is justificador_llm.generador_servidor else "llm"
+                modelo = ((justificador_llm._modelo_api_entorno() or justificador_llm._MODELO_SERVIDOR or "llm")
+                          if gen is justificador_llm.generador_servidor else "llm")
                 return datos, "llm", modelo, None
         except ValueError:
             pass

@@ -1,4 +1,5 @@
-import io, json, unittest
+import io, json, os, ssl, unittest, urllib.error
+from unittest import mock
 from prototipo.explicacion import justificador_llm as jl
 
 ALERTA = {"regla_id": "5763", "mitre": ["T1110"], "origen_ip": "192.168.1.10",
@@ -272,6 +273,52 @@ class TestGeneradorServidor(unittest.TestCase):
         prompt = "Eres un analista de seguridad. Explica en una o dos frases por que importa."
         ok = lambda p, timeout=None: _respuesta("La alerta importa porque ssh esta expuesto.")
         self.assertEqual(jl.generador_servidor(prompt, _abrir=ok), "La alerta importa porque ssh esta expuesto.")
+
+    def test_endpoint_remoto_openai_envia_bearer_model_y_normaliza_v1(self):
+        cap = []
+        env = {
+            "LLM_BASE_URL": "https://pepo.interno.local/v1",
+            "LLM_API_KEY": "sk-prueba-pepo",
+            "LLM_MODELO": "soresu-llm",
+            "LLAMA_ROL": "user",
+        }
+        with mock.patch.dict(os.environ, env, clear=False):
+            out = jl.generador_servidor("hola", _abrir=_abridor(cap, "hola desde pepo"))
+            modelo_det = jl._modelo_del_servidor("https://pepo.interno.local/v1")
+        self.assertEqual(out, "hola desde pepo")
+        self.assertEqual(len(cap), 1)
+        req = cap[0]
+        self.assertEqual(req.full_url, "https://pepo.interno.local/v1/chat/completions")
+        self.assertEqual(req.get_header("Authorization"), "Bearer sk-prueba-pepo")
+        cuerpo = json.loads(req.data.decode("utf-8"))
+        self.assertEqual(cuerpo["model"], "soresu-llm")
+        self.assertEqual(cuerpo["messages"], [{"role": "user", "content": "hola"}])
+        self.assertNotIn("cache_prompt", cuerpo)
+        self.assertEqual(modelo_det, "soresu-llm")
+
+    def test_endpoint_remoto_hace_fallback_si_rechaza_json_schema_con_400(self):
+        llamadas = []
+
+        def _abrir_400_luego_ok(peticion, timeout=None):
+            cuerpo = json.loads(peticion.data.decode("utf-8"))
+            llamadas.append(cuerpo.get("response_format"))
+            if len(llamadas) == 1:
+                raise urllib.error.HTTPError(peticion.full_url, 400, "Bad Request", {}, None)
+            return _respuesta('{"ok": true}')
+
+        esquema = {"type": "object", "properties": {"ok": {"type": "boolean"}}}
+        env = {"LLM_BASE_URL": "https://pepo.interno.local/v1", "LLM_API_KEY": "sk-test", "LLM_MODELO": "soresu-llm"}
+        with mock.patch.dict(os.environ, env, clear=False):
+            out = jl.generador_servidor("dame json", esquema=esquema, _abrir=_abrir_400_luego_ok)
+        self.assertEqual(out, '{"ok": true}')
+        self.assertEqual(llamadas[0]["type"], "json_schema")
+        self.assertEqual(llamadas[1], {"type": "json_object"})
+
+    def test_contexto_tls_inseguro_por_entorno(self):
+        with mock.patch.dict(os.environ, {"LLM_TLS_INSEGURO": "1"}, clear=False):
+            ctx = jl._contexto_tls()
+            self.assertIsNotNone(ctx)
+            self.assertEqual(ctx.verify_mode, ssl.CERT_NONE)
 
 
 class TestPromptSegunClase(unittest.TestCase):

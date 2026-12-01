@@ -209,10 +209,34 @@ case "${1:-up}" in
     if [ -f $D/politica.yml ]; then export TRIAJE_POLITICA=$D/politica.yml; fi
     shift
     NUEVA=0
+    PEPO=0
     for a in "$@"; do
       shift
-      if [ "$a" = "--traza-nueva" ]; then NUEVA=1; else set -- "$@" "$a"; fi
+      if [ "$a" = "--traza-nueva" ]; then
+        NUEVA=1
+      elif [ "$a" = "--pepo" ]; then
+        PEPO=1
+      else
+        set -- "$@" "$a"
+      fi
     done
+    if [ "$PEPO" = 1 ]; then
+      if [ ! -f "$RAIZ/.env.pepo" ]; then
+        echo "Falta $RAIZ/.env.pepo (copia .env.pepo.example y pega tu LLM_BASE_URL y LLM_API_KEY)" >&2
+        exit 1
+      fi
+      set -a
+      # shellcheck disable=SC1091
+      . "$RAIZ/.env.pepo"
+      set +a
+      case "${LLM_BASE_URL:-}:${LLM_API_KEY:-}" in
+        *TU_SERVIDOR_PEPO*|*TU_API_KEY*|:*|*:)
+          echo "Rellena LLM_BASE_URL y LLM_API_KEY reales en $RAIZ/.env.pepo antes de usar --pepo" >&2
+          exit 1
+          ;;
+      esac
+      echo "→ LLM remoto Pepo activo: ${LLM_MODELO:-soresu-llm} @ ${LLM_BASE_URL}"
+    fi
     SALIDA=""
     [ "$NUEVA" = 1 ] || SALIDA=$(ls -t $D/trazas-*.jsonl 2>/dev/null | head -n 1)
     [ -n "$SALIDA" ] || SALIDA="$D/trazas-$(date +%F-%H%M).jsonl"

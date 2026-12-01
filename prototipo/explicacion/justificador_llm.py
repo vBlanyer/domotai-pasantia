@@ -1,5 +1,5 @@
 """Justificador con LLM real detrás de la interfaz `justificar` (5A). Subprocess o servidor residente."""
-import json, os, re, subprocess, threading, time, urllib.request
+import json, os, re, ssl, subprocess, threading, time, urllib.error, urllib.request
 from prototipo.motor import analisis
 from prototipo.motor.analisis import CLASES_SIN_AMENAZA
 from prototipo.motor import postura as postura_mod
@@ -203,11 +203,49 @@ def _generar(generador, prompt, alerta, estructurada):
 
 _MODELO_SERVIDOR = None    # lo que el servidor dice estar sirviendo; se consulta una sola vez
 
+def _modelo_api_entorno():
+    return (os.environ.get("LLM_MODELO") or os.environ.get("LLAMA_MODELO_API") or "").strip()
+
+def _api_key_entorno():
+    return (os.environ.get("LLM_API_KEY") or os.environ.get("LLAMA_API_KEY") or "").strip()
+
+def _url_base_activa(url=None):
+    if url is not None:
+        return url
+    return (os.environ.get("LLM_BASE_URL") or os.environ.get("LLAMA_URL") or URL).strip()
+
+def _endpoint_chat(url):
+    base = url.rstrip("/")
+    if base.endswith("/chat/completions"):
+        return base
+    if base.endswith("/v1"):
+        return base + "/chat/completions"
+    return base + "/v1/chat/completions"
+
+def _cabeceras_llm(api_key=None):
+    cab = {"Content-Type": "application/json"}
+    clave = _api_key_entorno() if api_key is None else (api_key or "").strip()
+    if clave:
+        cab["Authorization"] = f"Bearer {clave}"
+    return cab
+
+def _contexto_tls():
+    inseguro = (os.environ.get("LLM_TLS_INSEGURO") or "").strip().lower()
+    if inseguro in ("1", "true", "yes", "si"):
+        return ssl._create_unverified_context()
+    ca = (os.environ.get("LLM_TLS_CA") or "").strip()
+    if ca:
+        return ssl.create_default_context(cafile=ca)
+    return None
+
 def _modelo_del_servidor(url, _abrir=urllib.request.urlopen):
     """Nombre del modelo que sirve el servidor. Sin esto, la version se compondria con la
     ruta de la variable de entorno, que NO tiene por que ser lo que el servidor cargo: una
     campana con el 8B quedaria etiquetada como si fuera del 1B."""
     global _MODELO_SERVIDOR
+    modelo_api = _modelo_api_entorno()
+    if modelo_api:
+        return modelo_api
     if _MODELO_SERVIDOR is None:
         try:
             with _abrir(url.rstrip("/") + "/props", timeout=10) as respuesta:
@@ -220,7 +258,7 @@ def _modelo_del_servidor(url, _abrir=urllib.request.urlopen):
 
 def _version_llm(estructurada=False):
     # Identidad del justificador para la traza (RF-09/RNF-03): versión + modelo.
-    modelo = _MODELO_SERVIDOR or os.path.basename(MODELO)
+    modelo = _modelo_api_entorno() or _MODELO_SERVIDOR or os.path.basename(MODELO)
     return f"{VERSION_ESTRUCTURADA if estructurada else VERSION_JUSTIFICADOR}:{modelo}"
 
 def justificar_llm(alerta, contexto, clase, generador, fallback=analisis.justificar, estructurada=False):
@@ -334,13 +372,25 @@ class _PuertaPrioridadLLM:
 _PUERTA_LLM = _PuertaPrioridadLLM()
 
 
-def generador_servidor(prompt, url=URL, n_tokens=260, temperatura=0, esquema=None,
-                       rol=ROL, timeout=240, _abrir=urllib.request.urlopen, prioridad=False):
-    """Ejecutor del LLM contra un `llama-server` residente (endpoint compatible OpenAI).
+def _invocar_http(peticion, timeout, _abrir, ctx_tls):
+    if ctx_tls is not None and _abrir is urllib.request.urlopen:
+        return _abrir(peticion, timeout=timeout, context=ctx_tls)
+    return _abrir(peticion, timeout=timeout)
+
+
+def generador_servidor(prompt, url=None, n_tokens=260, temperatura=0, esquema=None,
+                       rol=None, timeout=240, _abrir=urllib.request.urlopen, prioridad=False,
+                       api_key=None, modelo=None):
+    """Ejecutor del LLM contra un servidor compatible OpenAI (`llama-server` local o gateway
+    remoto como Pepo / LiteLLM / vLLM).
 
     Gana tres cosas sobre el subprocess de `generador_llama`: el servidor **aplica la
     plantilla de chat** del modelo, la temperatura viaja como campo del JSON (y no como
     flag que pueda colarse dentro del prompt), y el modelo queda cargado entre llamadas.
+
+    Soporta variables de entorno para endpoints remotos sin dependencias externas:
+    `LLM_BASE_URL` (o `LLAMA_URL`), `LLM_API_KEY` (cabecera Bearer), `LLM_MODELO`,
+    `LLM_TLS_INSEGURO=1` o `LLM_TLS_CA=/ruta/ca.crt`, y `LLAMA_ROL`.
 
     `esquema`: json-schema opcional. Con el, la restriccion se aplica en el muestreo, de
     modo que el modelo **no puede** emitir algo que no lo cumpla (RF-15 por construccion).
@@ -348,26 +398,52 @@ def generador_servidor(prompt, url=URL, n_tokens=260, temperatura=0, esquema=Non
 
     Devuelve "" ante cualquier fallo -> el llamador degrada a plantilla (RNF-09).
     """
-    # cache_prompt=False es un requisito de reproducibilidad (RNF-03), no una optimizacion. Con
-    # la cache de prefijos del servidor activa, la salida a temperatura 0 depende de lo que el
-    # servidor proceso ANTES: el mismo prompt devolvio consultas distintas segun la carga previa
-    # (4 de 12 en el banco de recuperacion). Sin cache, el mismo prompt da siempre el mismo
-    # texto. El coste es recalcular un prompt de unas decenas de tokens: despreciable.
-    cuerpo = {"messages": [{"role": rol, "content": prompt}],
-              "temperature": temperatura, "max_tokens": n_tokens, "cache_prompt": False}
+    base_url = _url_base_activa(url)
+    rol_ef = rol if rol is not None else (os.environ.get("LLAMA_ROL") or ROL)
+    clave_ef = _api_key_entorno() if api_key is None else (api_key or "").strip()
+    modelo_ef = (modelo if modelo is not None else _modelo_api_entorno()).strip()
+    es_remoto = bool(clave_ef or modelo_ef)
+
+    cuerpo = {"messages": [{"role": rol_ef, "content": prompt}],
+              "temperature": temperatura, "max_tokens": n_tokens}
+    if modelo_ef:
+        cuerpo["model"] = modelo_ef
+    # cache_prompt=False es un requisito de reproducibilidad (RNF-03) para llama-server local.
+    # En gateways OpenAI remotos (que a veces rechazan campos propietarios), solo se añade si
+    # se pide explícitamente con LLAMA_CACHE_PROMPT_OFF=1.
+    if not es_remoto or os.environ.get("LLAMA_CACHE_PROMPT_OFF") == "1":
+        cuerpo["cache_prompt"] = False
     if esquema is not None:
         cuerpo["response_format"] = {"type": "json_schema",
                                      "json_schema": {"name": "accion", "schema": esquema}}
-    peticion = urllib.request.Request(url.rstrip("/") + "/v1/chat/completions",
-                                      json.dumps(cuerpo).encode("utf-8"),
-                                      {"Content-Type": "application/json"})
+
+    endpoint = _endpoint_chat(base_url)
+    cabeceras = _cabeceras_llm(clave_ef)
+    ctx_tls = _contexto_tls() if _abrir is urllib.request.urlopen else None
+
     usar_puerta = _abrir is urllib.request.urlopen
     restante = _PUERTA_LLM.adquirir(prioridad=prioridad, timeout=timeout) if usar_puerta else timeout
     if restante is None:
         return ""
     try:
-        with _abrir(peticion, timeout=restante) as respuesta:
-            datos = json.load(respuesta)
+        intentos = [cuerpo]
+        if es_remoto and esquema is not None:
+            sin_schema_estricto = dict(cuerpo, response_format={"type": "json_object"})
+            sin_rf = {k: v for k, v in cuerpo.items() if k != "response_format"}
+            intentos.extend([sin_schema_estricto, sin_rf])
+        datos = None
+        for idx, payload in enumerate(intentos):
+            peticion = urllib.request.Request(endpoint, json.dumps(payload).encode("utf-8"), cabeceras)
+            try:
+                with _invocar_http(peticion, restante, _abrir, ctx_tls) as respuesta:
+                    datos = json.load(respuesta)
+                break
+            except urllib.error.HTTPError as exc:
+                if exc.code in (400, 422) and idx + 1 < len(intentos):
+                    continue
+                return ""
+        if not isinstance(datos, dict):
+            return ""
         texto = (datos["choices"][0]["message"]["content"] or "").strip()
     except Exception:      # red, HTTP, JSON malformado o respuesta inesperada
         return ""
@@ -381,7 +457,7 @@ def generador_servidor(prompt, url=URL, n_tokens=260, temperatura=0, esquema=Non
     # y un paso JSON corto/repetido en un bucle ReAct multi-paso no es eco.
     if esquema is None and texto[:60] and texto[:60] in prompt:
         return ""
-    _modelo_del_servidor(url, _abrir)
+    _modelo_del_servidor(base_url, _abrir)
     return texto
 
 
