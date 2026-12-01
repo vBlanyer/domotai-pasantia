@@ -208,7 +208,13 @@ case "${1:-up}" in
     export TRIAJE_ASISTENTE_ABIERTO=1 TRIAJE_CONECTIVIDAD_ABIERTA=1 TRIAJE_POLITICA_ABIERTA=1   # laboratorio
     if [ -f $D/politica.yml ]; then export TRIAJE_POLITICA=$D/politica.yml; fi
     shift
-    SALIDA=$(ls -t $D/trazas-*.jsonl 2>/dev/null | head -n 1)
+    NUEVA=0
+    for a in "$@"; do
+      shift
+      if [ "$a" = "--traza-nueva" ]; then NUEVA=1; else set -- "$@" "$a"; fi
+    done
+    SALIDA=""
+    [ "$NUEVA" = 1 ] || SALIDA=$(ls -t $D/trazas-*.jsonl 2>/dev/null | head -n 1)
     [ -n "$SALIDA" ] || SALIDA="$D/trazas-$(date +%F-%H%M).jsonl"
     echo "→ MDR del banco como cliente nuevo: perfil $D/perfil.yml · traza $SALIDA"
     echo "  Consola: http://127.0.0.1:8787  ·  Ctrl+C para detener"

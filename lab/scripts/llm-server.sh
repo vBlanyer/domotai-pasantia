@@ -53,10 +53,9 @@ else
     M1="$REPO/modelos/llama-3.2-1b-q4.gguf"
     if [ -n "$1" ]; then MODELO="$1"; elif [ -f "$M8" ]; then MODELO="$M8"; else MODELO="$M1"; fi
     PUERTO="${2:-8080}"
-    # Contexto acotado: sin -c, llama-server reserva el del modelo (128k en Llama 3.x), unos 4 GB de
-    # cache KV para el 1B y ~16 GB para el 8B, que no caben en 16 GB. Una justificacion con los
-    # pasajes del RAG no pasa de ~3k tokens.
-    EXTRA="-c ${LLM_CTX:-8192}"
+    # Contexto acotado y 1 slot por defecto (-np 1): sin GPU, varios slots en paralelo ahogan la CPU
+    # y hacen vencer el timeout del cliente; con -np 1 las peticiones se atienden en cola a maxima velocidad.
+    EXTRA="-c ${LLM_CTX:-8192} -np ${LLM_SLOTS:-1}"
 fi
 
 [ -x "$BIN" ] || { echo "ERROR: no encuentro llama-server en $BIN"; exit 1; }

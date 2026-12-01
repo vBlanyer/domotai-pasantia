@@ -155,9 +155,9 @@ def esquema_justificacion(alerta):
 
 _INSTRUCCION_JSON = ("Responde SOLO con un objeto JSON. En el campo tecnicas pon las tecnicas MITRE de los "
                      "datos que apliquen; en el campo explicacion, redacta una o dos frases breves y completas "
-                     "(menos de 350 caracteres) sobre la alerta y la accion propuesta en tiempo presente o "
-                     "condicional, sin afirmar que ya se ejecutaron otras contramedidas ni escribir "
-                     "identificadores de tecnica.")
+                     "(menos de 350 caracteres) citando explicitamente el activo afectado y la IP de origen o "
+                     "la regla, en tiempo presente o condicional, sin afirmar que ya se ejecutaron otras "
+                     "contramedidas ni escribir identificadores de tecnica.")
 
 def _prompt_estructurado(prompt):
     return prompt.rsplit("\nExplicacion:", 1)[0] + "\n" + _INSTRUCCION_JSON
@@ -293,7 +293,7 @@ URL = os.environ.get("LLAMA_URL", "http://127.0.0.1:8080")
 ROL = os.environ.get("LLAMA_ROL", "system")
 
 def generador_servidor(prompt, url=URL, n_tokens=260, temperatura=0, esquema=None,
-                       rol=ROL, timeout=120, _abrir=urllib.request.urlopen):
+                       rol=ROL, timeout=240, _abrir=urllib.request.urlopen):
     """Ejecutor del LLM contra un `llama-server` residente (endpoint compatible OpenAI).
 
     Gana tres cosas sobre el subprocess de `generador_llama`: el servidor **aplica la
