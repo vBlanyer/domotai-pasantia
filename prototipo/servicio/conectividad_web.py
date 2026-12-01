@@ -141,18 +141,20 @@ def _puede_editar(srv, operador):
     return bool(operador) and (hay_mapa or os.environ.get("TRIAJE_CONECTIVIDAD_ABIERTA") == "1")
 
 
-def _motivo_no_editable(modo):
+def _motivo_no_editable(modo, alcanzable=True):
     """Por qué no se puede probar ni cambiar nada en Conectividad con este modo del conector."""
     if modo == "password":
         return "el conector está en modo contraseña (pruebas): probar y cambiar no aplicarían"
+    if not alcanzable:
+        return "el conector no está configurado (no se alcanza el nodo de gestión ni hay modo directo activo)"
     return "el conector aún no tiene clave: genérala primero con «Generar la clave del conector»"
 
 
-def _permisos(srv, operador, modo):
+def _permisos(srv, operador, modo, alcanzable=True):
     if _desactivada():
         return False, DESACTIVADA
     if modo not in _MODOS_EDITABLES:
-        return False, _motivo_no_editable(modo)
+        return False, _motivo_no_editable(modo, alcanzable=alcanzable)
     if not srv.ruta_conectividad:
         return False, "el daemon no tiene fichero de ajustes del conector"
     if not _puede_editar(srv, operador):
@@ -291,7 +293,7 @@ def resumen(srv, operador):
                             srv.conectividad_pruebas.get(e["ip"])),
                         "operativo": srv.conectividad_operativo.get(e["ip"]),
                         "sin_acceso": fallos.sin_acceso(e["ip"])})
-    puede, motivo = _permisos(srv, operador, modo)
+    puede, motivo = _permisos(srv, operador, modo, alcanzable=alcanzable)
     falta_clave = clave is None and alcanzable
     if falta_clave:
         puede, motivo = False, "falta la clave del conector: genérala para empezar"

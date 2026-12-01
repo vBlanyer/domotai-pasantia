@@ -217,11 +217,44 @@ class MemoriaDecisiones:
             for k in [k for k, v in self._decididas.items() if v.get("id_decision") in ids]:
                 del self._decididas[k]
 
+    def olvidar_origen(self, indicador):
+        """Olvida decisiones cuyo origen coincide con una IP o CIDR añadida a la watchlist, para que
+        el siguiente ataque del origen vigilado pase a Aprobaciones en vez de quedar suprimido."""
+        if not indicador:
+            return
+        import ipaddress
+        texto = str(indicador).strip()
+        red = None
+        try:
+            red = ipaddress.ip_network(texto, strict=False) if "/" in texto else None
+            ip_ind = None if red is not None else ipaddress.ip_address(texto)
+        except ValueError:
+            ip_ind = None
+
+        def _coincide(ip_clave):
+            if not ip_clave:
+                return False
+            if str(ip_clave) == texto:
+                return True
+            try:
+                addr = ipaddress.ip_address(str(ip_clave))
+            except ValueError:
+                return False
+            if red is not None:
+                return addr.version == red.version and addr in red
+            return ip_ind is not None and addr == ip_ind
+
+        with self._lock:
+            for k in [k for k in self._decididas if _coincide(k[0])]:
+                del self._decididas[k]
+
     def registro_supresion(self, inc, previa):
         ip, activo, familia = _clave_supresion(inc)
         with self._lock:
             self.suprimidas += inc["conteo"]
+        ts = inc.get("ultima_ts") or inc.get("primera_ts") or _ahora_iso()
         return {"id_decision": f"{previa['id_decision']}~sup", "tipo": "actividad_suprimida",
+                "timestamp": ts,
                 "referencia": previa["id_decision"],
                 "clave": {"origen_ip": ip, "activo": activo, "familia": familia},
                 "alertas_suprimidas": inc["conteo"],
@@ -865,7 +898,7 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
              hash_previo=traza.GENESIS, n_previos=0, nombre_traza="", linaje=None, estado_web=None,
              resumen=None, ruta_traza=None, lector_incidente=None, silencio_s=120, memoria=None,
              latido=None, actividad=None, perfil_fn=None, al_arrancar=(), numerador=None, restaurar=(),
-             reloj_comprobacion=time.monotonic):
+             reloj_comprobacion=time.monotonic, estado_tablero=None):
     """Consume `fuente_lineas` (iterable de str crudas o None en reposo) y triaja cada incidente.
 
     `salida_traza` es un objeto fichero; los registros se escriben encadenados por hash (RF-09)
@@ -970,22 +1003,6 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
         estado_web.fijar_resolutor(
             _construir_resolutor(estado_web, perfil, catalogo, ejecutor, escribir_traza, escribir,
                                  diferir_escalada=diferir_escalada, al_resolver=al_resolver))
-        # Ciclo de vida del caso: el visor anota estado/asignado/nota como un registro `actualizacion_caso`
-        # ENCADENADO (no muta la decisión; respeta RF-09). Reusa escribir_traza (lock + HMAC + flock), así
-        # que convive con las escrituras del lazo y del resolutor. construir_actualizacion valida (estado
-        # cerrado, actualización no vacía) y propaga ValueError -> el handler responde 400.
-        def actualizar_caso(id_decision, estado=None, asignado=None, nota=None, operador=None):
-            escribir_traza(casos.construir_actualizacion(
-                id_decision, estado=estado, asignado=asignado, nota=nota, operador=operador, ts=_ahora_iso()))
-            return True
-        estado_web.fijar_actualizador(actualizar_caso)
-        # La auditoría de Conectividad (pruebas, altas, claves del host, rotación) también se encadena:
-        # un cambio en el acceso del MDR a los equipos queda en la traza firmada.
-        estado_web.fijar_auditor(escribir_traza)
-        # El desalojo por el tope de la cola (M3) también se encadena: nada desaparece en silencio.
-        estado_web.fijar_descartador(lambda entrada: escribir_traza(_registro_descarte(entrada)))
-        # Una contención revertida en la consola deja de suprimir sus repeticiones (se vuelven a decidir).
-        estado_web.fijar_olvido(memoria.olvidar)
         # Las tarjetas que esperaban a un analista antes del reinicio vuelven a la cola, con su id y su hora.
         for p in restaurar or ():
             t = p["restaurar"]
@@ -996,6 +1013,19 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
         if restaurar:
             aviso = linea_pendientes_recuperadas(list(restaurar))
             escribir(aviso)
+    # Callbacks compartidos de la consola web (tanto en --web normal como en --web --agente):
+    # ciclo de casos, auditoría de Conectividad, descartes, olvido tras reversión y watchlist.
+    tablero_activo = estado_tablero if estado_tablero is not None else estado_web
+    if tablero_activo is not None:
+        def actualizar_caso(id_decision, estado=None, asignado=None, nota=None, operador=None):
+            escribir_traza(casos.construir_actualizacion(
+                id_decision, estado=estado, asignado=asignado, nota=nota, operador=operador, ts=_ahora_iso()))
+            return True
+        tablero_activo.fijar_actualizador(actualizar_caso)
+        tablero_activo.fijar_auditor(escribir_traza)
+        tablero_activo.fijar_descartador(lambda entrada: escribir_traza(_registro_descarte(entrada)))
+        tablero_activo.fijar_olvido(memoria.olvidar)
+        tablero_activo.fijar_olvido_origen(memoria.olvidar_origen)
     # ids PREFIJO-AAAAMMDD-NNNN; retomando una traza, `main` pasa el numerador que sigue su numeración del día
     if numerador is None:
         numerador = identificador.Numerador(identificador.prefijo_de(perfil))
@@ -1364,12 +1394,14 @@ def construir_mitigar_fn(agente, perfil, catalogo, ejecutor, escribir=print, hal
         gen = (lambda p: base(p, esquema=esquema)) if usa_esquema else base
         # `escribir` llega del lazo: en la web es el que alimenta la tarjeta; con print, las preguntas
         # del agente solo salían por la terminal del daemon y la tarjeta quedaba sin contexto.
+        ya_aprobado = alerta.get("activo") if decision.get("veredicto_humano") == "aprobar" else None
         return ag.bucle_react(alerta, decision.get("clase"), perfil, catalogo, ejecutor,
                               gen, leer=leer, autonomo=False,
                               timestamp=decision.get("timestamp", ""),
                               indice=indice, embedder=rag.embedder_por_defecto(), escribir=escribir,
                               hallazgos=hallazgos, confianza=decision.get("confianza", 1.0),
-                              recomendacion=decision.get("recomendacion"), json_schema=usa_esquema)
+                              recomendacion=decision.get("recomendacion"), json_schema=usa_esquema,
+                              ya_aprobado=ya_aprobado)
     return _fn
 
 def _servidor_responde(url, plazo=2):
@@ -1721,7 +1753,8 @@ def main(argv):
                      mitigar_fn=mitigar_fn, suprimir=not cfg["sin_supresion"],
                      hash_previo=hash_previo, n_previos=n_previos, numerador=identificador.desde_traza(previos, identificador.prefijo_de(perfil)),
                      nombre_traza=os.path.basename(cfg["salida"]), linaje=linaje,
-                     estado_web=estado_web, resumen=resumen, ruta_traza=cfg["salida"],
+                     estado_web=estado_web, estado_tablero=(estado if cfg["web"] else None),
+                     resumen=resumen, ruta_traza=cfg["salida"],
                      lector_incidente=lector_incidente, memoria=memoria,
                      latido=(servidor.latido if servidor else None), actividad=actividad,
                      # el perfil vivo con la watchlist: «Revertir y vigilar» llega al motor y a la Consola

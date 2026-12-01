@@ -64,9 +64,11 @@ const ESTADO_CASO: Record<string, string> = { nuevo: "nuevo", en_revision: "en r
 // Los registros de sistema dicen qué pasó, en una línea de título y otra de detalle.
 export function describirSistema(r: Decision): { titulo: string; detalle: string } {
   switch (r.tipo) {
-    case "actividad_suprimida":
+    case "actividad_suprimida": {
+      const n = r.alertas_suprimidas ?? 0
       return { titulo: "Ruido suprimido",
-        detalle: `${r.alertas_suprimidas ?? 0} alertas más${r.origen_ip ? ` de ${r.origen_ip}` : ""}${r.activo ? ` contra ${r.activo}` : ""}` }
+        detalle: `${n} ${n === 1 ? "alerta más" : "alertas más"}${r.origen_ip ? ` de ${r.origen_ip}` : ""}${r.activo ? ` contra ${r.activo}` : ""}` }
+    }
     case "actividad_propia":
       return { titulo: "Actividad propia del MDR", detalle: `login de gestión${r.activo ? ` en ${r.activo}` : ""}, no es amenaza` }
     case "reversion":

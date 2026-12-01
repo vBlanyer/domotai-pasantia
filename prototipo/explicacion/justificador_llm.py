@@ -10,7 +10,7 @@ VERSION_JUSTIFICADOR = "llm-6"
 # Modo estructurado (salida JSON restringida por esquema): texto distinto, version propia. Las
 # campanas llm-6 se reproducen sin la bandera.
 VERSION_ESTRUCTURADA = "llm-7e"
-_MAX_EXPLICACION = 400    # caracteres: el JSON cierra muy por debajo de n_tokens, no se trunca
+_MAX_EXPLICACION = 700    # caracteres: holgura suficiente para cerrar la frase completa sin cortes a mitad de palabra
 
 _IP = re.compile(r'\b(?:\d{1,3}\.){3}\d{1,3}\b')
 _TECNICA = re.compile(r'\bT\d{4}(?:\.\d{3})?\b')
@@ -154,8 +154,10 @@ def esquema_justificacion(alerta):
     return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
 
 _INSTRUCCION_JSON = ("Responde SOLO con un objeto JSON. En el campo tecnicas pon las tecnicas MITRE de los "
-                     "datos que apliquen; en el campo explicacion, la explicacion en una o dos frases, sin "
-                     "escribir identificadores de tecnica.")
+                     "datos que apliquen; en el campo explicacion, redacta una o dos frases breves y completas "
+                     "(menos de 350 caracteres) sobre la alerta y la accion propuesta en tiempo presente o "
+                     "condicional, sin afirmar que ya se ejecutaron otras contramedidas ni escribir "
+                     "identificadores de tecnica.")
 
 def _prompt_estructurado(prompt):
     return prompt.rsplit("\nExplicacion:", 1)[0] + "\n" + _INSTRUCCION_JSON
@@ -290,7 +292,7 @@ URL = os.environ.get("LLAMA_URL", "http://127.0.0.1:8080")
 # modelo responde vacio. "system" es ademas donde corresponde una instruccion.
 ROL = os.environ.get("LLAMA_ROL", "system")
 
-def generador_servidor(prompt, url=URL, n_tokens=200, temperatura=0, esquema=None,
+def generador_servidor(prompt, url=URL, n_tokens=260, temperatura=0, esquema=None,
                        rol=ROL, timeout=120, _abrir=urllib.request.urlopen):
     """Ejecutor del LLM contra un `llama-server` residente (endpoint compatible OpenAI).
 

@@ -28,9 +28,15 @@ const fecha = (iso?: string | null) => {
   return isNaN(t.getTime()) ? iso : t.toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
 }
 const MOTIVO_CORTO = "exige tu token de operador"
-// El motivo real del candado: sin clave del conector no se puede probar ni dar de alta, tenga o no token
-// (24/11: el candado decía «exige tu token» y lo que faltaba era la clave).
-const motivoCorto = (d: Datos) => (d.falta_clave ? "falta la clave del conector: genérala arriba" : MOTIVO_CORTO)
+// El motivo real del candado: sin clave o sin configurar no se puede probar ni dar de alta, tenga o no token.
+const motivoCorto = (d: Datos) => {
+  if (d.falta_clave) return "falta la clave del conector: genérala arriba"
+  if (d.modo === "sin_configurar") return "conector sin configurar"
+  if (d.modo === "password") return "conector en modo contraseña"
+  const m = d.permisos?.motivo ?? d.motivo_no_editable
+  if (m && !/token|operador/i.test(m)) return m
+  return MOTIVO_CORTO
+}
 const TEXTO_CAMBIO: Record<string, string> = {
   clave_host: "clave del host aceptada", prueba: "prueba", lectura_clave_host: "clave del host leída", inventario: "papel e inventario",
   alta: "dado de alta", equipo: "ajuste", usuario_defecto: "usuario por defecto",

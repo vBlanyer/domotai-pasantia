@@ -484,10 +484,10 @@ def escalar_determinista(alerta, clase, perfil, catalogo, ejecutor, leer=input, 
         if reg is None or reg.get("vetado"):  # no aplicable o vetado por el perfil: siguiente salto
             continue
         tocados.append(dispositivo)
-        if reg.get("reversion_cmd"):
-            reversiones.append(reg["reversion_cmd"])
         if reg.get("cancelado"):
             return _plan(pasos, reversiones, None, tocados, "cancelado_por_humano", False)
+        if reg.get("reversion_cmd") and (reg.get("exito") or (reg.get("resultado") or {}).get("codigo_salida") == 0):
+            reversiones.append(reg["reversion_cmd"])
         if reg.get("exito"):
             veredicto = herramienta_verificar_mitigacion(topo, catalogo, ejecutor, dispositivo, ip)
             paso_v = {"tipo": "verificacion", "dispositivo": dispositivo, "observacion": veredicto}
@@ -505,7 +505,7 @@ def escalar_determinista(alerta, clase, perfil, catalogo, ejecutor, leer=input, 
 
 def bucle_react(alerta, clase, perfil, catalogo, ejecutor, generador, leer=input, autonomo=False,
                 max_pasos=6, escribir=print, timestamp="", indice=None, embedder=None, gen_conocimiento=None,
-                hallazgos=None, confianza=1.0, recomendacion=None, json_schema=False):
+                hallazgos=None, confianza=1.0, recomendacion=None, json_schema=False, ya_aprobado=None):
     """Agente ReAct: itera Thought->Action->Observation, escala host->firewall al recibir un error,
     y degrada al motor determinista si no produce accion valida. El comando lo renderiza el codigo
     (RF-15); la ejecucion reutiliza conector.ejecutar_orden."""
@@ -513,10 +513,19 @@ def bucle_react(alerta, clase, perfil, catalogo, ejecutor, generador, leer=input
     ip_gestion, ip_atacante = topo.get("ip_gestion"), alerta.get("origen_ip")
     prompt = construir_prompt_sistema(alerta, topo, recomendacion, json_schema=json_schema)
     pasos, reversiones, tocados, dispositivo_ejecutor, extra_efectiva = [], [], [], None, None
+    verificados = set()
     # El equipo atacado, si está en su propia cadena de contención (host del plano de datos): el
     # agente DEBE intentarlo antes de escalar al perímetro (barrera estructural, no solo el prompt).
     _cadena = cadena_de_contencion(topo, alerta.get("activo"))
     host_local = _cadena[0] if _cadena and _cadena[0] == alerta.get("activo") else None
+
+    def _asegurar_verificacion():
+        if dispositivo_ejecutor and dispositivo_ejecutor not in verificados:
+            veredicto = herramienta_verificar_mitigacion(topo, catalogo, ejecutor, dispositivo_ejecutor, ip_atacante)
+            pasos.append({"tipo": "verificacion", "dispositivo": dispositivo_ejecutor, "observacion": veredicto})
+            if veredicto == "bloqueado":
+                verificados.add(dispositivo_ejecutor)
+
     for _ in range(max_pasos):
         try:
             salida = generador(prompt) or ""
@@ -535,6 +544,7 @@ def bucle_react(alerta, clase, perfil, catalogo, ejecutor, generador, leer=input
             # respaldo, y con la salida restringida por esquema es justo lo que un modelo pequeno
             # tiende a producir: JSON impecable y falso. Se ignora la afirmacion y se contiene.
             if dispositivo_ejecutor:
+                _asegurar_verificacion()
                 return _plan(pasos, reversiones, dispositivo_ejecutor, tocados, "mitigado", False, extra=extra_efectiva)
             break
         tool, args = acc.get("tool"), acc.get("args", {}) or {}
@@ -545,6 +555,8 @@ def bucle_react(alerta, clase, perfil, catalogo, ejecutor, generador, leer=input
                                                     generador=gen_conocimiento, clase=clase)
         elif tool == "verificar_mitigacion":
             obs = herramienta_verificar_mitigacion(topo, catalogo, ejecutor, args.get("dispositivo"), ip_atacante)
+            if obs == "bloqueado" and args.get("dispositivo"):
+                verificados.add(args.get("dispositivo"))
         elif tool == "ejecutar_comando":
             disp = args.get("dispositivo")
             if disp and disp in tocados:
@@ -554,6 +566,8 @@ def bucle_react(alerta, clase, perfil, catalogo, ejecutor, generador, leer=input
                 pasos.append({"tipo": "lectura", "thought": thought, "tool": tool, "args": args, "observacion": obs})
                 prompt += salida + f"\nObservation: {obs}\n"
                 continue
+            pendiente_previo = (next((n for n in _cadena[:_cadena.index(disp)] if n not in tocados), None)
+                                if disp in _cadena else None)
             if (host_local and disp != host_local and host_local not in tocados
                     and (topo.get(disp) or {}).get("rol") == "firewall_perimetral"):
                 # Barrera: contener primero en el equipo atacado (local, de menor impacto); el
@@ -563,18 +577,26 @@ def bucle_react(alerta, clase, perfil, catalogo, ejecutor, generador, leer=input
                 pasos.append({"tipo": "accion", "thought": thought, "tool": tool, "args": args, "observacion": obs})
                 prompt += salida + f"\nObservation: {obs}\n"
                 continue
+            if pendiente_previo is not None:
+                # Barrera de orden de cadena: no saltar un gateway intermedio (p. ej. fw-core -> fw-edge).
+                obs = (f"Error: respeta el orden de la cadena de contención ({' -> '.join(_cadena)}); "
+                       f"intenta primero en {pendiente_previo} antes de escalar a {disp}.")
+                pasos.append({"tipo": "accion", "thought": thought, "tool": tool, "args": args, "observacion": obs})
+                prompt += salida + f"\nObservation: {obs}\n"
+                continue
+            autonomo_salto = autonomo or (ya_aprobado is not None and disp == ya_aprobado)
             obs, reg = herramienta_ejecutar_comando(topo, catalogo, ejecutor, disp, args.get("accion"),
-                        ip_atacante, ip_gestion, alerta.get("id_alerta", ""), timestamp, autonomo, leer, escribir,
+                        ip_atacante, ip_gestion, alerta.get("id_alerta", ""), timestamp, autonomo_salto, leer, escribir,
                         perfil=perfil, activo=alerta.get("activo"), servicio=alerta.get("servicio"),
                         confianza=confianza, siempre_humano=False)   # respeta el filtro: auto lo que
                         # el perfil permite, pregunta solo lo que retiene (como el modo determinista)
             if reg is not None:
                 tocados.append(disp)
-                if reg.get("reversion_cmd"):
-                    reversiones.append(reg["reversion_cmd"])
                 if reg.get("cancelado"):
                     pasos.append({"tipo": "accion", "thought": thought, "tool": tool, "args": args, "observacion": obs})
                     return _plan(pasos, reversiones, dispositivo_ejecutor, tocados, "cancelado_por_humano", False)
+                if reg.get("reversion_cmd") and (reg.get("exito") or (reg.get("resultado") or {}).get("codigo_salida") == 0):
+                    reversiones.append(reg["reversion_cmd"])
                 if reg.get("exito"):
                     dispositivo_ejecutor = disp
                     extra_efectiva = {
@@ -587,6 +609,7 @@ def bucle_react(alerta, clase, perfil, catalogo, ejecutor, generador, leer=input
                       "thought": thought, "tool": tool, "args": args, "observacion": obs})
         prompt += salida + f"\nObservation: {obs}\n"
     if dispositivo_ejecutor:
+        _asegurar_verificacion()
         return _plan(pasos, reversiones, dispositivo_ejecutor, tocados, "mitigado", False, extra=extra_efectiva)
     # El modelo no produjo una accion valida. Antes esto dejaba la amenaza SIN contener y solo
     # anotaba la accion que la politica habria propuesto; ahora se contiene igual recorriendo la

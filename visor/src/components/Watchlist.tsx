@@ -27,8 +27,9 @@ export function Watchlist() {
   return (
     <div className="space-y-3">
       <p className="text-xs text-muted-foreground">
-        Indicadores (IP o CIDR) marcados como maliciosos. Es una anotación del analista: el visor marca
-        los orígenes que coincidan con un <span title="watchlist">⚑</span>. No cambia ninguna decisión del motor.
+        Indicadores (IP o CIDR) en vigilancia. El visor marca los orígenes que coincidan con un{" "}
+        <span title="watchlist">⚑</span>; si la política retiene orígenes vigilados (<code>vigilados: humano_siempre</code>),
+        lo que vuelva de ellos espera aprobación de un analista.
       </p>
       <div className="flex flex-wrap items-end gap-2 rounded-lg border border-border bg-card p-3">
         <input value={indicador} onChange={(e) => setIndicador(e.target.value)} placeholder="IP o CIDR (p. ej. 203.0.113.9 o 198.51.100.0/24)"

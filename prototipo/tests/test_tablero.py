@@ -2095,3 +2095,61 @@ class TestRegresionValidacion(unittest.TestCase):
         hilo.join(timeout=2)
         self.assertEqual(res.get("resp"), "2")
         self.assertEqual(res.get("op"), "qa.validator")
+
+    def test_registros_periodo_incluye_salida_personalizada(self):
+        d = tempfile.mkdtemp()
+        ruta = os.path.join(d, "qa-custom.jsonl")
+        reg = {"tipo": "decision", "id_decision": "BCO-1", "timestamp": "2026-12-01T14:31:16.000+0000",
+               "activo": "web-banking", "clase": "vp_intento_acceso", "requiere_humano": False}
+        with open(ruta, "w", encoding="utf-8") as f:
+            f.write(json.dumps(reg) + "\n")
+        regs = tablero._registros_periodo(ruta)
+        self.assertEqual(len(regs), 1)
+        m = tablero.metricas(regs, desde="2026-12-01", hasta="2026-12-01")
+        self.assertEqual(m["total"], 1)
+
+    def test_resumen_traza_supresion_hereda_timestamp_origen_y_activo(self):
+        reg = {"tipo": "actividad_suprimida", "id_decision": "BCO-1~sup",
+               "clave": {"origen_ip": "203.0.113.45", "activo": "web-banking", "familia": "acceso_credenciales"},
+               "alertas_suprimidas": 1, "ultima_ts": "2026-12-01T14:37:31+00:00"}
+        res = tablero._resumen_traza(reg)
+        self.assertEqual(res["timestamp"], "2026-12-01T14:37:31+00:00")
+        self.assertEqual(res["origen_ip"], "203.0.113.45")
+        self.assertEqual(res["activo"], "web-banking")
+
+    def test_lector_web_fijar_contexto_expone_metadatos_en_pendientes(self):
+        estado = tablero.EstadoTablero()
+        lector = tablero.LectorWeb(estado, timeout=2)
+        dec = {"id_decision": "BCO-2", "clase": "vp_intento_acceso", "prioridad": 4, "confianza": 1.0,
+               "accion_final": "BLOQUEAR_IP", "impacto_determinado": {"motivo": "bloquea a taquilla"}}
+        alerta = {"origen_ip": "10.200.0.10", "activo": "web-banking", "mitre": ["T1110.001"]}
+        lector.fijar_contexto(dec, alerta)
+        vista = {}
+        def correr():
+            lector("Elige [1-3]: ")
+        hilo = threading.Thread(target=correr)
+        hilo.start()
+        for _ in range(50):
+            pends = estado.pendientes()
+            if pends:
+                vista.update(pends[0])
+                estado.resolver(pends[0]["id"], "2", operador="ana")
+                break
+            time.sleep(0.01)
+        hilo.join(timeout=2)
+        self.assertEqual(vista.get("origen_ip"), "10.200.0.10")
+        self.assertEqual(vista.get("activo"), "web-banking")
+        self.assertEqual(vista.get("prioridad"), 4)
+        self.assertEqual(vista.get("severidad"), 4)
+
+    def test_memoria_olvidar_origen_y_conectividad_sin_nodo_alcanzable(self):
+        from prototipo.servicio import stream, conectividad_web
+        mem = stream.MemoriaDecisiones()
+        mem._decididas[("203.0.113.45", "web-banking", "acceso_credenciales")] = {"id_decision": "BCO-1"}
+        mem._decididas[("203.0.113.45", "*", "acceso_credenciales")] = {"id_decision": "BCO-1"}
+        mem._decididas[("198.51.100.7", "web-banking", "acceso_credenciales")] = {"id_decision": "BCO-2"}
+        mem.olvidar_origen("203.0.113.0/24")
+        self.assertIsNone(mem.buscar(("203.0.113.45", "web-banking", "acceso_credenciales")))
+        self.assertIsNotNone(mem.buscar(("198.51.100.7", "web-banking", "acceso_credenciales")))
+        motivo = conectividad_web._motivo_no_editable("sin_configurar", alcanzable=False)
+        self.assertNotIn("Generar la clave del conector", motivo)

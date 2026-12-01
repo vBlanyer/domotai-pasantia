@@ -122,6 +122,15 @@ class EstadoTablero:
         if fn and ids:
             fn(list(ids))
 
+    def fijar_olvido_origen(self, fn):
+        """El daemon registra cómo olvidar decisiones por IP/CIDR cuando un origen entra en la watchlist."""
+        self._olvido_origen = fn
+
+    def olvidar_origen(self, indicador):
+        fn = getattr(self, "_olvido_origen", None)
+        if fn and indicador:
+            fn(indicador)
+
     def fijar_descartador(self, fn):
         """El daemon registra cómo trazar un desalojo por tope (RF-09): una tarjeta que el analista
         nunca verá no puede desaparecer del rastro auditado."""
@@ -275,15 +284,17 @@ class EstadoTablero:
         with self._lock:
             return self._consola_n, [dict(l) for l in self._consola if l["n"] > desde]
 
-    def registrar_pendiente(self, tipo, prompt, lineas=None):
+    def registrar_pendiente(self, tipo, prompt, lineas=None, meta=None):
         # `lineas`: contexto propio de la tarjeta (un agente por incidente trae el suyo); sin él, el
         # buffer compartido del incidente en curso (camino de un solo incidente a la vez).
         ev = threading.Event()
         with self._lock:
             pid = str(next(self._seq))
-            self._pendientes[pid] = {"id": pid, "tipo": tipo, "prompt": prompt,
-                                     "lineas": list(self._lineas if lineas is None else lineas),
-                                     "respuesta": None, "_event": ev}
+            entrada = dict(meta or {})
+            entrada.update({"id": pid, "tipo": tipo, "prompt": prompt,
+                            "lineas": list(self._lineas if lineas is None else lineas),
+                            "respuesta": None, "_event": ev})
+            self._pendientes[pid] = entrada
         return pid, ev
 
     def pendientes(self):
@@ -324,13 +335,46 @@ class LectorWeb:
         self.timeout = timeout
         self.lineas = lineas          # contexto propio de este incidente (agentes concurrentes); None = buffer compartido
         self.ultimo_operador = None
+        self._meta = {}
+
+    def fijar_contexto(self, decision, alerta, perfil=None):
+        """Adjunta metadatos estructurados a las tarjetas bloqueantes (modo --web --agente) para que
+        Aprobaciones muestre origen, gravedad, SLA y filtros igual que la cola no bloqueante."""
+        dec = decision or {}
+        al = alerta or {}
+        imp = dec.get("impacto_determinado") or {}
+        origen_ip = al.get("origen_ip")
+        est = dec.get("justificacion_estructurada") or {}
+        self._meta = {
+            "id_decision": dec.get("id_decision"),
+            "clase": dec.get("clase"),
+            "confianza": dec.get("confianza"),
+            "severidad": dec.get("prioridad") or 0,
+            "prioridad": dec.get("prioridad"),
+            "accion_final": dec.get("accion_final"),
+            "tecnica_mitre": est.get("tecnica_mitre") or al.get("mitre") or [],
+            "motivo": imp.get("motivo"),
+            "cascada": imp.get("activos_afectados_en_cascada") or [],
+            "activo": al.get("activo"),
+            "origen_ip": origen_ip,
+            "sla_seg": _SLA_SEG,
+            "recibido_en": dec.get("recibido_en") or time.time(),
+            "encolado_en": datetime.now(timezone.utc).isoformat(),
+            "enriquecimiento_origen": (
+                actores.enriquecer_origen(origen_ip, perfil, (al.get("contexto") or {}).get("origen_legitimo"))
+                if origen_ip else None
+            ),
+        }
 
     @staticmethod
     def _tipo(prompt):
         return "escalada" if "[s/N]" in prompt else "menu"
 
     def __call__(self, prompt=""):
-        pid, ev = self.estado.registrar_pendiente(self._tipo(prompt), prompt, lineas=self.lineas)
+        meta = dict(self._meta) if self._meta else None
+        if meta is not None:
+            meta["encolado_en"] = datetime.now(timezone.utc).isoformat()
+        pid, ev = self.estado.registrar_pendiente(self._tipo(prompt), prompt, lineas=self.lineas, meta=meta)
         respondio = ev.wait(self.timeout)
         respuesta = self.estado.respuesta_de(pid) if respondio else ""
         self.ultimo_operador = self.estado.operador_de(pid) if respondio else None
@@ -398,10 +442,12 @@ def _resumen_traza(reg, ips=None, externos=(), perfil=None):
     imp = reg.get("impacto_determinado") or {}
     est = reg.get("justificacion_estructurada") or {}
     _conten = contencion_de(reg)                 # una sola vez (desenlace + dispositivo)
-    # el de la evidencia en las decisiones; los registros de sistema (pendiente, perdida) lo llevan arriba
-    _origen_ip = (est.get("evidencia") or {}).get("origen_ip") or reg.get("origen_ip")
-    return {"id_decision": reg.get("id_decision"), "timestamp": reg.get("timestamp"),
-            "activo": reg.get("activo"), "clase": reg.get("clase"), "confianza": reg.get("confianza"),
+    _clave = reg.get("clave") if isinstance(reg.get("clave"), dict) else {}
+    # el de la evidencia en las decisiones; los registros de sistema (pendiente, perdida, supresion) lo llevan arriba o en clave
+    _origen_ip = (est.get("evidencia") or {}).get("origen_ip") or reg.get("origen_ip") or _clave.get("origen_ip")
+    return {"id_decision": reg.get("id_decision"),
+            "timestamp": reg.get("timestamp") or reg.get("ultima_ts") or reg.get("primera_ts"),
+            "activo": reg.get("activo") or _clave.get("activo"), "clase": reg.get("clase"), "confianza": reg.get("confianza"),
             "accion_final": reg.get("accion_final"), "requiere_humano": reg.get("requiere_humano"),
             # gravedad (ordena la cola), propuesta vs final y cómo la trató el filtro del perfil
             # (veta/degrada/permite), y qué decidió el analista y a qué clase corrigió
@@ -781,11 +827,14 @@ def _registros_cacheados(ruta):
 
 def _registros_periodo(ruta):
     """Registros de TODAS las trazas del directorio (hay una por ejecución del daemon: trazas-*.jsonl),
-    para que el informe por periodo cubra el histórico y no solo la ejecución en curso. Sin caché: es
-    de uso bajo demanda (el informe), no el sondeo cada 2 s."""
+    incluyendo siempre la propia `ruta` activa aunque tenga otro nombre (--salida personalizado),
+    para que Panel e Informe por periodo cubran también la ejecución en curso."""
     carpeta = os.path.dirname(ruta) or "."
+    candidatos = {os.path.abspath(f): f for f in glob.glob(os.path.join(carpeta, "trazas-*.jsonl"))}
+    if ruta and os.path.exists(ruta):
+        candidatos.setdefault(os.path.abspath(ruta), ruta)
     regs = []
-    for f in sorted(glob.glob(os.path.join(carpeta, "trazas-*.jsonl"))):
+    for f in sorted(candidatos.values()):
         try:
             regs.extend(traza.leer_registros(f))
         except OSError:
@@ -1358,9 +1407,11 @@ class _Manejador(BaseHTTPRequestHandler):
                     if quitar:
                         lista = watchlist.quitar(s.watchlist_ruta, str(quitar))
                     else:
-                        lista = watchlist.agregar(s.watchlist_ruta, str(cuerpo.get("indicador") or ""),
+                        ind = str(cuerpo.get("indicador") or "")
+                        lista = watchlist.agregar(s.watchlist_ruta, ind,
                                                   nota=str(cuerpo.get("nota") or ""), operador=operador,
                                                   ts=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+                        s.estado.olvidar_origen(ind)
                 except ValueError as e:
                     return self._responder({"error": str(e)}, 400)   # indicador no válido
                 return self._responder(lista)

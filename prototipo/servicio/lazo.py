@@ -193,6 +193,8 @@ def procesar_lazo(alerta, hallazgos, perfil, perfil_nombre, catalogo, ejecutor, 
     # humano. No toca lo que ya requiere humano ni lo que no tiene acción (FP/vetado): no hay nada que auto-parar.
     if pausa is not None and pausa() and decision.get("accion_final") and not decision.get("requiere_humano"):
         decision = {**decision, "requiere_humano": True, "pausa_automatizacion": True}
+    if hasattr(leer, "fijar_contexto"):
+        leer.fijar_contexto(decision, alerta, perfil)
     # Modo agente: si hay contención que aplicar, delega la mitigación al agente ReAct, que decide la
     # estrategia, ESCALA de dispositivo y aprueba POR PASO (RF-08). El daemon no hace su prompt único.
     if mitigar_fn is not None and decision.get("accion_final"):
@@ -211,7 +213,8 @@ def procesar_lazo(alerta, hallazgos, perfil, perfil_nombre, catalogo, ejecutor, 
             escribir(validacion.mostrar(decision, alerta))
         # El ejecutor del lazo es el que anota lo que toca el MDR (stream.ActividadMDR): con él, el eco
         # del login de gestión tras la contención del agente se reconoce como actividad propia.
-        plan = mitigar_fn(decision, alerta, leer, escribir=escribir, ejecutor=ejecutor)
+        dec_para_agente = {**decision, "veredicto_humano": veredicto} if veredicto else decision
+        plan = mitigar_fn(dec_para_agente, alerta, leer, escribir=escribir, ejecutor=ejecutor)
         return {**decision, "veredicto_humano": veredicto, "clase_reclasificada": None,
                 "mitigacion_agente": plan, "orden": None, "ejecucion": None, "verificacion": None}
     # Modo web no bloqueante: si requiere humano y hay `encolar`, se encola y se difiere; el veredicto

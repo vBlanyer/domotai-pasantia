@@ -740,3 +740,70 @@ class TestVerificarMitigacionSegura(unittest.TestCase):
         # con ip y nodo validos, si verifica (ejecuta)
         self.assertEqual(ag.herramienta_verificar_mitigacion(topo, CAT, ej, "web", "1.1.1.1"), "bloqueado")
         self.assertEqual(len(llamadas), 1)
+
+
+class TestRegresionesAgenteQA(unittest.TestCase):
+    def test_reversiones_no_incluye_saltos_fallidos_ni_cancelados(self):
+        guion = [
+            'Action: {"tool":"ejecutar_comando","args":{"dispositivo":"objetivo-vuln","accion":"bloquear_ip"}}',
+            'Action: {"tool":"ejecutar_comando","args":{"dispositivo":"gateway","accion":"bloquear_ip"}}',
+            'Final: {"resultado":"mitigado","dispositivo_ejecutor":"gateway"}',
+        ]
+        alerta = {"id_alerta": "a1", "origen_ip": "192.168.1.10", "activo": "objetivo-vuln", "servicio": "ssh"}
+        plan = ag.bucle_react(alerta, "vp_intento_acceso", y_perfil(), CAT,
+                              EjecutorEscalado(), GeneradorGuion(guion),
+                              autonomo=True, escribir=lambda *_: None)
+        self.assertEqual(plan["resultado"], "mitigado")
+        # objetivo-vuln falló (rc=255): NO debe aparecer INPUT en reversiones, solo FORWARD de gateway.
+        self.assertEqual(len(plan["reversiones"]), 1)
+        self.assertIn("FORWARD", plan["reversiones"][0])
+        # Si el modelo cierra Final sin llamar a verificar_mitigacion, el agente verifica igual.
+        self.assertTrue(any(p.get("tipo") == "verificacion" and p.get("dispositivo") == "gateway"
+                            for p in plan["pasos"]))
+
+    def test_bucle_react_respeta_orden_cadena_entre_cortafuegos(self):
+        perfil_ha = {
+            "activos": {"web": {"ip": "10.10.0.10", "criticidad": "alta", "servicios_prestados": [443]}},
+            "ip_gestion": "10.100.0.10",
+            "topologia": {
+                "web":     {"rol": "host_victima", "ip": "10.10.0.10", "gateway": "fw-core"},
+                "fw-core": {"rol": "firewall_perimetral", "ip": "10.0.0.1", "gateway": "fw-edge"},
+                "fw-edge": {"rol": "firewall_perimetral", "ip": "10.0.0.254"},
+            },
+        }
+        class _EjHA:
+            def __init__(self): self.aplicado = set()
+            def __call__(self, ip, cmd):
+                if ip == "10.10.0.10":
+                    return (255, "Connection refused")
+                if "grep" in cmd:
+                    return (0, "DROP") if ip in self.aplicado else (1, "")
+                self.aplicado.add(ip)
+                return (0, "ok")
+        guion = [
+            'Action: {"tool":"ejecutar_comando","args":{"dispositivo":"web","accion":"bloquear_ip"}}',
+            'Action: {"tool":"ejecutar_comando","args":{"dispositivo":"fw-edge","accion":"bloquear_ip"}}',
+            'Action: {"tool":"ejecutar_comando","args":{"dispositivo":"fw-core","accion":"bloquear_ip"}}',
+            'Final: {"resultado":"mitigado","dispositivo_ejecutor":"fw-core"}',
+        ]
+        alerta = {"id_alerta": "ha1", "origen_ip": "203.0.113.9", "activo": "web", "servicio": "ssh"}
+        plan = ag.bucle_react(alerta, "vp_intento_acceso", perfil_ha, CAT,
+                              _EjHA(), GeneradorGuion(guion), autonomo=True, escribir=lambda *_: None)
+        self.assertEqual(plan["dispositivo_ejecutor"], "fw-core")
+        self.assertTrue(any("respeta el orden de la cadena" in (p.get("observacion") or "") for p in plan["pasos"]))
+
+    def test_ya_aprobado_omite_segunda_pregunta_en_host_pero_pregunta_al_escalar(self):
+        preguntas = []
+        guion = [
+            'Action: {"tool":"ejecutar_comando","args":{"dispositivo":"objetivo-vuln","accion":"bloquear_ip"}}',
+            'Action: {"tool":"ejecutar_comando","args":{"dispositivo":"gateway","accion":"bloquear_ip"}}',
+            'Final: {"resultado":"mitigado","dispositivo_ejecutor":"gateway"}',
+        ]
+        alerta = {"id_alerta": "a2", "origen_ip": "192.168.1.10", "activo": "objetivo-vuln", "servicio": "ssh"}
+        plan = ag.bucle_react(alerta, "vp_intento_acceso", y_perfil(), CAT,
+                              EjecutorEscalado(), GeneradorGuion(guion),
+                              leer=lambda p: (preguntas.append(p), "s")[1],
+                              autonomo=False, escribir=lambda *_: None, ya_aprobado="objetivo-vuln")
+        self.assertEqual(plan["dispositivo_ejecutor"], "gateway")
+        # Solo preguntó al escalar a gateway (1 vez), NO repitió la pregunta en objetivo-vuln.
+        self.assertEqual(len(preguntas), 1)

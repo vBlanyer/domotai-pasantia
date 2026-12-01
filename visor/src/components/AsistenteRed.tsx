@@ -62,13 +62,17 @@ function Escanear({ est }: { est: AsistenteEstado }) {
   const [autorizado, setAutorizado] = useState(false)
   const [fallo, setFallo] = useState<string | null>(null)
   const actuales = rangos ?? est.por_defecto.rangos
+  const rangoAmplio = actuales.find((r) => {
+    const m = /\/(\d+)$/.exec(r.trim())
+    return m !== null && Number(m[1]) < 22
+  })
   // Lista propia: números del 1 al 65535 separados por comas; lo que no lo es se dice (antes se descartaba en silencio
   // y «22,1-1024» escaneaba solo el 22).
   const fichas = lista === null ? [] : lista.split(",").map((x) => x.trim()).filter(Boolean)
   const malPuerto = fichas.find((x) => !/^\d{1,5}$/.test(x) || Number(x) < 1 || Number(x) > 65535)
   const errorPuertos = lista === null ? null : malPuerto !== undefined ? `«${malPuerto}» no es un puerto: números del 1 al 65535 separados por comas, sin intervalos`
     : fichas.length === 0 ? "escribe al menos un puerto" : fichas.length > 100 ? "como mucho 100 puertos" : null
-  const listo = autorizado && actuales.length > 0 && externo.trim() !== "" && !est.escaneando && !errorPuertos
+  const listo = autorizado && actuales.length > 0 && !rangoAmplio && externo.trim() !== "" && !est.escaneando && !errorPuertos
 
   const escanear = async () => {
     setFallo(null)
@@ -99,6 +103,11 @@ function Escanear({ est }: { est: AsistenteEstado }) {
               onClick={() => { if (!actuales.includes(nuevo.trim())) setRangos([...actuales, nuevo.trim()]); setNuevo("") }}>+ Añadir rango</button>
           </div>
           <p className="asr-ayuda">Pasan a ser las <b>redes internas</b> del perfil. Solo redes privadas, de /22 como mucho.</p>
+          {rangoAmplio && (
+            <p className="asr-error" role="alert">
+              «{rangoAmplio}» es más amplio que /22: quítalo y añade las subredes concretas (/22–/24) que quieras escanear.
+            </p>
+          )}
         </div>
         <div className="asr-campo">
           <label className="asr-etq" htmlFor="asr-gestion">IP del MDR (plano de gestión)</label>

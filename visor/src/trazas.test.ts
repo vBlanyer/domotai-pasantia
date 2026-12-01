@@ -86,6 +86,8 @@ describe("describirSistema: los registros de sistema dicen qué pasó", () => {
   })
   it("supresión, actividad propia, reversión, caso y error", () => {
     expect(describirSistema(sup)).toEqual({ titulo: "Ruido suprimido", detalle: "14 alertas más de 203.0.113.7 contra web-banking" })
+    expect(describirSistema(d({ tipo: "actividad_suprimida", alertas_suprimidas: 1, origen_ip: "203.0.113.7", activo: "web-banking" })))
+      .toEqual({ titulo: "Ruido suprimido", detalle: "1 alerta más de 203.0.113.7 contra web-banking" })
     expect(describirSistema(propia)).toEqual({ titulo: "Actividad propia del MDR", detalle: "login de gestión en fw-core, no es amenaza" })
     expect(describirSistema(rev)).toEqual({ titulo: "Reversión de s3", detalle: "aplicada en fw-core" })
     expect(describirSistema(d({ tipo: "reversion", id_decision_revertida: "s9", exito: false }))).toEqual({ titulo: "Reversión de s9", detalle: "falló" })
