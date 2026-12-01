@@ -1406,10 +1406,54 @@ def construir_mitigar_fn(agente, perfil, catalogo, ejecutor, escribir=print, hal
                               ya_aprobado=ya_aprobado)
     return _fn
 
-def _servidor_responde(url, plazo=2):
+def _servidor_responde(url, plazo=5):
+    import json as _json
+    import urllib.error
     import urllib.request
+    from prototipo.explicacion import justificador_llm
+
+    base = (url or "").rstrip("/")
+    cab = justificador_llm._cabeceras_llm()
+    ctx = justificador_llm._contexto_tls()
+    modelo_api = justificador_llm._modelo_api_entorno()
+    es_remoto = bool("Authorization" in cab or modelo_api)
+
+    def _abrir(req, t):
+        if ctx is not None:
+            return urllib.request.urlopen(req, timeout=t, context=ctx)
+        return urllib.request.urlopen(req, timeout=t)
+
+    if not es_remoto:
+        try:
+            with _abrir(urllib.request.Request(base + "/health"), plazo) as r:
+                return r.status == 200
+        except Exception:
+            return False
+
+    # Endpoint remoto OpenAI-compatible (p. ej. Pepo https://10.8.0.8/v1):
+    # prueba /models, luego /health sin /v1, y como último recurso un ping mínimo a /chat/completions.
+    candidatos = [
+        (base + "/models") if base.endswith("/v1") else (base + "/v1/models"),
+        (base[:-3] if base.endswith("/v1") else base) + "/health",
+    ]
+    for u in candidatos:
+        try:
+            with _abrir(urllib.request.Request(u, headers=cab), plazo) as r:
+                if r.status == 200:
+                    return True
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403):
+                return False
+        except Exception:
+            pass
     try:
-        with urllib.request.urlopen(url.rstrip("/") + "/health", timeout=plazo) as r:
+        cuerpo = _json.dumps({
+            **({"model": modelo_api} if modelo_api else {}),
+            "messages": [{"role": "user", "content": "ping"}],
+            "max_tokens": 1,
+        }).encode("utf-8")
+        req = urllib.request.Request(justificador_llm._endpoint_chat(base), cuerpo, cab)
+        with _abrir(req, max(plazo, 8)) as r:
             return r.status == 200
     except Exception:
         return False
@@ -1453,11 +1497,15 @@ def ajustar_modo_llm(cfg, sondear=_servidor_responde, escribir=print):
     if not (cfg.get("con_llm") or cfg.get("agente")):
         return cfg
     from prototipo.explicacion import justificador_llm
-    if sondear(justificador_llm.URL):
-        escribir("[aviso] modo con modelo local (experimental): sin GPU, cada alerta tarda minutos.")
+    url_activa = justificador_llm._url_base_activa()
+    if sondear(url_activa):
+        if justificador_llm._api_key_entorno() or justificador_llm._modelo_api_entorno():
+            escribir(f"[llm] servidor remoto activo: {justificador_llm._modelo_api_entorno() or 'openai'} @ {url_activa}")
+        else:
+            escribir("[aviso] modo con modelo local (experimental): sin GPU, cada alerta tarda minutos.")
         return cfg
-    escribir(f"[aviso] el servidor del modelo no responde en {justificador_llm.URL}: se arranca sin LLM "
-             "(justificación de plantilla, contención determinista). Levántalo con lab/scripts/llm-server.sh.")
+    escribir(f"[aviso] el servidor del modelo no responde en {url_activa}: se arranca sin LLM "
+             "(justificación de plantilla, contención determinista). Levántalo con lab/scripts/llm-server.sh o revisa .env.pepo.")
     return {**cfg, "con_llm": False, "agente": False}
 
 def construir_justificar_fn(con_llm, escribir=print):
