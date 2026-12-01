@@ -21,7 +21,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-from prototipo.accion import backends, catalogo as catalogom, conectividad as cx, conector, fallos
+from prototipo.accion import backends, catalogo as catalogom, conectividad as cx, conector, fallos, transportes
 from prototipo.servicio import inventario_store as inv, politica_store
 
 _MODOS_EDITABLES = ("clave", "directo")
@@ -103,8 +103,15 @@ def _equipos(srv):
 
 def _reglas_vista(i):
     return {"papel": i.get("papel"), "backend": i.get("backend") or backends.BACKEND_DEFECTO,
+            "transporte": i.get("transporte"), "conexion_api": i.get("conexion_api"),
             "acciones": i.get("acciones"), "servicios": i.get("servicios") or [],
-            "cuentas": i.get("cuentas") or [], "cuentas_cualquiera": i.get("cuentas_cualquiera") is True}
+            "servicios_protegidos": i.get("servicios_protegidos") or [],
+            "cuentas": i.get("cuentas") or [], "cuentas_cualquiera": i.get("cuentas_cualquiera") is True,
+            "puertos_bloqueables": i.get("puertos_bloqueables") or [],
+            "puertos_protegidos": i.get("puertos_protegidos") or [],
+            "origenes_protegidos": i.get("origenes_protegidos") or [],
+            "ttl_defecto_min": i.get("ttl_defecto_min"),
+            "reglas_triaje": i.get("reglas_triaje") or []}
 
 
 def _destino_claves(modo):
@@ -323,6 +330,7 @@ def resumen(srv, operador):
             "clave": clave, "equipos": equipos, "cambios": _cambios(srv),
             "papeles": [{"id": k, **v} for k, v in catalogom.PAPELES.items()],
             "backends": backends.listar_backends(),
+            "transportes": transportes.listar_transportes(),
             "acciones": [{"id": k, "comando": (v.get("comando") or "").split(";")[0].strip(), "nunca_automatica": bool(v.get("nunca_automatica")),
                           "lista": (catalogom.ACCION_CON_LISTA.get(k) or (None, None))[1]} for k, v in cat.items()],
             "zonas": inv.zonas(perfil), "activos": sorted((perfil.get("activos") or {}).keys()),
@@ -446,6 +454,10 @@ def post(srv, ruta, cuerpo, operador):
         return _post_inventario(srv, cuerpo, operador)
     if ruta == "/api/conectividad/interpretar-prompt":
         return _post_interpretar_prompt(srv, cuerpo, operador)
+    if ruta == "/api/conectividad/simular-politica":
+        return _post_simular_politica(srv, cuerpo, operador)
+    if ruta == "/api/conectividad/maniobra":
+        return _post_maniobra(srv, modo, cuerpo, operador)
     if ruta == "/api/conectividad/inventario/quitar":
         return _post_quitar(srv, cuerpo, operador)
     if ruta == "/api/conectividad/alta":
@@ -558,6 +570,234 @@ def _olvidar_prueba(srv, ip):
             cx.guardar_pruebas(srv.ruta_pruebas, srv.conectividad_pruebas)
         except OSError:
             pass
+
+
+def _post_simular_politica(srv, cuerpo, operador):
+    """POST /api/conectividad/simular-politica: evalúa en seco (sin SSH ni escritura) escenarios
+    de ataque contra una política candidata de equipo para verificar qué haría el motor antes de guardar."""
+    from prototipo.motor import reglas_equipo
+    nombre = cuerpo.get("equipo")
+    e = _equipo(srv, nombre) if nombre else None
+    if not e or e["protegido"]:
+        return 400, {"error": "equipo desconocido o protegido"}
+    cat = _catalogo(srv)
+    if not cat:
+        return 503, {"error": "catálogo de acciones no disponible"}
+    cand = cuerpo.get("candidata") if isinstance(cuerpo.get("candidata"), dict) else {}
+    try:
+        reglas = inv.validar_reglas(cat, {
+            "papel": cand.get("papel") or e.get("papel") or "servidor",
+            "backend": cand.get("backend") or e.get("backend") or backends.BACKEND_DEFECTO,
+            "acciones": cand.get("acciones") if cand.get("acciones") is not None else (e.get("acciones") or list(catalogom.PAPELES["servidor"]["acciones"])),
+            "servicios": cand.get("servicios") if cand.get("servicios") is not None else (e.get("servicios") or []),
+            "servicios_protegidos": cand.get("servicios_protegidos") if cand.get("servicios_protegidos") is not None else (e.get("servicios_protegidos") or []),
+            "cuentas": cand.get("cuentas") if cand.get("cuentas") is not None else (e.get("cuentas") or []),
+            "cuentas_cualquiera": cand.get("cuentas_cualquiera", e.get("cuentas_cualquiera") is True),
+            "puertos_bloqueables": cand.get("puertos_bloqueables") if cand.get("puertos_bloqueables") is not None else (e.get("puertos_bloqueables") or []),
+            "puertos_protegidos": cand.get("puertos_protegidos") if cand.get("puertos_protegidos") is not None else (e.get("puertos_protegidos") or []),
+            "origenes_protegidos": cand.get("origenes_protegidos") if cand.get("origenes_protegidos") is not None else (e.get("origenes_protegidos") or []),
+            "ttl_defecto_min": cand.get("ttl_defecto_min", e.get("ttl_defecto_min")),
+            "reglas_triaje": cand.get("reglas_triaje") if cand.get("reglas_triaje") is not None else (e.get("reglas_triaje") or []),
+        })
+    except ValueError as ex:
+        return 400, {"error": str(ex)}
+    inventario_tmp = _inventario(srv)
+    inventario_tmp["equipos"][nombre] = {**(inventario_tmp["equipos"].get(nombre) or {}), **reglas, "nuevo": False, "ip": e["ip"]}
+    perfil_cand = inv.fusionar(srv._perfil_canonico, inventario_tmp)
+    escenarios = cuerpo.get("escenarios")
+    if not isinstance(escenarios, list) or not escenarios:
+        escenarios = [
+            {"nombre": "Ataque web HTTP (80/tcp)", "origen_ip": "203.0.113.50", "puerto_destino": 80, "protocolo": "tcp", "servicio": "http"},
+            {"nombre": "Ataque HTTPS (443/tcp)", "origen_ip": "203.0.113.50", "puerto_destino": 443, "protocolo": "tcp", "servicio": "https"},
+            {"nombre": "Fuerza bruta SSH (22/tcp)", "origen_ip": "203.0.113.50", "puerto_destino": 22, "protocolo": "tcp", "servicio": "ssh"},
+        ]
+    res = reglas_equipo.simular(perfil_cand, cat, nombre, escenarios)
+    backend = reglas["backend"]
+    cat_b = backends.catalogo_para_backend(cat, backend)
+    for fila in res:
+        acc = fila.get("accion_final")
+        params = fila.get("params") or {}
+        if acc and acc in cat_b:
+            try:
+                fila["comando_preview"] = cat_b[acc]["comando"].format(**params)
+            except Exception:
+                fila["comando_preview"] = cat_b[acc]["comando"]
+        else:
+            fila["comando_preview"] = None
+    return 200, {"equipo": nombre, "backend": backend, "resultados": res}
+
+
+_OPERACIONES_MANIOBRA = {
+    "bloquear_ip": ("BLOQUEAR_IP", "aplicar"),
+    "liberar_ip": ("BLOQUEAR_IP", "liberar"),
+    "bloquear_ip_puerto": ("BLOQUEAR_IP_PUERTO", "aplicar"),
+    "liberar_ip_puerto": ("BLOQUEAR_IP_PUERTO", "liberar"),
+    "bloquear_puerto": ("BLOQUEAR_PUERTO", "aplicar"),
+    "liberar_puerto": ("BLOQUEAR_PUERTO", "liberar"),
+    "bloquear_puerto_udp": ("BLOQUEAR_PUERTO_UDP", "aplicar"),
+    "liberar_puerto_udp": ("BLOQUEAR_PUERTO_UDP", "liberar"),
+    "bloquear_destino": ("BLOQUEAR_DESTINO", "aplicar"),
+    "liberar_destino": ("BLOQUEAR_DESTINO", "liberar"),
+    "bloquear_destino_puerto": ("BLOQUEAR_DESTINO_PUERTO", "aplicar"),
+    "liberar_destino_puerto": ("BLOQUEAR_DESTINO_PUERTO", "liberar"),
+    "parar_servicio": ("CERRAR_SERVICIO", "aplicar"),
+    "arrancar_servicio": ("CERRAR_SERVICIO", "liberar"),
+}
+
+
+def _post_maniobra(srv, modo, cuerpo, operador):
+    """POST /api/conectividad/maniobra: ejecución o liberación directa auditada (bloquear/liberar
+    IP, IP+puerto, puerto TCP/UDP, destino o servicio) respetando RF-15, RF-18, RF-19 y la política del equipo."""
+    from datetime import timedelta
+    from prototipo.accion import verificacion
+    from prototipo.motor import actores, perfil as perfilm, reglas_equipo
+    from prototipo.servicio import traza
+
+    if cuerpo.get("confirmar") is not True:
+        return 400, {"error": "falta confirmar: true"}
+    motivo = str(cuerpo.get("motivo") or "").strip()[:200]
+    if len(motivo) < 3:
+        return 400, {"error": "indica un motivo breve (mínimo 3 caracteres) para la traza de auditoría"}
+    e = _equipo(srv, cuerpo.get("equipo"))
+    if not e or e["protegido"]:
+        return 400, {"error": "equipo desconocido o protegido (canal de gestión RF-19)"}
+    op = str(cuerpo.get("operacion") or "").strip()
+    if op not in _OPERACIONES_MANIOBRA:
+        return 400, {"error": f"operación desconocida: {op!r}"}
+    accion_id, sentido = _OPERACIONES_MANIOBRA[op]
+    cat = _catalogo(srv)
+    if accion_id not in cat:
+        return 400, {"error": f"acción {accion_id} no disponible en el catálogo"}
+
+    # Construcción y validación estricta de parámetros
+    params = {}
+    if accion_id in ("BLOQUEAR_IP", "BLOQUEAR_IP_PUERTO", "BLOQUEAR_DESTINO", "BLOQUEAR_DESTINO_PUERTO"):
+        ip_obj = str(cuerpo.get("ip") or "").strip()
+        if not actores.es_ipv4(ip_obj):
+            return 400, {"error": "ip: se requiere una dirección IPv4 válida"}
+        gestion = (srv.perfil or {}).get("ip_gestion")
+        if gestion and actores._coincide(ip_obj, gestion):
+            return 400, {"error": "no se permite bloquear la IP del canal de gestión (RF-19)"}
+        if sentido == "aplicar" and reglas_equipo._ip_en_lista(ip_obj, e.get("origenes_protegidos") or []):
+            return 409, {"error": f"{ip_obj} está en la lista de orígenes protegidos de {e['nombre']}"}
+        params["ip"] = ip_obj
+    if accion_id in ("BLOQUEAR_IP_PUERTO", "BLOQUEAR_PUERTO", "BLOQUEAR_PUERTO_UDP", "BLOQUEAR_DESTINO_PUERTO"):
+        try:
+            p = int(cuerpo.get("puerto"))
+            assert 1 <= p <= 65535
+        except (TypeError, ValueError, AssertionError):
+            return 400, {"error": "puerto: entero válido entre 1 y 65535"}
+        proto = "udp" if accion_id == "BLOQUEAR_PUERTO_UDP" else str(cuerpo.get("proto") or "tcp").strip().lower()
+        if proto not in ("tcp", "udp"):
+            return 400, {"error": "proto: tcp o udp"}
+        if sentido == "aplicar":
+            if f"{p}/{proto}" in (e.get("puertos_protegidos") or []):
+                return 409, {"error": f"puerto {p}/{proto} protegido en {e['nombre']}: prohibido bloquearlo"}
+            bloq = e.get("puertos_bloqueables") or []
+            if bloq and f"{p}/{proto}" not in bloq:
+                return 409, {"error": f"puerto {p}/{proto} fuera de los puertos autorizados de {e['nombre']}"}
+        params["puerto"] = p
+        if accion_id in ("BLOQUEAR_IP_PUERTO", "BLOQUEAR_DESTINO_PUERTO"):
+            params["proto"] = proto
+    if accion_id == "CERRAR_SERVICIO":
+        svc = str(cuerpo.get("servicio") or "").strip()
+        if not catalogom._VALOR_SEGURO.match(svc):
+            return 400, {"error": "servicio: nombre inválido"}
+        if sentido == "aplicar" and svc.lower() in ("ssh", "sshd", "openssh-server"):
+            return 409, {"error": "prohibido detener SSH: cortaría el plano de gestión (RF-19)"}
+        if sentido == "aplicar" and svc.lower() in {s.lower() for s in (e.get("servicios_protegidos") or [])}:
+            return 409, {"error": f"servicio «{svc}» protegido en {e['nombre']}"}
+        if e.get("papel") and svc not in (e.get("servicios") or []):
+            return 409, {"error": f"servicio «{svc}» no está en la lista de servicios autorizados de {e['nombre']}"}
+        params["servicio"] = svc
+
+    # Verificar que el papel del equipo admite la acción
+    if e.get("papel"):
+        den = perfilm.papel_deniega(srv.perfil, accion_id, e["nombre"], params, nodo=e["nombre"])
+        if den:
+            return 409, {"error": den}
+
+    ttl_min = None
+    expira_en = None
+    if sentido == "aplicar" and cuerpo.get("ttl_min") not in (None, ""):
+        try:
+            ttl_min = reglas_equipo._ttl_val(cuerpo.get("ttl_min"))
+        except ValueError as ex:
+            return 400, {"error": str(ex)}
+        if ttl_min:
+            expira_en = (datetime.now(timezone.utc) + timedelta(minutes=ttl_min)).isoformat(timespec="seconds")
+
+    backend = e.get("backend") or backends.BACKEND_DEFECTO
+    cat_b = backends.catalogo_para_backend(cat, backend)
+    _, usuario, puerto_ssh = _candidatos(srv, e, {})
+    efectivo = _efectivo(srv, usuario)
+    # Permite inyectar ejecutor en tests (srv.conectividad_ejecutor) o usar el transporte del equipo
+    if e.get("transporte") in ("api_https", "docker_exec", "ssh_windows", "ssh_routeros"):
+        ejecutor = transportes.ejecutor_para_equipo(e, modo, usuario=efectivo, puerto=puerto_ssh or 22)
+    else:
+        ejecutor = srv.conectividad_ejecutor(modo, usuario=efectivo, puerto=puerto_ssh or 22)
+
+    ahora = _ahora()
+    id_man = f"man~{ahora}"
+    orden = {
+        "decision_id": id_man, "accion_id": accion_id, "nodo_objetivo": e["nombre"],
+        "nodo_ip": e["ip"], "params": params, "impacto": cat[accion_id]["impacto"],
+        **({"backend": backend} if backend != backends.BACKEND_DEFECTO else {}),
+        **({"ttl_min": ttl_min, "expira_en": expira_en} if ttl_min else {}),
+    }
+
+    if sentido == "aplicar":
+        if accion_id == "CERRAR_SERVICIO":
+            # `ss -lntu` devuelve rc=0 siempre: ejecutamos `stop` explícitamente sin cortocircuito de idempotencia.
+            cmd_ejec = cat_b[accion_id]["comando"].format(**params)
+            rc, out = ejecutor(e["ip"], cmd_ejec)
+            ok = rc == 0
+            ejec = {"decision_id": id_man, "accion_id": accion_id, "nodo": e["nombre"],
+                    "comando_ejecutado": cmd_ejec, "codigo_salida": rc, "salida": out[:600],
+                    "exito": ok, "idempotente": False, "timestamp": ahora, "ejecutado_en": ahora}
+            verif = {"verificado": ok, "evidencia": out[:300]}
+        else:
+            ejec = conector.ejecutar_orden(orden, cat, ejecutor, ahora)
+            verif = verificacion.confirmar(orden, cat, ejecutor) if ejec.get("exito") else {"verificado": False, "evidencia": ""}
+            ok = bool(ejec.get("exito") and verif.get("verificado"))
+            cmd_ejec = ejec.get("comando_ejecutado")
+        reg_traza = {
+            "tipo": "maniobra_manual", "id_decision": id_man, "timestamp": ahora, "decidido_en": ahora,
+            "activo": e["nombre"], "operador": operador, "operacion": op, "motivo": motivo,
+            "accion_final": accion_id, "orden": orden, "ejecucion": ejec, "verificacion": verif,
+        }
+    else:
+        rev_tpl = cat_b[accion_id].get("reversion_cmd")
+        ver_tpl = cat_b[accion_id].get("verificacion")
+        cmd_ejec = rev_tpl.format(**params)
+        rc, out = ejecutor(e["ip"], cmd_ejec)
+        rc_v, out_v = (ejecutor(e["ip"], ver_tpl.format(**params)) if ver_tpl and accion_id != "CERRAR_SERVICIO" else (1, ""))
+        ok = (rc == 0) if accion_id == "CERRAR_SERVICIO" else (rc == 0 and rc_v != 0)
+        reg_traza = {
+            "tipo": "maniobra_manual", "id_decision": id_man, "timestamp": ahora, "decidido_en": ahora,
+            "activo": e["nombre"], "operador": operador, "operacion": op, "motivo": motivo,
+            "accion_final": accion_id, "comando_ejecutado": cmd_ejec,
+            "codigo_salida": rc, "salida": (out + out_v)[:600], "exito": ok,
+        }
+
+    # Escribir en la traza encadenada SHA-256 (si el daemon tiene ruta_traza)
+    ruta_traza = getattr(srv, "ruta_traza", None)
+    if ruta_traza and os.path.exists(os.path.dirname(os.path.abspath(ruta_traza))):
+        with traza.abrir_append(ruta_traza) as f:
+            previos = traza.leer_registros(ruta_traza)
+            traza.Cadena(f, traza.ultimo_hash(ruta_traza), n=len(previos),
+                         nombre=os.path.basename(ruta_traza), linaje=traza.linaje_de(previos),
+                         ruta=ruta_traza).escribir(reg_traza)
+    _auditar(srv, operador, "maniobra", e["nombre"], None,
+             {"operacion": op, "params": params, "exito": ok, "motivo": motivo, **({"ttl_min": ttl_min} if ttl_min else {})})
+    estado = getattr(srv, "estado", None)
+    if estado is not None:
+        estado.anotar_linea(f"⚙ maniobra {op} en {e['nombre']} ({params}) -> {'OK' if ok else 'FALLÓ'} · por {operador}")
+    return (200 if ok else 409), {
+        "ok": ok, "operacion": op, "equipo": e["nombre"], "comando": cmd_ejec,
+        "params": params, "ttl_min": ttl_min, "expira_en": expira_en,
+        "error": None if ok else "el comando falló o no pudo verificarse en el equipo",
+    }
 
 
 def _post_interpretar_prompt(srv, cuerpo, operador):
@@ -742,13 +982,22 @@ def paquete(srv, equipo, formato, operador):
     usuario = (ajustes["equipos"].get(e["ip"]) or {}).get("usuario") or ajustes.get("usuario_defecto") or conector.SSH_USUARIO
     cat = _catalogo(srv)
     backend = e.get("backend") or backends.BACKEND_DEFECTO
+    generado = datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC") + (f" por {operador}" if operador else "")
+    b_info = backends.BACKENDS.get(backend) or {}
+    if b_info.get("familia") in ("windows", "red", "api"):
+        nombre, contenido = backends.paquete_no_posix(
+            backend, e, usuario, (pub or "").strip() if rc == 0 else "", generado,
+            ip_gestion=(srv.perfil or {}).get("ip_gestion"),
+        )
+        return 200, {"nombre": nombre, "contenido": contenido, "formato": formato}
     reglas = catalogom.reglas_de_equipo(cat, e.get("acciones") if e.get("papel") else None, e.get("servicios"), e.get("cuentas"),
                                         e.get("cuentas_cualquiera") is True, backend=backend)
-    generado = datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC") + (f" por {operador}" if operador else "")
     try:
         env = catalogom.envoltorio_de_equipo(cat, e.get("acciones") if e.get("papel") else None, e.get("servicios"),
                                              e.get("cuentas"), e.get("cuentas_cualquiera") is True, usuario=usuario,
-                                             backend=backend)
+                                             backend=backend,
+                                             puertos_bloqueables=e.get("puertos_bloqueables") or (),
+                                             puertos_protegidos=e.get("puertos_protegidos") or ())
         init_sh = backends.init_script(backend, (srv.perfil or {}).get("ip_gestion"))
         nombre, contenido = cx.paquete(formato, e, usuario, pub if rc == 0 else "", reglas, generado, envoltorio=env,
                                        init_sh=init_sh)

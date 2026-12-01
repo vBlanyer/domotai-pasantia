@@ -370,4 +370,7 @@ def construir(id_decision, timestamp, alerta, analisis_out, accion_prop, impacto
         "contexto": _contexto(alerta, contexto),
         # la familia la puso una correlación del MDR (motor/correlacion), no el SIEM; solo cuando la hay
         **({"correlacion": alerta["correlacion"]} if alerta.get("correlacion") else {}),
+        **({"params_override": filtro_out["params_override"]} if filtro_out.get("params_override") else {}),
+        **({"ttl_min": filtro_out["ttl_min"]} if filtro_out.get("ttl_min") is not None else {}),
+        **({"regla_equipo": filtro_out["regla_equipo"]} if filtro_out.get("regla_equipo") else {}),
     }

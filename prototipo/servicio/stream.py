@@ -1749,7 +1749,12 @@ def main(argv):
             if cfg["web"]:
                 estado.anotar_linea(aviso)
         with traza.abrir_append(cfg["salida"]) as traza_f:   # permisos 0600 (integridad de la traza)
-            ejecutar(fuente, hallazgos, perfil, perfil_nombre, catalogo, ejecutor,
+            from prototipo.servicio import expiracion
+            _ttl_parar = threading.Event()
+            expiracion.iniciar_monitor(cfg["salida"], catalogo, actividad.envolver(ejecutor),
+                                       estado=(estado if cfg["web"] else None), intervalo_s=30, parar=_ttl_parar)
+            try:
+                ejecutar(fuente, hallazgos, perfil, perfil_nombre, catalogo, ejecutor,
                      justificar_fn=justificar_fn, ventana_agrupacion=cfg["ventana"],
                      salida_traza=traza_f, escribir=escribir_fn, leer=leer_fn,
                      mitigar_fn=mitigar_fn, suprimir=not cfg["sin_supresion"],
@@ -1765,6 +1770,8 @@ def main(argv):
                      al_arrancar=(([registro_politica(politica_info, _ahora_iso())] if politica_info else [])
                                   + [registro_pendiente_perdida(p, _ahora_iso()) for p in perdidas]),
                      restaurar=restaurables)
+            finally:
+                _ttl_parar.set()
     except KeyboardInterrupt:                        # Ctrl+C / SIGINT: cierre limpio con resumen
         pass
     print(_resumen_final(resumen))

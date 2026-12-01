@@ -666,10 +666,29 @@ export const ConectividadSchema = z.object({
       clase: z.string(), desde: z.string(), fallos: z.number().nullable().optional(),
       regresion: z.boolean().nullable().optional(), ultimo_sondeo: z.string().nullable().optional(),
     }).nullable().optional(),
-    // inventario operativo: papel, backend y reglas del equipo, y si es un alta pendiente o hecha desde la consola
+    // inventario operativo: papel, backend, transporte y política declarativa del equipo
     papel: z.string().nullable().optional(), backend: z.string().nullable().optional(),
+    transporte: z.string().nullable().optional(),
+    conexion_api: z.object({
+      url: z.string().optional(), secreto_env: z.string().optional(), verificar_tls: z.boolean().optional(),
+    }).nullable().optional(),
     acciones: z.array(z.string()).nullable().optional(),
-    servicios: z.array(z.string()).optional(), cuentas: z.array(z.string()).optional(), cuentas_cualquiera: z.boolean().optional(),
+    servicios: z.array(z.string()).optional(), servicios_protegidos: z.array(z.string()).optional(),
+    cuentas: z.array(z.string()).optional(), cuentas_cualquiera: z.boolean().optional(),
+    puertos_bloqueables: z.array(z.string()).optional(), puertos_protegidos: z.array(z.string()).optional(),
+    origenes_protegidos: z.array(z.string()).optional(), ttl_defecto_min: z.number().nullable().optional(),
+    reglas_triaje: z.array(z.object({
+      nombre: z.string(),
+      cuando: z.object({
+        puertos: z.union([z.literal("*"), z.array(z.number())]),
+        protocolo: z.string(), servicios: z.array(z.string()).optional(),
+        familias: z.array(z.string()).optional(), direccion: z.string().optional(), origen: z.string().optional(),
+      }),
+      hacer: z.object({
+        accion: z.string(), postura: z.string(),
+        ttl_min: z.number().nullable().optional(), tasa: z.string().nullable().optional(),
+      }),
+    })).optional(),
     alta: z.string().nullable().optional(), criticidad: z.string().nullable().optional(),
     depende_de: z.array(z.string()).optional(), interfaz: z.string().nullable().optional(),
   })),
@@ -677,7 +696,13 @@ export const ConectividadSchema = z.object({
     generar_clave: z.boolean().optional() }).optional(),
   falta_clave: z.boolean().optional(),
   papeles: z.array(z.object({ id: z.string(), nombre: z.string(), descripcion: z.string(), acciones: z.array(z.string()) })).optional(),
-  backends: z.array(z.object({ id: z.string(), nombre: z.string(), descripcion: z.string(), init_requerido: z.boolean() })).optional(),
+  backends: z.array(z.object({
+    id: z.string(), nombre: z.string(), descripcion: z.string(), init_requerido: z.boolean(),
+    transporte_defecto: z.string().optional(), familia: z.string().optional(),
+  })).optional(),
+  transportes: z.array(z.object({
+    id: z.string(), nombre: z.string(), descripcion: z.string(), requiere_api: z.boolean().optional(),
+  })).optional(),
   acciones: z.array(z.object({ id: z.string(), comando: z.string(), nunca_automatica: z.boolean(), lista: z.string().nullable().optional() })).optional(),
   zonas: z.array(z.string()).optional(), activos: z.array(z.string()).optional(), criticidades: z.array(z.string()).optional(),
   rotacion: RotacionSchema.nullable().optional(),
@@ -715,28 +740,56 @@ export const leerClaveHost = (equipo: string) => postConectividad("/api/conectiv
 // `reemplazar`: sustituir una clave ya fijada (posible suplantación) hay que pedirlo explícitamente.
 export const aceptarClaveHost = (equipo: string, huella: string, reemplazar = false) =>
   postConectividad("/api/conectividad/clave-host", reemplazar ? { equipo, huella, reemplazar: true } : { equipo, huella })
-// Inventario operativo: alta de un equipo nuevo (queda pendiente) o papel, backend y reglas de uno existente.
+export type ReglaTriaje = {
+  nombre: string
+  cuando: { puertos: "*" | number[]; protocolo: string; servicios?: string[]; familias?: string[]; direccion?: string; origen?: string }
+  hacer: { accion: string; postura: string; ttl_min?: number | null; tasa?: string | null }
+}
+export type ResultadoSimulacion = {
+  escenario: string; puerto?: number | null; protocolo?: string; servicio?: string; origen_ip?: string
+  accion_propuesta?: string | null; accion_final?: string | null; resultado: string
+  requiere_humano: boolean; ttl_min?: number | null; regla_equipo?: string | null
+  motivo: string; comando_preview?: string | null
+}
 export type DatosInventario = {
   nombre: string; ip?: string; zona?: string; funcion?: string; criticidad?: string; depende_de?: string[]; interfaz?: string | null
-  papel: string; backend?: string; acciones: string[]; servicios: string[]; cuentas: string[]; cuentas_cualquiera?: boolean
+  papel: string; backend?: string; transporte?: string | null
+  conexion_api?: { url?: string; secreto_env?: string; verificar_tls?: boolean } | null
+  acciones: string[]; servicios: string[]; servicios_protegidos?: string[]; cuentas: string[]; cuentas_cualquiera?: boolean
+  puertos_bloqueables?: string[]; puertos_protegidos?: string[]; origenes_protegidos?: string[]
+  ttl_defecto_min?: number | null; reglas_triaje?: ReglaTriaje[]
   prompt_hash?: string | null; aplicar_politica?: boolean; automatizacion_equipo?: string | null
 }
 export type PropuestaPrompt = {
   propuesta: {
-    backend: string; backend_nombre: string; papel: string
+    backend: string; backend_nombre: string; transporte?: string; papel: string
     acciones_permitidas: string[]; acciones_efectivas: string[]
-    servicios_permitidos: string[]; cuentas_permitidas: string[]; cuentas_cualquiera: boolean
+    servicios_permitidos: string[]; servicios_protegidos?: string[]
+    cuentas_permitidas: string[]; cuentas_cualquiera: boolean
+    puertos_bloqueables?: string[]; puertos_protegidos: number[]; puertos_protegidos_spec?: string[]
+    origenes_protegidos?: string[]; ttl_defecto_min?: number | null; reglas_triaje?: ReglaTriaje[]
     automatizacion_equipo: "heredar" | "si_hay_certeza" | "con_analista"
     automatizacion_politica: string | null; puede_aplicar_politica: boolean
-    puertos_protegidos: number[]; resumen: string
+    resumen: string
   }
   acciones_vetadas: string[]; reglas_envoltorio: string[]
-  init_requerido: boolean; init_preview: string
+  init_requerido: boolean; init_preview: string; simulacion?: ResultadoSimulacion[]
   advertencias: string[]; prompt_hash: string
   origen: string; modelo?: string | null
 }
 export const interpretarPromptConectividad = (equipo: string | null, prompt: string, usar_llm = true) =>
   postConectividad("/api/conectividad/interpretar-prompt", { ...(equipo ? { equipo } : {}), prompt, usar_llm })
+export const simularPoliticaEquipo = (equipo: string, candidata: Partial<DatosInventario>, escenarios?: Record<string, unknown>[]) =>
+  postConectividad("/api/conectividad/simular-politica", { equipo, candidata, ...(escenarios ? { escenarios } : {}) })
+export type OperacionManiobra =
+  | "bloquear_ip" | "liberar_ip" | "bloquear_ip_puerto" | "liberar_ip_puerto"
+  | "bloquear_puerto" | "liberar_puerto" | "bloquear_puerto_udp" | "liberar_puerto_udp"
+  | "bloquear_destino" | "liberar_destino" | "bloquear_destino_puerto" | "liberar_destino_puerto"
+  | "parar_servicio" | "arrancar_servicio"
+export const ejecutarManiobraEquipo = (datos: {
+  equipo: string; operacion: OperacionManiobra; confirmar: true; motivo: string
+  ip?: string; puerto?: number; proto?: "tcp" | "udp"; servicio?: string; ttl_min?: number | null
+}) => postConectividad("/api/conectividad/maniobra", datos)
 // Genera el par de claves del conector cuando aún no hay ninguno (despliegue nuevo, sin el script).
 export const generarClaveConector = (tipo: "ed25519" | "rsa") => postConectividad("/api/conectividad/clave-conector", { tipo })
 // Probar con los ajustes guardados del equipo (sin proponer otros): «Probar todos».

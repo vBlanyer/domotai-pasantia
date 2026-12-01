@@ -108,11 +108,34 @@ def _usuario_de(rule, data):
         return _texto(data.get("srcuser") or data.get("dstuser") or data.get("user"))
     return _texto(data.get("dstuser") or data.get("srcuser") or data.get("user"))
 
+def _puerto_norm(v):
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, int):
+        p = v
+    elif isinstance(v, str) and v.strip().isdigit():
+        p = int(v.strip())
+    else:
+        return None
+    return p if 1 <= p <= 65535 else None
+
+
+def _proto_norm(v):
+    t = (_texto(v) or "").strip().lower()
+    if t in ("tcp", "6"):
+        return "tcp"
+    if t in ("udp", "17"):
+        return "udp"
+    return None
+
+
 def normalizar_alerta(cruda, campaña):
     if es_propia(cruda):
         return None
     rule = cruda.get("rule", {})
     data = cruda.get("data", {})
+    puerto_destino = _puerto_norm(data.get("dstport") or data.get("dest_port") or data.get("port"))
+    protocolo = _proto_norm(data.get("protocol") or data.get("proto"))
     return {
         "id_alerta": cruda.get("id"),
         "timestamp": _texto(cruda.get("timestamp")),
@@ -127,6 +150,8 @@ def normalizar_alerta(cruda, campaña):
         # dstip es fiable (es el extremo remoto de la conexion que dispara la regla), no agent.ip.
         # Ausente en el resto de familias (None, aditivo: no estorba).
         "destino_ip": _ip_norm(data.get("dstip")),
+        **({"puerto_destino": puerto_destino} if puerto_destino is not None else {}),
+        **({"protocolo": protocolo} if protocolo is not None else {}),
         # La IP del HOST a aislar (familia integridad_fichero, AISLAR_NODO) NO se toma de la alerta:
         # agent.ip es poco fiable (en Containerlab todo entra como agent 000 -> seria la del manager,
         # no la del host vigilado; incoherente con `activo`, que sale de predecoder.hostname, RF-16).

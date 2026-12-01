@@ -16,6 +16,7 @@ import tempfile
 import yaml
 
 from prototipo.accion import backends, catalogo as catalogom
+from prototipo.motor import reglas_equipo
 
 _NOMBRE = re.compile(r"^[a-z0-9][a-z0-9-]{1,30}\Z")
 _INTERFAZ = re.compile(r"^[a-z][a-z0-9._-]{0,14}\Z")
@@ -68,7 +69,7 @@ def _lista(v, que):
 
 
 def validar_reglas(catalogo, datos):
-    """Papel, backend, acciones y listas de un equipo, validados contra el catálogo cerrado."""
+    """Papel, backend, acciones, listas y política declarativa de un equipo, validados contra el catálogo cerrado."""
     papel = datos.get("papel")
     if papel not in catalogom.PAPELES:
         raise ValueError("papel desconocido")
@@ -82,8 +83,41 @@ def validar_reglas(catalogo, datos):
     if set(cuentas) & _CUENTAS_PROHIBIDAS:
         raise ValueError("cuentas: no se admiten cuentas del sistema ni la del conector")
     cualquiera = datos.get("cuentas_cualquiera") is True
-    return {"papel": papel, "backend": backend, "acciones": [a for a in catalogo if a in set(acciones)],
-            "servicios": servicios, "cuentas": [] if cualquiera else cuentas, "cuentas_cualquiera": cualquiera}
+    pol = reglas_equipo.normalizar_politica_equipo(datos, catalogo=catalogo)
+    # Transporte y conexión API opcionales (sin secretos en claro: solo referencia a variable de entorno)
+    transporte = str(datos.get("transporte") or "").strip() or None
+    conexion_api = datos.get("conexion_api") if isinstance(datos.get("conexion_api"), dict) else None
+    out = {
+        "papel": papel, "backend": backend, "acciones": [a for a in catalogo if a in set(acciones)],
+        "servicios": servicios, "cuentas": [] if cualquiera else cuentas, "cuentas_cualquiera": cualquiera,
+        **({k: v for k, v in pol.items() if v is not None and v != []}),
+    }
+    if transporte:
+        out["transporte"] = transporte
+    if conexion_api:
+        out["conexion_api"] = _validar_conexion_api(conexion_api)
+    return out
+
+
+_ENV_NOMBRE = re.compile(r"^[A-Z][A-Z0-9_]{1,63}\Z")
+
+
+def _validar_conexion_api(cfg):
+    url = str(cfg.get("url") or "").strip()
+    if url and not (url.startswith("https://") or url.startswith("http://")):
+        raise ValueError("conexion_api.url: debe empezar por https:// (o http:// en laboratorio)")
+    env_var = str(cfg.get("secreto_env") or "").strip()
+    if env_var and not _ENV_NOMBRE.match(env_var):
+        raise ValueError("conexion_api.secreto_env: nombre de variable de entorno inválido (ej. MDR_API_PFSENSE)")
+    # Nunca admitir claves/tokens literales en disco
+    for prohibido in ("token", "password", "clave", "secret", "api_key", "api_secret"):
+        if prohibido in cfg and cfg[prohibido]:
+            raise ValueError(f"conexion_api.{prohibido}: nunca guardes secretos en claro; usa secreto_env")
+    return {
+        **({"url": url} if url else {}),
+        **({"secreto_env": env_var} if env_var else {}),
+        "verificar_tls": cfg.get("verificar_tls", True) is not False,
+    }
 
 
 def _nombres_e_ips(perfil, inventario):
@@ -191,6 +225,8 @@ def fusionar(perfil, inventario):
     out = copy.deepcopy(perfil or {})
     papeles = dict(out.get("papeles_equipo") or {})
     backends_eq = dict(out.get("backends_equipo") or {})
+    politicas_eq = dict(out.get("politicas_equipo") or {})
+    transportes_eq = dict(out.get("transportes_equipo") or {})
     for n, e in sorted((inventario or {}).get("equipos", {}).items()):
         if e.get("nuevo"):
             if e.get("estado") != "activo":
@@ -219,6 +255,17 @@ def fusionar(perfil, inventario):
                 b = backends.BACKEND_DEFECTO
             if b != backends.BACKEND_DEFECTO:
                 backends_eq[n] = b
+        if e.get("transporte") or e.get("conexion_api"):
+            transportes_eq[n] = {
+                **({"transporte": e["transporte"]} if e.get("transporte") else {}),
+                **({"conexion_api": copy.deepcopy(e["conexion_api"])} if isinstance(e.get("conexion_api"), dict) else {}),
+            }
+        try:
+            pol = reglas_equipo.normalizar_politica_equipo(e)
+            if reglas_equipo.tiene_politica(pol):
+                politicas_eq[n] = pol
+        except ValueError:
+            pass
         if e.get("papel") in catalogom.PAPELES:
             cualquiera = e.get("cuentas_cualquiera") is True
             papeles[n] = {"papel": e["papel"],
@@ -230,4 +277,8 @@ def fusionar(perfil, inventario):
         out["papeles_equipo"] = papeles
     if backends_eq:
         out["backends_equipo"] = backends_eq
+    if politicas_eq:
+        out["politicas_equipo"] = politicas_eq
+    if transportes_eq:
+        out["transportes_equipo"] = transportes_eq
     return out

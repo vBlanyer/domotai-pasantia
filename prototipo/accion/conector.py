@@ -4,6 +4,7 @@ import ipaddress, json, os, re, sys
 from prototipo.accion import backends, fallos
 
 _SEGURO = re.compile(r'^[A-Za-z0-9._:-]+\Z')   # IPs, puertos, nombres de servicio: sin metacaracteres de shell
+_TASA_SEGURA = re.compile(r'^[0-9]{1,5}/(second|minute|hour|sec|min)\Z')
 
 # Secretos del propio MDR que el subproceso (docker/ssh) NO necesita: se filtran de su entorno para no
 # exponerlos vía /proc/<pid>/environ a un usuario local del nodo de gestión (endurecimiento V1.1 #3).
@@ -49,8 +50,16 @@ def objetivo_presente(salida, params):
 def _params_seguros(params):
     # además del charset: nada que empiece por "-" (evita que un valor se interprete como flag, p.ej. de iptables).
     # None se renderizaria como el texto "None" (y lo acepta _SEGURO): un parametro ausente no es seguro.
-    return all(v is not None and str(v) != "None" and _SEGURO.match(str(v)) and not str(v).startswith("-")
-               for v in params.values())
+    for k, v in params.items():
+        if v is None or str(v) == "None" or str(v).startswith("-"):
+            return False
+        s = str(v)
+        if k == "tasa":
+            if not _TASA_SEGURA.match(s):
+                return False
+        elif not _SEGURO.match(s):
+            return False
+    return True
 
 def _resultado(orden, comando, rc, salida, exito, idempotente, timestamp):
     return {

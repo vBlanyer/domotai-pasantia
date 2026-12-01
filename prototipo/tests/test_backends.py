@@ -164,6 +164,54 @@ class TestBackends(unittest.TestCase):
         self.assertEqual(rev["comando_ejecutado"], "nft delete element inet mdr bloqueados_in { 198.51.100.42 }")
         self.assertNotIn("198.51.100.42", bloqueados)
 
+    def test_envoltorio_puertos_protegidos_permitidos_y_acciones_nuevas(self):
+        acciones = ["BLOQUEAR_IP_PUERTO", "BLOQUEAR_PUERTO", "BLOQUEAR_PUERTO_UDP", "LIMITAR_TASA_IP"]
+        env = catalogom.envoltorio_de_equipo(
+            self.cat, acciones, usuario="triaje", backend="linux_iptables",
+            puertos_bloqueables=["80/tcp", "53/udp"], puertos_protegidos=["22/tcp", "443/tcp"],
+        )
+        # Permite 80/tcp, 53/udp y rate-limit 20/min en puerto 80
+        ok1 = self._correr_envoltorio(env, ["iptables", "-A", "INPUT", "-s", "203.0.113.5", "-p", "tcp", "--dport", "80", "-j", "DROP"], ("iptables",))
+        self.assertEqual(ok1.returncode, 0, ok1.stderr)
+        ok2 = self._correr_envoltorio(env, ["iptables", "-A", "INPUT", "-p", "udp", "--dport", "53", "-j", "DROP"], ("iptables",))
+        self.assertEqual(ok2.returncode, 0, ok2.stderr)
+        ok3 = self._correr_envoltorio(env, ["iptables", "-A", "INPUT", "-s", "203.0.113.5", "-p", "tcp", "--dport", "80",
+                                            "-m", "hashlimit", "--hashlimit-above", "20/min", "--hashlimit-mode", "srcip",
+                                            "--hashlimit-name", "mdrlim", "-j", "DROP"], ("iptables",))
+        self.assertEqual(ok3.returncode, 0, ok3.stderr)
+        # Rechaza puertos protegidos (22, 443), puerto fuera de allowlist (8080), proto inválido (icmp) y tasa maliciosa
+        for malo in (
+            ["iptables", "-A", "INPUT", "-s", "203.0.113.5", "-p", "tcp", "--dport", "22", "-j", "DROP"],
+            ["iptables", "-A", "INPUT", "-p", "tcp", "--dport", "443", "-j", "DROP"],
+            ["iptables", "-A", "INPUT", "-p", "tcp", "--dport", "8080", "-j", "DROP"],
+            ["iptables", "-A", "INPUT", "-s", "203.0.113.5", "-p", "icmp", "--dport", "80", "-j", "DROP"],
+            ["iptables", "-A", "INPUT", "-s", "203.0.113.5", "-p", "tcp", "--dport", "80",
+             "-m", "hashlimit", "--hashlimit-above", "../../etc/passwd", "--hashlimit-mode", "srcip",
+             "--hashlimit-name", "mdrlim", "-j", "DROP"],
+        ):
+            r = self._correr_envoltorio(env, malo, ("iptables",))
+            self.assertEqual(r.returncode, 126, f"debió rechazar {malo}: stdout={r.stdout}")
+
+    def test_nftables_ip_puerto_y_udp(self):
+        acciones = ["BLOQUEAR_IP_PUERTO", "BLOQUEAR_PUERTO_UDP", "BLOQUEAR_DESTINO_PUERTO", "LIMITAR_TASA_IP"]
+        env = catalogom.envoltorio_de_equipo(self.cat, acciones, usuario="triaje", backend="linux_nftables")
+        r = self._correr_envoltorio(
+            env, ["nft", "add", "element", "inet", "mdr", "bloqueados_ip_puerto", "{", "198.51.100.7", ".", "tcp", ".", "80", "}"], ("nft",)
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r_udp = self._correr_envoltorio(env, ["nft", "add", "element", "inet", "mdr", "puertos_in_udp", "{", "53", "}"], ("nft",))
+        self.assertEqual(r_udp.returncode, 0, r_udp.stderr)
+
+    def test_adaptador_wazuh_extrae_puerto_y_protocolo(self):
+        from prototipo.entrada import adaptador_wazuh
+        a = adaptador_wazuh.normalizar_alerta(
+            {"id": "1", "timestamp": "2026-12-01T10:00:00Z", "rule": {"id": "31101", "groups": ["web"], "level": 8},
+             "data": {"srcip": "203.0.113.9", "dstport": "80", "protocol": "TCP"}, "agent": {"name": "web-1"}},
+            "test",
+        )
+        self.assertEqual(a["puerto_destino"], 80)
+        self.assertEqual(a["protocolo"], "tcp")
+
 
 if __name__ == "__main__":
     unittest.main()

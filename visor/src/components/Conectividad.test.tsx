@@ -6,7 +6,7 @@ const h = vi.hoisted(() => ({
   datos: {} as unknown,
   probar: vi.fn(), guardar: vi.fn(), defecto: vi.fn(), leer: vi.fn(), aceptar: vi.fn(),
   inventario: vi.fn(), alta: vi.fn(), paquete: vi.fn(), rotar: vi.fn(), probarEquipo: vi.fn(), generar: vi.fn(),
-  interpretar: vi.fn(),
+  interpretar: vi.fn(), maniobra: vi.fn(), simular: vi.fn(),
   sesion: { modo: "identificado", operador: "ana", desde: 0 } as unknown,
 }))
 vi.mock("@/api", async (orig) => ({
@@ -16,6 +16,7 @@ vi.mock("@/api", async (orig) => ({
   leerClaveHost: h.leer, aceptarClaveHost: h.aceptar,
   guardarInventario: h.inventario, darDeAlta: h.alta, getPaquete: h.paquete, rotarClave: h.rotar, probarEquipo: h.probarEquipo,
   generarClaveConector: h.generar, interpretarPromptConectividad: h.interpretar,
+  ejecutarManiobraEquipo: h.maniobra, simularPoliticaEquipo: h.simular,
   sesionActual: () => h.sesion, operadorActual: () => "ana",
 }))
 import { Conectividad } from "./Conectividad"
@@ -44,7 +45,7 @@ const region = () => within(screen.getByRole("region", { name: "Equipo" }))
 
 describe("Conectividad", () => {
   beforeEach(() => {
-    for (const f of [h.probar, h.guardar, h.defecto, h.leer, h.aceptar, h.inventario, h.alta, h.paquete, h.rotar, h.probarEquipo, h.generar, h.interpretar]) f.mockReset()
+    for (const f of [h.probar, h.guardar, h.defecto, h.leer, h.aceptar, h.inventario, h.alta, h.paquete, h.rotar, h.probarEquipo, h.generar, h.interpretar, h.maniobra, h.simular]) f.mockReset()
     h.datos = base(); h.sesion = { modo: "identificado", operador: "ana", desde: 0 }
   })
 
@@ -281,6 +282,24 @@ describe("Conectividad", () => {
     await waitFor(() => expect(h.inventario).toHaveBeenCalledWith(expect.objectContaining({
       nombre: "fw-core", backend: "linux_ufw", servicios: ["nginx"],
       prompt_hash: "sha256:abcdef0123456789", aplicar_politica: true, automatizacion_equipo: "con_analista",
+    })))
+  })
+
+  it("maniobras rápidas: exige motivo y diálogo de confirmación antes de bloquear IP+puerto", async () => {
+    h.maniobra.mockResolvedValue({ status: 200, datos: { ok: true, comando: "iptables -A INPUT -s 203.0.113.50 -p tcp --dport 80 -j DROP" } })
+    render(vista())
+    await screen.findByText("SHA256:CONECTOR")
+    fireEvent.click(region().getByText(/Bloquear o liberar IP, puerto TCP\/UDP/))
+    fireEvent.change(region().getByLabelText("IP objetivo de maniobra"), { target: { value: "203.0.113.50" } })
+    fireEvent.change(region().getByLabelText("Puerto de maniobra"), { target: { value: "80" } })
+    fireEvent.change(region().getByLabelText("TTL de maniobra"), { target: { value: "30" } })
+    fireEvent.change(region().getByLabelText("Motivo de la maniobra"), { target: { value: "ataque web puntual" } })
+    fireEvent.click(region().getByRole("button", { name: "Bloquear IP + Puerto…" }))
+    expect(h.maniobra).not.toHaveBeenCalled()
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Confirmar: Bloquear IP + Puerto" }))
+    await waitFor(() => expect(h.maniobra).toHaveBeenCalledWith(expect.objectContaining({
+      equipo: "fw-core", operacion: "bloquear_ip_puerto", ip: "203.0.113.50", puerto: 80, proto: "tcp",
+      ttl_min: 30, confirmar: true, motivo: "ataque web puntual",
     })))
   })
 })

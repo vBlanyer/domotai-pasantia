@@ -88,6 +88,43 @@ class TestTraductorPolitica(unittest.TestCase):
         self.assertEqual(prop["automatizacion_equipo"], "con_analista")
         self.assertEqual(res["advertencias"], [])
 
+    def test_determinista_v2_solo_puerto_80_windows_mikrotik_ttl_y_simulacion(self):
+        perfil = {
+            "activos": {"web-1": {"ip": "10.10.0.10", "criticidad": "alta"}},
+            "continuidad": {"no_cortar_gestion": True, "reversibilidad_obligatoria": True,
+                            "impacto_localizado": "automatica_si_confianza"},
+        }
+        # Caso exacto del usuario: "Solo bloquéame ataques que lleguen al puerto 80; a los demás puertos no bloquees nada"
+        r80 = tp.interpretar_y_compilar(
+            "Solo bloqueame ataques que lleguen al puerto 80 a los demas puertos no bloquees nada, durante 30 minutos y nunca bloquees a 10.0.0.5",
+            self.cat, equipo={"nombre": "web-1", "ip": "10.10.0.10"}, perfil=perfil, usar_llm=False,
+        )
+        p80 = r80["propuesta"]
+        self.assertEqual(p80["puertos_bloqueables"], ["80/tcp"])
+        self.assertEqual(p80["origenes_protegidos"], ["10.0.0.5"])
+        self.assertEqual(p80["ttl_defecto_min"], 30)
+        self.assertEqual(len(p80["reglas_triaje"]), 2)
+        self.assertEqual(p80["reglas_triaje"][0]["hacer"]["accion"], "BLOQUEAR_IP_PUERTO")
+        self.assertEqual(p80["reglas_triaje"][1]["hacer"]["accion"], "SOLO_OBSERVAR")
+        # La simulación confirma que el 80 se bloquea con BLOQUEAR_IP_PUERTO y el 443 + 10.0.0.5 se vetan
+        self.assertEqual(r80["simulacion"][0]["accion_final"], "BLOQUEAR_IP_PUERTO")
+        self.assertIsNone(r80["simulacion"][1]["accion_final"])
+        self.assertIsNone(r80["simulacion"][-1]["accion_final"])
+
+        # Windows Firewall + MikroTik RouterOS + OPNsense API
+        r_win = tp.interpretar_y_compilar("Servidor Windows Server con IIS, parar w3svc, solo analista", self.cat, usar_llm=False)
+        self.assertEqual(r_win["propuesta"]["backend"], "windows_firewall")
+        self.assertEqual(r_win["propuesta"]["transporte"], "ssh_windows")
+
+        r_mk = tp.interpretar_y_compilar("Router MikroTik perimetral, bloquear IPs por 1 hora", self.cat, usar_llm=False)
+        self.assertEqual(r_mk["propuesta"]["backend"], "mikrotik_routeros")
+        self.assertEqual(r_mk["propuesta"]["transporte"], "ssh_routeros")
+        self.assertEqual(r_mk["propuesta"]["ttl_defecto_min"], 60)
+
+        r_opn = tp.interpretar_y_compilar("Cortafuegos OPNsense en el borde", self.cat, usar_llm=False)
+        self.assertEqual(r_opn["propuesta"]["backend"], "opnsense_api")
+        self.assertEqual(r_opn["propuesta"]["transporte"], "api_https")
+
     def test_puerta_prioridad_llm_adelanta_interactivo_frente_a_cola(self):
         import threading
         from prototipo.explicacion import justificador_llm

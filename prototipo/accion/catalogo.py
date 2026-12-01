@@ -22,6 +22,8 @@ def impacto_de(catalogo, accion_id):
 
 _PLANTILLA = re.compile(r"\{[a-z_]+\}")
 _PUERTO_TCP = re.compile(r"^\{puerto\}/tcp\Z")
+_PUERTO_UDP = re.compile(r"^\{puerto\}/udp\Z")
+_PUERTO_PROTO = re.compile(r"^\{puerto\}/\{proto\}\Z")
 _BINARIO = re.compile(r"^[a-z][a-z0-9_-]*$")
 # Valores de allowlist del sudoers: nombres de servicio/cuenta limpios. Rechaza `*` (reabriría el
 # comodín), espacios y metacaracteres (sudoers roto) — misma disciplina que conector._SEGURO.
@@ -71,16 +73,18 @@ def comandos_privilegiados(catalogo):
 _OBSERVAR = ["OBS_CONEXIONES", "OBS_PROCESOS", "OBS_ESCUCHA", "OBS_CONFIG", "OBS_CAPTURA"]
 PAPELES = {
     "servidor": {"nombre": "Servidor",
-                 "descripcion": "Observar, bloquear IP y puerto, cortar conexiones, limitar banda, parar servicios y bloquear cuentas de su lista.",
-                 "acciones": _OBSERVAR + ["BLOQUEAR_IP", "BLOQUEAR_PUERTO", "MATAR_CONEXION", "LIMITAR_BANDA",
+                 "descripcion": "Observar, bloquear IP, IP+puerto, puertos TCP/UDP, limitar tasa/banda, cortar conexiones, parar servicios y bloquear cuentas de su lista.",
+                 "acciones": _OBSERVAR + ["BLOQUEAR_IP", "BLOQUEAR_IP_PUERTO", "BLOQUEAR_PUERTO", "BLOQUEAR_PUERTO_UDP",
+                                          "LIMITAR_TASA_IP", "MATAR_CONEXION", "LIMITAR_BANDA",
                                           "CERRAR_SERVICIO", "FORZAR_CAMBIO_PASS"]},
     "cortafuegos": {"nombre": "Cortafuegos o borde",
-                    "descripcion": "Observar, bloquear en tránsito, bloquear destinos y aislar nodos.",
-                    "acciones": _OBSERVAR + ["BLOQUEAR_IP", "BLOQUEAR_IP_FIREWALL", "BLOQUEAR_DESTINO", "AISLAR_NODO",
-                                             "BLOQUEAR_PUERTO"]},
+                    "descripcion": "Observar, bloquear en tránsito, bloquear destinos/puertos y aislar nodos.",
+                    "acciones": _OBSERVAR + ["BLOQUEAR_IP", "BLOQUEAR_IP_PUERTO", "BLOQUEAR_IP_FIREWALL",
+                                             "BLOQUEAR_DESTINO", "BLOQUEAR_DESTINO_PUERTO", "AISLAR_NODO",
+                                             "BLOQUEAR_PUERTO", "BLOQUEAR_PUERTO_UDP"]},
     "puesto": {"nombre": "Puesto",
                "descripcion": "Observar, cortar conexiones y bloquear cuentas de su lista.",
-               "acciones": _OBSERVAR + ["BLOQUEAR_IP", "MATAR_CONEXION", "FORZAR_CAMBIO_PASS"]},
+               "acciones": _OBSERVAR + ["BLOQUEAR_IP", "BLOQUEAR_IP_PUERTO", "MATAR_CONEXION", "FORZAR_CAMBIO_PASS"]},
 }
 # Acciones cuyo objetivo es un nombre (servicio/cuenta): sin lista declarada, el equipo NO las admite
 # (nunca «cualquier servicio» ni «cualquier cuenta», incluida root).
@@ -135,15 +139,29 @@ def reglas_de_equipo(catalogo, acciones=None, servicios=(), cuentas=(), cuentas_
 # catálogo. Es sh POSIX: sirve con cualquier sudo (también el 1.6.9 de Metasploitable).
 ENVOLTORIO_RUTA = "/usr/local/sbin/mdr-accion"
 PATH_SEGURO = "/usr/sbin:/usr/bin:/sbin:/bin"
-_TIPO_PARAMETRO = {"ip": "ip", "ip_nodo": "ip", "ip_gestion": "ip", "puerto": "puerto", "if": "iface", "rate": "rate",
+_TIPO_PARAMETRO = {"ip": "ip", "ip_nodo": "ip", "ip_gestion": "ip", "puerto": "puerto", "proto": "proto",
+                   "tasa": "tasa", "if": "iface", "rate": "rate",
                    "servicio": "nombre", "usuario": "cuenta"}          # el resto: nombre
 _VALIDADORES = r"""_una_linea() { case "$1" in *'
 '*) return 1 ;; esac; return 0; }
 _casa() { _una_linea "$1" && printf '%s' "$1" | grep -Eqx -- "$2"; }
 _OCT='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
 es_ip() { _casa "$1" "($_OCT\.){3}$_OCT"; }
-es_puerto() { _casa "$1" '[0-9]{1,5}' && [ "$1" -ge 1 ] && [ "$1" -le 65535 ]; }
+es_puerto() {
+  _casa "$1" '[0-9]{1,5}' && [ "$1" -ge 1 ] && [ "$1" -le 65535 ] || return 1
+  if [ -n "${PUERTOS_PROTEGIDOS:-}" ]; then
+    case " $PUERTOS_PROTEGIDOS " in *" $1 "*) return 1 ;; esac
+  fi
+  if [ -n "${PUERTOS_PERMITIDOS:-}" ]; then
+    case " $PUERTOS_PERMITIDOS " in *" $1 "*) ;; *) return 1 ;; esac
+  fi
+  return 0
+}
+es_proto() { [ "$1" = "tcp" ] || [ "$1" = "udp" ]; }
 es_puerto_tcp() { case "$1" in */tcp) es_puerto "${1%/tcp}" ;; *) return 1 ;; esac; }
+es_puerto_udp() { case "$1" in */udp) es_puerto "${1%/udp}" ;; *) return 1 ;; esac; }
+es_puerto_proto() { case "$1" in */tcp) es_puerto "${1%/tcp}" ;; */udp) es_puerto "${1%/udp}" ;; *) return 1 ;; esac; }
+es_tasa() { _casa "$1" '[0-9]{1,5}/(second|minute|hour|sec|min)'; }
 es_iface() { _casa "$1" '[A-Za-z0-9][A-Za-z0-9._-]{0,14}'; }
 es_rate() { _casa "$1" '[0-9]{1,9}(bit|kbit|mbit|gbit)'; }
 es_nombre() { _casa "$1" '[A-Za-z0-9][A-Za-z0-9._-]{0,62}'; }
@@ -161,6 +179,10 @@ def _token_tipado(p):
         return (_TIPO_PARAMETRO.get(p[1:-1], "nombre"),)
     if _PUERTO_TCP.fullmatch(p):
         return ("puerto_tcp",)
+    if _PUERTO_UDP.fullmatch(p):
+        return ("puerto_udp",)
+    if _PUERTO_PROTO.fullmatch(p):
+        return ("puerto_proto",)
     return _desescapar(p)
 
 
@@ -185,7 +207,18 @@ def _plantillas_tipadas(catalogo, allowlist=None):
     return out
 
 
-def envoltorio(catalogo, allowlist=None, path=PATH_SEGURO, usuario=None):
+def _puertos_nums(lista):
+    """Extrae números de puerto válidos (1..65535) desde enteros o cadenas '80/tcp'."""
+    out = set()
+    for item in lista or ():
+        s = str(item).strip().split("/", 1)[0]
+        if s.isdigit() and 1 <= int(s) <= 65535:
+            out.add(int(s))
+    return " ".join(str(x) for x in sorted(out))
+
+
+def envoltorio(catalogo, allowlist=None, path=PATH_SEGURO, usuario=None,
+               puertos_bloqueables=(), puertos_protegidos=()):
     """Texto del envoltorio /usr/local/sbin/mdr-accion para un equipo (sus reglas: catálogo o papel)."""
     import shlex
     q = shlex.quote
@@ -200,6 +233,8 @@ def envoltorio(catalogo, allowlist=None, path=PATH_SEGURO, usuario=None):
     reglas_txt = "\n".join(f"{b} {a}".strip() for b, a in reglas(catalogo, allowlist))
     # el usuario real del conector tampoco se bloquea nunca: dejaría al MDR fuera del equipo
     sistema = " ".join(sorted(set(_cuentas_del_sistema()) | ({usuario} if usuario else set())))
+    p_prot = _puertos_nums(puertos_protegidos)
+    p_perm = _puertos_nums(puertos_bloqueables)
     lineas = [
         "#!/bin/sh",
         "# mdr-accion: lo único que el conector del MDR puede ejecutar como root en este equipo.",
@@ -209,6 +244,8 @@ def envoltorio(catalogo, allowlist=None, path=PATH_SEGURO, usuario=None):
         f"PATH={path}",
         "export PATH",
         f"SISTEMA={q(sistema)}",
+        *([f"PUERTOS_PROTEGIDOS={q(p_prot)}"] if p_prot else []),
+        *([f"PUERTOS_PERMITIDOS={q(p_perm)}"] if p_perm else []),
         _VALIDADORES.rstrip("\n"),
         *funciones,
         'if [ "${1:-}" = "--reglas" ] && [ $# -eq 1 ]; then',
@@ -227,15 +264,18 @@ def envoltorio(catalogo, allowlist=None, path=PATH_SEGURO, usuario=None):
 
 
 def envoltorio_de_equipo(catalogo, acciones=None, servicios=(), cuentas=(), cuentas_cualquiera=False, path=PATH_SEGURO,
-                         usuario=None, backend=backends.BACKEND_DEFECTO):
+                         usuario=None, backend=backends.BACKEND_DEFECTO,
+                         puertos_bloqueables=(), puertos_protegidos=()):
     """El envoltorio de un equipo según su papel y backend: las mismas reglas que `reglas_de_equipo`."""
     cat = backends.catalogo_para_backend(catalogo, backend)
     if acciones is None:
-        return envoltorio(cat, path=path, usuario=usuario)
+        return envoltorio(cat, path=path, usuario=usuario,
+                          puertos_bloqueables=puertos_bloqueables, puertos_protegidos=puertos_protegidos)
     sub = {k: v for k, v in cat.items() if k in set(acciones_efectivas(acciones, servicios, cuentas, cuentas_cualquiera))}
     svc_bin = backends.servicio_bin_de(backend)
     return envoltorio(sub, {svc_bin: list(servicios or []), "passwd": [] if cuentas_cualquiera else list(cuentas or [])},
-                      path=path, usuario=usuario)
+                      path=path, usuario=usuario,
+                      puertos_bloqueables=puertos_bloqueables, puertos_protegidos=puertos_protegidos)
 
 
 def sudoers_envoltorio(usuario, ruta=ENVOLTORIO_RUTA):

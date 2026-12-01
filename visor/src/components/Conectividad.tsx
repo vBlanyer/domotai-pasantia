@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react"
-import { RefreshCw, Sparkles, TriangleAlert } from "lucide-react"
+import { RefreshCw, ShieldAlert, Sparkles, TriangleAlert } from "lucide-react"
 import {
   getConectividad, probarConexion, probarEquipo, guardarConexion, guardarUsuarioDefecto, leerClaveHost, aceptarClaveHost,
-  quitarInventario, sesionActual, operadorActual, generarClaveConector,
-  type Conectividad as Datos, type EquipoConectividad, type PruebaConexion, type Fallo,
+  quitarInventario, sesionActual, operadorActual, generarClaveConector, ejecutarManiobraEquipo,
+  type Conectividad as Datos, type EquipoConectividad, type OperacionManiobra, type PruebaConexion, type Fallo,
 } from "@/api"
 import { estadoEquipo, resumenConectividad, reglasDe, papelTexto, franjaPermisos, MODOS, type Tono } from "@/conectividad"
 import { Cargando, SinConexion } from "./bits"
@@ -40,8 +40,21 @@ const motivoCorto = (d: Datos) => {
 const TEXTO_CAMBIO: Record<string, string> = {
   clave_host: "clave del host aceptada", prueba: "prueba", lectura_clave_host: "clave del host leída", inventario: "papel e inventario",
   alta: "dado de alta", equipo: "ajuste", usuario_defecto: "usuario por defecto",
-  prompt_interpretado: "prompt interpretado", politica_equipo: "política del equipo",
+  prompt_interpretado: "prompt interpretado", politica_equipo: "política del equipo", maniobra: "maniobra manual",
 }
+
+const MANIOBRAS: { id: OperacionManiobra; t: string; necesitaIp?: boolean; necesitaPuerto?: boolean; necesitaProto?: boolean; necesitaServicio?: boolean; esBloqueo?: boolean }[] = [
+  { id: "bloquear_ip", t: "Bloquear IP", necesitaIp: true, esBloqueo: true },
+  { id: "liberar_ip", t: "Liberar IP", necesitaIp: true },
+  { id: "bloquear_ip_puerto", t: "Bloquear IP + Puerto", necesitaIp: true, necesitaPuerto: true, necesitaProto: true, esBloqueo: true },
+  { id: "liberar_ip_puerto", t: "Liberar IP + Puerto", necesitaIp: true, necesitaPuerto: true, necesitaProto: true },
+  { id: "bloquear_puerto", t: "Bloquear puerto TCP", necesitaPuerto: true, esBloqueo: true },
+  { id: "liberar_puerto", t: "Liberar puerto TCP", necesitaPuerto: true },
+  { id: "bloquear_puerto_udp", t: "Bloquear puerto UDP", necesitaPuerto: true, esBloqueo: true },
+  { id: "liberar_puerto_udp", t: "Liberar puerto UDP", necesitaPuerto: true },
+  { id: "parar_servicio", t: "Parar servicio", necesitaServicio: true, esBloqueo: true },
+  { id: "arrancar_servicio", t: "Arrancar / liberar servicio", necesitaServicio: true },
+]
 
 type Asistente = { equipo: EquipoConectividad | null; paso?: 1 | 2 | 3 | 4; abrirPrompt?: boolean } | null
 
@@ -57,6 +70,21 @@ function Inspector({ d, e, onCambio, onAsistente }: { d: Datos; e: EquipoConecti
   const [host, setHost] = useState<{ fijada?: string | null; presentada?: string | null; coincide?: boolean } | null>(null)
   const [confirmar, setConfirmar] = useState(false)
   const [quitar, setQuitar] = useState(false)
+  // Maniobras rápidas auditadas (bloquear/liberar IP, puerto o servicio bajo demanda)
+  const [opMan, setOpMan] = useState<OperacionManiobra>("bloquear_ip_puerto")
+  const [manIp, setManIp] = useState("")
+  const [manPuerto, setManPuerto] = useState("80")
+  const [manProto, setManProto] = useState<"tcp" | "udp">("tcp")
+  const [manServicio, setManServicio] = useState(e.servicios?.[0] ?? "")
+  const [manTtl, setManTtl] = useState(e.ttl_defecto_min ? String(e.ttl_defecto_min) : "")
+  const [manMotivo, setManMotivo] = useState("")
+  const [confirmarMan, setConfirmarMan] = useState(false)
+  const [ejecutandoMan, setEjecutandoMan] = useState(false)
+  const manInfo = MANIOBRAS.find((m) => m.id === opMan) ?? MANIOBRAS[0]
+  const manListo = manMotivo.trim().length >= 3
+    && (!manInfo.necesitaIp || manIp.trim().length >= 7)
+    && (!manInfo.necesitaPuerto || (Number(manPuerto) >= 1 && Number(manPuerto) <= 65535))
+    && (!manInfo.necesitaServicio || manServicio.trim().length >= 1)
   const defecto = d.usuario_defecto ?? d.usuario_entorno
   const puertoNum = /^\d+$/.test(puerto) ? Number(puerto) : NaN
   const puertoOk = puertoNum >= 1 && puertoNum <= 65535
@@ -106,6 +134,26 @@ function Inspector({ d, e, onCambio, onAsistente }: { d: Datos; e: EquipoConecti
     const r = await quitarInventario(e.nombre)
     if (r.status === 200) toast({ type: "success", title: pendiente ? `Alta de ${e.nombre} quitada` : `${e.nombre} vuelve al catálogo completo` })
     else aviso("No se pudo", r)
+    onCambio()
+  }
+  async function lanzarManiobra() {
+    setEjecutandoMan(true)
+    const r = await ejecutarManiobraEquipo({
+      equipo: e.nombre, operacion: opMan, confirmar: true, motivo: manMotivo.trim(),
+      ...(manInfo.necesitaIp ? { ip: manIp.trim() } : {}),
+      ...(manInfo.necesitaPuerto ? { puerto: Number(manPuerto) } : {}),
+      ...(manInfo.necesitaProto ? { proto: manProto } : {}),
+      ...(manInfo.necesitaServicio ? { servicio: manServicio.trim() } : {}),
+      ...(manInfo.esBloqueo && manTtl.trim() ? { ttl_min: Number(manTtl.trim()) } : {}),
+    })
+    setEjecutandoMan(false)
+    setConfirmarMan(false)
+    if (r.status === 200) {
+      toast({ type: "success", title: `${manInfo.t} en ${e.nombre}`, description: String(r.datos.comando ?? "Ejecutado y verificado.") })
+      setManMotivo("")
+    } else {
+      aviso(`No se pudo ejecutar: ${manInfo.t}`, r)
+    }
     onCambio()
   }
 
@@ -183,11 +231,22 @@ function Inspector({ d, e, onCambio, onAsistente }: { d: Datos; e: EquipoConecti
           <p className="text-[13px]">{e.papel
             ? <><b className="font-medium">{papelTexto(e, d.papeles)}</b>{e.servicios?.length ? ` · servicios: ${e.servicios.join(", ")}` : ""}{e.cuentas_cualquiera ? " · cuentas: cualquiera salvo las del sistema" : e.cuentas?.length ? ` · cuentas: ${e.cuentas.join(", ")}` : ""}</>
             : <span className="text-muted-foreground">Sin papel declarado: su envoltorio admite el catálogo entero. Declara su papel para reducirlo a lo que necesita.</span>}</p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Backend: <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+          <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+            <span>Backend:</span>
+            <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
               {d.backends?.find((b) => b.id === e.backend)?.nombre ?? e.backend ?? "Linux · iptables"}
             </span>
+            {e.transporte && <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">{e.transporte}</span>}
+            {e.ttl_defecto_min ? <span className="rounded bg-primary/10 px-1.5 py-0.5 font-mono text-[11px] text-primary">TTL {e.ttl_defecto_min}m</span> : null}
+            {e.reglas_triaje?.length ? <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[11px] text-primary">{e.reglas_triaje.length} regla(s)</span> : null}
           </p>
+          {(e.puertos_bloqueables?.length || e.puertos_protegidos?.length || e.origenes_protegidos?.length) ? (
+            <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11.5px] text-muted-foreground">
+              {e.puertos_bloqueables?.length ? <span>Puertos bloqueables: <code className="text-foreground">{e.puertos_bloqueables.join(", ")}</code></span> : null}
+              {e.puertos_protegidos?.length ? <span>Protegidos: <code className="text-foreground">{e.puertos_protegidos.join(", ")}</code></span> : null}
+              {e.origenes_protegidos?.length ? <span>IPs protegidas: <code className="text-foreground">{e.origenes_protegidos.join(", ")}</code></span> : null}
+            </div>
+          ) : null}
           <p className="mt-1.5 flex items-center gap-1.5 text-xs"><span className={cn("size-2 rounded-full", PUNTO[reg.tono])} /><span className={TEXTO[reg.tono]}>Reglas en el equipo: {reg.texto}</span>{reg.sub && <span className="text-muted-foreground">· {reg.sub}</span>}</p>
           {reglas && (reglas.sobran.length > 0 || reglas.faltan.length > 0) && (
             <div className="mt-2 space-y-2">
@@ -204,7 +263,12 @@ function Inspector({ d, e, onCambio, onAsistente }: { d: Datos; e: EquipoConecti
         <Seccion titulo="Cómo entra el conector" extra={cambiado && editable ? <span>cambios sin guardar</span> : null}>
           <div className="grid grid-cols-[100px_1fr] items-center gap-x-2.5 gap-y-1.5 text-[13px]">
             <span className="text-muted-foreground">Plano</span>
-            <span>SSH <span className="text-xs text-muted-foreground">· docker exec y API del equipo: previstos, no disponibles</span></span>
+            <span>
+              {d.transportes?.find((t) => t.id === (e.transporte ?? "ssh_clave"))?.nombre ?? "SSH con clave"}
+              {e.transporte === "api_https" && e.conexion_api?.url ? (
+                <span className="ml-1.5 font-mono text-xs text-muted-foreground">· {e.conexion_api.url} ({e.conexion_api.secreto_env})</span>
+              ) : null}
+            </span>
             <span className="text-muted-foreground">Dirección</span><span className="text-muted-foreground">{e.ip} · del perfil de red</span>
             <label htmlFor="cx-puerto" className="text-muted-foreground">Puerto</label>
             <input id="cx-puerto" inputMode="numeric" value={puerto} onChange={(x) => setPuerto(x.target.value.trim())} disabled={!editable}
@@ -223,6 +287,68 @@ function Inspector({ d, e, onCambio, onAsistente }: { d: Datos; e: EquipoConecti
         {host?.coincide && <p className="mt-1 text-xs text-ok">El equipo presenta la misma clave que la fijada.</p>}
         <p className="mt-1 text-xs text-muted-foreground">El conector rechaza la conexión si el equipo presenta otra clave. Cambiarla exige confirmarla aquí.</p>
       </Seccion>}
+
+      {!e.protegido && !pendiente && puede && (
+        <Seccion titulo="Maniobras rápidas">
+          <details>
+            <summary className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-foreground">
+              <ShieldAlert className="size-3.5 text-primary" aria-hidden />
+              Bloquear o liberar IP, puerto TCP/UDP o servicio en {e.nombre}
+            </summary>
+            <div className="mt-2.5 space-y-2 text-xs">
+              <div className="grid gap-2 sm:grid-cols-2">
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted-foreground">Maniobra</span>
+                  <select aria-label="Maniobra a ejecutar" className={campo} value={opMan} onChange={(x) => setOpMan(x.target.value as OperacionManiobra)}>
+                    {MANIOBRAS.map((m) => <option key={m.id} value={m.id}>{m.t}</option>)}
+                  </select>
+                </label>
+                {manInfo.necesitaIp && (
+                  <label className="flex flex-col gap-1">
+                    <span className="text-muted-foreground">IP objetivo</span>
+                    <input aria-label="IP objetivo de maniobra" className={cn(campo, "font-mono")} value={manIp} placeholder="203.0.113.50" onChange={(x) => setManIp(x.target.value.trim())} />
+                  </label>
+                )}
+                {manInfo.necesitaPuerto && (
+                  <label className="flex flex-col gap-1">
+                    <span className="text-muted-foreground">Puerto objetivo</span>
+                    <input aria-label="Puerto de maniobra" inputMode="numeric" className={cn(campo, "font-mono")} value={manPuerto} placeholder="80" onChange={(x) => setManPuerto(x.target.value.replace(/[^\d]/g, ""))} />
+                  </label>
+                )}
+                {manInfo.necesitaProto && (
+                  <label className="flex flex-col gap-1">
+                    <span className="text-muted-foreground">Protocolo</span>
+                    <select aria-label="Protocolo de maniobra" className={campo} value={manProto} onChange={(x) => setManProto(x.target.value as "tcp" | "udp")}>
+                      <option value="tcp">TCP</option><option value="udp">UDP</option>
+                    </select>
+                  </label>
+                )}
+                {manInfo.necesitaServicio && (
+                  <label className="flex flex-col gap-1">
+                    <span className="text-muted-foreground">Servicio autorizado</span>
+                    <input aria-label="Servicio de maniobra" className={cn(campo, "font-mono")} value={manServicio} placeholder="nginx" onChange={(x) => setManServicio(x.target.value.trim())} />
+                  </label>
+                )}
+                {manInfo.esBloqueo && (
+                  <label className="flex flex-col gap-1">
+                    <span className="text-muted-foreground">TTL auto-liberación (min, opc.)</span>
+                    <input aria-label="TTL de maniobra" inputMode="numeric" className={cn(campo, "font-mono")} value={manTtl} placeholder="30" onChange={(x) => setManTtl(x.target.value.replace(/[^\d]/g, ""))} />
+                  </label>
+                )}
+              </div>
+              <label className="flex flex-col gap-1">
+                <span className="text-muted-foreground">Motivo (obligatorio para la traza SHA-256)</span>
+                <input aria-label="Motivo de la maniobra" className={campo} value={manMotivo} placeholder="Ej.: Mitigación puntual de ataque web en puerto 80" onChange={(x) => setManMotivo(x.target.value)} />
+              </label>
+              <div className="flex justify-end">
+                <Boton tono="pri" className="h-7 text-xs" disabled={!manListo || ejecutandoMan} onClick={() => setConfirmarMan(true)}>
+                  {ejecutandoMan ? "Ejecutando…" : `${manInfo.t}…`}
+                </Boton>
+              </div>
+            </div>
+          </details>
+        </Seccion>
+      )}
 
       {!pendiente && (
         <Seccion titulo="Prueba de conexión" extra={prueba?.en ? <span>{fecha(prueba.en)} · {prueba.usuario}@:{prueba.puerto}{prueba.por ? ` · ${prueba.por}` : ""}</span> : null}>
@@ -270,6 +396,10 @@ function Inspector({ d, e, onCambio, onAsistente }: { d: Datos; e: EquipoConecti
         title={pendiente ? `¿Quitar el alta pendiente de ${e.nombre}?` : `¿Quitar el papel de ${e.nombre}?`}
         description={pendiente ? "Se borra del inventario operativo. Si ya ejecutaste su paquete, el usuario del conector sigue en el equipo." : "Vuelve al catálogo completo: el motor podrá proponerle cualquier acción y la prueba comparará con el catálogo entero."}
         confirmLabel={pendiente ? "Quitar el alta" : "Quitar el papel"} onConfirm={quitarInv} />
+      <AlertDialog open={confirmarMan} onOpenChange={(o) => { if (!o) setConfirmarMan(false) }}
+        title={`¿Ejecutar «${manInfo.t}» en ${e.nombre}?`}
+        description={`Se ejecutará a través de mdr-accion respetando las protecciones del equipo y quedará firmado en la traza SHA-256 con el motivo: «${manMotivo.trim()}».`}
+        confirmLabel={`Confirmar: ${manInfo.t}`} onConfirm={lanzarManiobra} />
     </section>
   )
 }

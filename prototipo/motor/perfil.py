@@ -424,7 +424,7 @@ def postura_zona_activo(perfil, activo):
     return ((perfil.get("politicas_por_zona") or {}).get(zona) or {}).get("automatizacion")
 
 def filtrar(perfil, accion_id, params, catalogo, activo, servicio, confianza, hallazgos=None, familia=None,
-            nodo_ejecucion=None):
+            nodo_ejecucion=None, puerto_destino=None, protocolo=None):
     """permite / degrada / veta. El resultado lleva `impacto`: el impacto DETERMINADO de la acción
     final (a quién bloquea y qué servicios detiene, `impacto.determinar`). Quien no lo use sigue
     funcionando igual. La conciencia de actores vive aquí (C5) para que ningún punto de decisión
@@ -565,12 +565,43 @@ def filtrar(perfil, accion_id, params, catalogo, activo, servicio, confianza, ha
         if actores.es_tercero_confiable(destino, perfil):
             det = {**det, "motivo": (f"{det.get('motivo') or ''} · destino en terceros_confiables: "
                    "cortar el egreso tiraría un servicio de negocio, revisar con cuidado").strip()}
+    # Política declarativa por equipo (puertos bloqueables/protegidos, servicios/IPs protegidos,
+    # reglas condicionales por puerto/servicio/familia y TTL). Se evalúa después de los frenos duros
+    # (RF-19, RF-18, nunca_automatica) y solo endurece o acota la acción dentro del catálogo cerrado.
+    extra_regla = {}
+    if final.get("accion_final"):
+        from prototipo.motor import reglas_equipo
+        ev = reglas_equipo.evaluar(
+            perfil, activo, final["accion_final"], params, catalogo,
+            servicio=servicio, familia=familia,
+            puerto_destino=puerto_destino, protocolo=protocolo,
+            nodo_ejecucion=nodo_ejecucion,
+        )
+        if ev is not None:
+            if ev.get("veto"):
+                return {**_res("veta", None, True),
+                        "impacto": {**det, "motivo": ev.get("motivo") or "vetado por política del equipo"},
+                        **({"regla_equipo": ev["regla"]} if ev.get("regla") else {})}
+            acc_ev = ev.get("accion")
+            if acc_ev and acc_ev != final["accion_final"] and acc_ev in catalogo:
+                final = {**final, "accion_final": acc_ev}
+                if catalogo.get(acc_ev, {}).get("nunca_automatica"):
+                    final = {**final, "requiere_humano": True}
+            if ev.get("postura") == "con_analista":
+                final = {**final, "requiere_humano": True}
+            if ev.get("params_extra"):
+                extra_regla["params_override"] = ev["params_extra"]
+            if ev.get("ttl_min") is not None:
+                extra_regla["ttl_min"] = ev["ttl_min"]
+            if ev.get("regla"):
+                extra_regla["regla_equipo"] = ev["regla"]
     # Papel del equipo (inventario operativo de la consola): si el equipo DONDE SE EJECUTA la acción
     # declara su papel y la acción no está en él —o el servicio/la cuenta no está en su lista—, su
     # sudoers la denegaría: veto duro con el motivo, en vez de una contención que fallaría al ejecutarse.
     # Un equipo sin papel declarado (el perfil canónico) no cambia nada.
     if final.get("accion_final"):
-        motivo = papel_deniega(perfil, final["accion_final"], activo, params, nodo=nodo_ejecucion)
+        params_check = {**(params or {}), **(extra_regla.get("params_override") or {})}
+        motivo = papel_deniega(perfil, final["accion_final"], activo, params_check, nodo=nodo_ejecucion)
         if motivo:
             return {**_res("veta", None, True), "impacto": {**det, "motivo": motivo}}
     # Compuertas de postura (política editable): por familia de ataque y por zona/dispositivo. SOLO
@@ -579,4 +610,4 @@ def filtrar(perfil, accion_id, params, catalogo, activo, servicio, confianza, ha
     if (final.get("accion_final") and not final.get("requiere_humano")
             and "humano_siempre" in (postura_familia(perfil, familia), postura_zona_activo(perfil, activo))):
         final = {**final, "requiere_humano": True}
-    return {**final, "impacto": det}
+    return {**final, "impacto": det, **extra_regla}

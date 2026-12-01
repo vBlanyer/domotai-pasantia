@@ -81,7 +81,7 @@ def activas(registros, catalogo):
     rev_idx, rev_id = revertidas(registros)
     vivas = {}
     for i, reg in enumerate(registros):
-        if reg.get("tipo") not in (None, "decision"):
+        if reg.get("tipo") not in (None, "decision", "maniobra_manual"):
             continue
         if i in rev_idx or reg.get("id_decision") in rev_id:
             continue
@@ -94,19 +94,24 @@ def activas(registros, catalogo):
         acc = cat.get(accion_id, {})
         if acc.get("reversion") not in _REVERSIBLES or not acc.get("reversion_cmd"):
             continue                                  # transitoria / sin reversión: no deja estado que listar
-        # El objetivo depende de la acción: IP (BLOQUEAR_IP), cuenta (FORZAR_CAMBIO_PASS) o servicio/
-        # puerto (CERRAR_SERVICIO…). Sin esto, dos bloqueos sobre cuentas/servicios distintos del mismo
-        # nodo (ip None) se colapsarían en una sola entrada.
+        # El objetivo depende de la acción: IP (+ puerto/proto), cuenta o servicio/puerto.
         params = orden.get("params") or {}
-        objetivo = params.get("ip") or params.get("usuario") or params.get("servicio") or params.get("puerto")
+        if params.get("ip") and params.get("puerto"):
+            objetivo = f"{params['ip']}:{params['puerto']}/{params.get('proto') or 'tcp'}"
+        elif params.get("puerto") and not params.get("ip"):
+            proto = params.get("proto") or ("udp" if accion_id == "BLOQUEAR_PUERTO_UDP" else "tcp")
+            objetivo = f"{params['puerto']}/{proto}"
+        else:
+            objetivo = params.get("ip") or params.get("usuario") or params.get("servicio") or params.get("puerto")
         nodo = orden.get("nodo_objetivo")
         vivas[(objetivo, nodo, accion_id)] = {
             "id_decision": reg.get("id_decision"), "indice": i, "objetivo": objetivo,
             "ip": params.get("ip"), "usuario": params.get("usuario"), "servicio": params.get("servicio"),
+            "puerto": params.get("puerto"), "proto": params.get("proto"),
             "activo": reg.get("activo"), "nodo": nodo, "accion_id": accion_id,
             "ts": reg.get("decidido_en") or reg.get("timestamp"), "via_escalada": via_escalada,
-            # la regla aplicada y la que la quita (para enseñarlas antes de revertir)
-            # (una contención de antes de un cambio de plantilla: la regla y la reversión de entonces)
+            **({"ttl_min": orden["ttl_min"]} if orden.get("ttl_min") is not None else {}),
+            **({"expira_en": orden["expira_en"]} if orden.get("expira_en") else {}),
             "regla": _render(acc.get("comando"), params) or (_render(acc.get("comando_anterior"), params) if acc.get("comando_anterior") else None),
             "reversion_cmd": _render(acc.get("reversion_cmd"), params)
                 or (_render(acc.get("reversion_cmd_anterior"), params) if acc.get("reversion_cmd_anterior") else None),

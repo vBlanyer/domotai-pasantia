@@ -1,4 +1,5 @@
 """Construye la orden de acción (mensaje) que el conector consume. Frontera motor↔conector."""
+import datetime
 from prototipo.motor import perfil as perfilm
 from prototipo.motor import actores
 
@@ -30,12 +31,19 @@ _ACCIONES_SOBRE_ORIGEN = {"BLOQUEAR_IP", "MATAR_CONEXION"}
 _ACCIONES_SOBRE_CUENTA = {"FORZAR_CAMBIO_PASS"}   # la acción recae sobre el usuario, no la IP ni el servicio
 _ACCIONES_SOBRE_NODO = {"AISLAR_NODO"}            # cuarentena: se ejecuta en el cortafuegos de borde, no en el host
 
-def _con_backend(orden, perfil, nodo_ejecutor):
-    if not perfil or not nodo_ejecutor:
-        return orden
-    b = ((perfil.get("backends_equipo") or {}).get(nodo_ejecutor)
-         or ((perfil.get("papeles_equipo") or {}).get(nodo_ejecutor) or {}).get("backend"))
-    return {**orden, "backend": b} if b and b != "linux_iptables" else orden
+def _con_meta(orden, perfil, nodo_ejecutor, decision=None):
+    out = dict(orden)
+    if perfil and nodo_ejecutor:
+        b = ((perfil.get("backends_equipo") or {}).get(nodo_ejecutor)
+             or ((perfil.get("papeles_equipo") or {}).get(nodo_ejecutor) or {}).get("backend"))
+        if b and b != "linux_iptables":
+            out["backend"] = b
+    ttl = (decision or {}).get("ttl_min")
+    if isinstance(ttl, int) and ttl > 0:
+        out["ttl_min"] = ttl
+        exp = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=ttl)
+        out["expira_en"] = exp.isoformat(timespec="seconds")
+    return out
 
 
 def construir(decision, alerta, perfil=None):
@@ -43,66 +51,83 @@ def construir(decision, alerta, perfil=None):
     if accion is None:
         return None
     activo = decision.get("activo")
+    extra = decision.get("params_override") or {}
     if accion in _ACCIONES_SOBRE_NODO:
-        # Cuarentena REAL en el borde (6ª familia, FIM): objetivo = IP del host (del INVENTARIO, no de
-        # la alerta —agent.ip es poco fiable—); ejecutor = su cortafuegos de borde (como
-        # BLOQUEAR_IP_FIREWALL). Sin IP del host o sin cortafuegos no hay cuarentena ejecutable -> sin
-        # orden (el filtro del perfil ya lo veta; esto es el cinturón del constructor).
         objetivo = perfilm.ip_de(perfil, activo) if perfil else None
         _ejec, ejec_ip = perfilm.ejecutor_aislamiento(perfil, activo) if perfil else (None, None)
         gestion = (perfil or {}).get("ip_gestion")
-        # la cuarentena deja pasar lo que va al MDR: sin IP de gestión válida no hay cuarentena (el filtro la veta)
         if not objetivo or not ejec_ip or not actores.es_ipv4(gestion):
             return None
-        return _con_backend({
+        return _con_meta({
             "decision_id": decision.get("id_decision"), "accion_id": accion,
-            "nodo_objetivo": activo,          # el host en cuarentena (lo que lee el operador)
-            "nodo_ip": ejec_ip,               # dónde se ejecuta: el cortafuegos de borde
-            "params": {"ip_nodo": objetivo,   # a quién corta el reenvío: la IP del host
-                       "ip_gestion": gestion},  # salvo hacia el MDR: así puede verificarla y deshacerla
+            "nodo_objetivo": activo,
+            "nodo_ip": ejec_ip,
+            "params": {"ip_nodo": objetivo, "ip_gestion": gestion},
             "impacto": decision.get("impacto"), "justificacion": decision.get("justificacion"),
-        }, perfil, _ejec)
+        }, perfil, _ejec, decision)
     if accion == "LIMITAR_BANDA":
-        # DoS (7ª familia): acotar la banda del enlace del host víctima (contención gradual con `tc`).
-        # if = la interfaz declarada del nodo en el inventario; rate = política del perfil (defecto
-        # sensato). Sin interfaz no hay throttle ejecutable -> sin orden (el filtro ya lo veta).
         interfaz = perfilm.interfaz_de(perfil, activo) if perfil else None
         if not interfaz:
             return None
-        # en minúsculas: es como tc la entiende y como la admite el envoltorio (validar() avisa si no vale)
         rate = str(((perfil or {}).get("continuidad") or {}).get("limite_banda") or "1mbit").lower()
-        return _con_backend({
+        return _con_meta({
             "decision_id": decision.get("id_decision"), "accion_id": accion,
-            "nodo_objetivo": activo,          # el host cuyo enlace se acota (corre en él mismo)
+            "nodo_objetivo": activo,
             "nodo_ip": _ip(perfil, activo),
             "params": {"if": interfaz, "rate": rate},
             "impacto": decision.get("impacto"), "justificacion": decision.get("justificacion"),
-        }, perfil, activo)
-    if accion == "BLOQUEAR_DESTINO":
-        # Exfiltracion/C2 (9ª familia): corta el EGRESO hacia el destino malicioso en el cortafuegos
-        # de borde del host que baliza (como BLOQUEAR_IP_FIREWALL, pero por destino -d). El destino sale
-        # de la ALERTA (dstip, fiable); el ejecutor del inventario (igual que AISLAR_NODO). Sin destino o
-        # sin cortafuegos no hay egreso que cortar -> sin orden (el filtro ya lo veta; cinturon aqui).
+        }, perfil, activo, decision)
+    if accion in ("BLOQUEAR_DESTINO", "BLOQUEAR_DESTINO_PUERTO"):
         destino = alerta.get("destino_ip")
         _ejec, ejec_ip = perfilm.ejecutor_aislamiento(perfil, activo) if perfil else (None, None)
-        # El filtro ya veta un destino no-IPv4; cinturon independiente: no construir `iptables -d`
-        # con un destino vacio o no-IPv4 (p. ej. IPv6, que el catalogo no sabe bloquear).
         if not actores.es_ipv4(destino) or not ejec_ip:
             return None
-        return _con_backend({
+        params = {"ip": destino}
+        if accion == "BLOQUEAR_DESTINO_PUERTO":
+            puerto = extra.get("puerto") or alerta.get("puerto_destino")
+            proto = extra.get("proto") or alerta.get("protocolo") or "tcp"
+            if not puerto:
+                return None
+            params.update({"puerto": int(puerto), "proto": str(proto)})
+        return _con_meta({
             "decision_id": decision.get("id_decision"), "accion_id": accion,
-            "nodo_objetivo": activo,       # el host interno que baliza (lo que lee el operador)
-            "nodo_ip": ejec_ip,            # donde se ejecuta: el cortafuegos de borde
-            "params": {"ip": destino},     # a quien se corta el egreso: el destino malicioso
+            "nodo_objetivo": activo,
+            "nodo_ip": ejec_ip,
+            "params": params,
             "impacto": decision.get("impacto"), "justificacion": decision.get("justificacion"),
-        }, perfil, _ejec)
+        }, perfil, _ejec, decision)
+    if accion in ("BLOQUEAR_IP_PUERTO", "LIMITAR_TASA_IP"):
+        ip = alerta.get("origen_ip")
+        puerto = extra.get("puerto") or alerta.get("puerto_destino")
+        proto = extra.get("proto") or alerta.get("protocolo") or "tcp"
+        if not actores.es_ipv4(ip) or not puerto:
+            return None
+        params = {"ip": ip, "puerto": int(puerto), "proto": str(proto)}
+        if accion == "LIMITAR_TASA_IP":
+            params["tasa"] = str(extra.get("tasa") or "20/min")
+        return _con_meta({
+            "decision_id": decision.get("id_decision"), "accion_id": accion,
+            "nodo_objetivo": activo, "nodo_ip": _ip(perfil, activo),
+            "params": params,
+            "impacto": decision.get("impacto"), "justificacion": decision.get("justificacion"),
+        }, perfil, activo, decision)
+    if accion in ("BLOQUEAR_PUERTO", "BLOQUEAR_PUERTO_UDP"):
+        puerto = extra.get("puerto") or alerta.get("puerto_destino")
+        if not puerto:
+            return None
+        return _con_meta({
+            "decision_id": decision.get("id_decision"), "accion_id": accion,
+            "nodo_objetivo": activo, "nodo_ip": _ip(perfil, activo),
+            "params": {"puerto": int(puerto)},
+            "impacto": decision.get("impacto"), "justificacion": decision.get("justificacion"),
+        }, perfil, activo, decision)
     if accion in _ACCIONES_SOBRE_ORIGEN:
         params = {"ip": alerta.get("origen_ip")}
     elif accion in _ACCIONES_SOBRE_CUENTA:
         params = {"usuario": alerta.get("usuario")}
     else:
         params = {"servicio": alerta.get("servicio")}
-    return _con_backend({
+    return _con_meta({
         "decision_id": decision.get("id_decision"),
         "accion_id": accion,
         "nodo_objetivo": activo,
@@ -110,4 +135,4 @@ def construir(decision, alerta, perfil=None):
         "params": params,
         "impacto": decision.get("impacto"),
         "justificacion": decision.get("justificacion"),
-    }, perfil, activo)
+    }, perfil, activo, decision)

@@ -7,9 +7,12 @@ class TestCatalogo(unittest.TestCase):
     def setUp(self):
         self.cat = catalogo.cargar_catalogo(RAIZ)
 
-    def test_carga_las_16_acciones(self):
-        # 15 previas + BLOQUEAR_DESTINO (9ª familia, exfiltración/C2: bloquea el egreso al destino)
-        self.assertEqual(len(self.cat), 16)
+    def test_carga_las_20_acciones(self):
+        # 16 previas + BLOQUEAR_IP_PUERTO + BLOQUEAR_PUERTO_UDP + BLOQUEAR_DESTINO_PUERTO + LIMITAR_TASA_IP
+        self.assertEqual(len(self.cat), 20)
+        for acc in ("BLOQUEAR_IP_PUERTO", "BLOQUEAR_PUERTO_UDP", "BLOQUEAR_DESTINO_PUERTO", "LIMITAR_TASA_IP"):
+            self.assertIn(acc, self.cat)
+            self.assertIn("reversion_cmd", self.cat[acc])
 
     def test_bloquear_destino_bloquea_el_egreso_en_el_borde(self):
         # Exfiltración/C2: espejo de BLOQUEAR_IP_FIREWALL pero por DESTINO (-d), ejecutado en el
