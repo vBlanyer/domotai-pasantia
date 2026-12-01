@@ -75,6 +75,55 @@ class TestTraductorPolitica(unittest.TestCase):
         self.assertEqual(obs["propuesta"]["backend"], "openwrt_nft")
         self.assertEqual(obs["propuesta"]["acciones_efectivas"], list(catalogom._OBSERVAR))
 
+    def test_determinista_espanol_conversacional_sin_avisos_espurios(self):
+        res = tp.interpretar_y_compilar(
+            "No quiero que bloquee puertos ni pare servicios, que solo bloquee IPs atacantes y pregunte antes.",
+            self.cat, usar_llm=False,
+        )
+        prop = res["propuesta"]
+        self.assertIn("BLOQUEAR_IP", prop["acciones_efectivas"])
+        self.assertNotIn("CERRAR_SERVICIO", prop["acciones_permitidas"])
+        self.assertNotIn("FORZAR_CAMBIO_PASS", prop["acciones_permitidas"])
+        self.assertNotIn("BLOQUEAR_PUERTO", prop["acciones_permitidas"])
+        self.assertEqual(prop["automatizacion_equipo"], "con_analista")
+        self.assertEqual(res["advertencias"], [])
+
+    def test_puerta_prioridad_llm_adelanta_interactivo_frente_a_cola(self):
+        import threading
+        from prototipo.explicacion import justificador_llm
+        puerta = justificador_llm._PuertaPrioridadLLM()
+        orden = []
+        primero = threading.Event()
+        esperando_bg = threading.Event()
+        esperando_hi = threading.Event()
+
+        self.assertIsNotNone(puerta.adquirir(prioridad=False, timeout=5))
+
+        def bg():
+            esperando_bg.set()
+            puerta.adquirir(prioridad=False, timeout=5)
+            orden.append("bg")
+            puerta.liberar()
+
+        def hi():
+            esperando_bg.wait(2)
+            esperando_hi.set()
+            puerta.adquirir(prioridad=True, timeout=5)
+            orden.append("hi")
+            puerta.liberar()
+
+        t_bg = threading.Thread(target=bg)
+        t_hi = threading.Thread(target=hi)
+        t_bg.start()
+        t_hi.start()
+        esperando_hi.wait(2)
+        import time
+        time.sleep(0.05)
+        puerta.liberar()
+        t_bg.join(3)
+        t_hi.join(3)
+        self.assertEqual(orden, ["hi", "bg"])
+
     def test_llm_estructurado_y_fallback_ante_salida_invalida(self):
         propuesta_llm = {
             "backend": "linux_firewalld",

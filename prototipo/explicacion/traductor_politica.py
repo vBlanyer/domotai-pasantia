@@ -125,11 +125,11 @@ def _detectar_papel(t, actual=None):
 
 def _extraer_puertos_protegidos(t):
     puertos = set()
-    # Patrones como "no bloquear puertos 80 ni 443", "proteger puerto 5432", "mantener 443, 8443"
+    # Patrones como "no bloquear puertos 80 ni 443", "no cierre el puerto 5432", "mantener 443, 8443 abiertos"
     lista_nums = r"(\d{1,5}(?:\s*(?:,|y|ni)\s*\d{1,5})*)"
     patron = re.compile(
-        r"(?:proteg\w*|(?:no|nunca|ni|jamas)\s+(?:bloquear|cerrar|cortar|tocar)|"
-        r"mantener|siempre\s+abiert\w*|critico\w*|salvo|excepto)[^.;\n]{0,55}?"
+        r"(?:proteg\w*|(?:no|nunca|ni|jamas|sin|evit\w*|prohib\w*)[^.;\n]{0,30}?(?:bloqu\w*|cerr\w*|cierr\w*|cort\w*|toc\w*|toqu\w*)|"
+        r"mantener|siempre\s+abiert\w*|critico\w*|salvo|excepto)[^.;\n]{0,45}?"
         r"(?:puertos?\s*(?:tcp\s*)?|tcp\s+)" + lista_nums
     )
     for m in patron.finditer(t):
@@ -137,9 +137,9 @@ def _extraer_puertos_protegidos(t):
             n = int(num)
             if 1 <= n <= 65535:
                 puertos.add(n)
-    # También "puerto 5432 protegido / intocable / no se toca"
+    # También "puerto 5432 protegido / intocable / no se toca / siempre abierto"
     patron_inv = re.compile(
-        r"puertos?\s*(?:tcp\s*)?" + lista_nums + r"\s*(?:es\s+|son\s+)?(?:protegid|intocable|critico|no\s+se\s+(?:toca|bloquea|cierra))"
+        r"puertos?\s*(?:tcp\s*)?" + lista_nums + r"\s*(?:es\s+|son\s+|debe\w*\s+|quede\w*\s+)?(?:protegid|intocable|critico|abiert|no\s+se\s+(?:toca|bloquea|cierra))"
     )
     for m in patron_inv.finditer(t):
         for num in re.findall(r"\b\d{1,5}\b", m.group(1)):
@@ -153,15 +153,15 @@ def _extraer_servicios(t, negar_servicios):
     if negar_servicios:
         return []
     encontrados = []
-    # Servicios explícitamente protegidos ("no parar postgresql", "nunca tocar postgres")
+    # Servicios explícitamente protegidos ("no parar postgresql", "que no toque postgres")
     protegidos = set()
     for s in _SERVICIOS_CONOCIDOS:
-        if re.search(rf"(?:no|nunca|sin|jamas)\s+(?:parar|detener|cerrar|reiniciar|tocar)\s+(?:el\s+servicio\s+)?{re.escape(s)}\b", t):
+        if re.search(rf"(?:no|nunca|sin|jamas|evit\w*)\s+(?:quiero\s+que\s+)?(?:se\s+)?(?:par[ae]\w*|deten\w*|cerr\w*|cierr\w*|reinici\w*|toc\w*|toqu\w*)\s+(?:el\s+servicio\s+)?{re.escape(s)}\b", t):
             protegidos.add(s)
-        if re.search(rf"(?:proteger|mantener|intocable)\s+(?:el\s+servicio\s+)?{re.escape(s)}\b", t):
+        if re.search(rf"(?:proteg\w*|mantener|intocable)\s+(?:el\s+servicio\s+)?{re.escape(s)}\b", t):
             protegidos.add(s)
     # Listas explícitas: "servicios permitidos: nginx, php-fpm" o "parar nginx y apache2"
-    m_list = re.search(r"(?:parar|detener|cerrar|servicios?\s+permitidos?)[:\s]+([a-z0-9._,\s-]+)", t)
+    m_list = re.search(r"(?:par[ae]r?|deten\w*|cerr\w*|cierr\w*|servicios?\s+permitidos?)[:\s]+([a-z0-9._,\s-]+)", t)
     if m_list:
         trozo = re.split(r"[.;\n]|\b(?:no|nunca|pero|salvo|excepto|cuentas?|puertos?|solo)\b", m_list.group(1))[0]
         for tok in re.split(r"[\s,]+", trozo):
@@ -173,7 +173,7 @@ def _extraer_servicios(t, negar_servicios):
     for s in _SERVICIOS_CONOCIDOS:
         if s in protegidos:
             continue
-        if re.search(rf"\b(?:parar|detener|cerrar|permit\w*)\b[^.;\n]{{0,35}}\b{re.escape(s)}\b", t):
+        if re.search(rf"\b(?:par[ae]r?|deten\w*|cerr\w*|cierr\w*|permit\w*)\b[^.;\n]{{0,35}}\b{re.escape(s)}\b", t):
             if s not in encontrados:
                 encontrados.append(s)
     return encontrados[:12]
@@ -203,9 +203,12 @@ def interpretar_prompt_determinista(prompt, catalogo, equipo=None):
     eq = equipo or {}
     backend = _detectar_backend(t, eq.get("backend"))
     papel = _detectar_papel(t, eq.get("papel"))
-    acciones = [a for a in catalogom.PAPELES[papel]["acciones"] if a in catalogo]
+    # Partimos del papel SIN las acciones que exigen lista (CERRAR_SERVICIO / FORZAR_CAMBIO_PASS):
+    # solo se activan si el operador declara servicios/cuentas o pide bloquear cuentas explícitamente.
+    acciones = [a for a in catalogom.PAPELES[papel]["acciones"]
+                if a in catalogo and a not in catalogom.ACCION_CON_LISTA]
 
-    solo_obs = bool(re.search(r"\b(solo\s+observ\w*|sin\s+contencion|no\s+bloquear\s+nada|solo\s+lectura)\b", t))
+    solo_obs = bool(re.search(r"\b(solo\s+observ\w*|sin\s+contencion|no\s+bloqu\w*\s+nada|solo\s+lectura|nada\s+de\s+bloque\w*)\b", t))
     if solo_obs:
         acciones = [a for a in catalogom._OBSERVAR if a in catalogo]
         return {
@@ -220,35 +223,36 @@ def interpretar_prompt_determinista(prompt, catalogo, equipo=None):
             "resumen": f"Perfil de solo observación en {backends.BACKENDS[backend]['nombre']}: no se autoriza ninguna acción de bloqueo.",
         }
 
-    # Negaciones explícitas (qué NO se puede hacer)
+    # Negaciones explícitas (infinitivo y subjuntivo español: "no parar", "que no pare", "evitar cerrar", etc.)
+    _NEG = r"\b(?:no|nunca|ni|jamas|sin|prohib\w*|evit\w*)\b[^.;\n]{0,35}"
     negar_servicios = bool(re.search(
-        r"\b(?:no|nunca|jamas|sin|prohibido)\b[^.;\n]{0,30}\b(?:parar|detener|cerrar|tocar|reiniciar)\b[^.;\n]{0,25}\bservici\w*", t
-    )) or bool(re.search(r"\bno\s+(?:parar|detener|cerrar)\s+(?:ningun\s+)?servici\w*", t))
+        _NEG + r"\b(?:par[ae]\w*|deten\w*|cerr\w*|cierr\w*|toc\w*|toqu\w*|reinici\w*)\b[^.;\n]{0,25}\bservici\w*", t
+    ))
     negar_puertos = bool(re.search(
-        r"\b(?:no|nunca|jamas|sin|prohibido)\b[^.;\n]{0,25}\b(?:bloquear|cerrar|cortar)\b[^.;\n]{0,20}\bpuertos?\b", t
+        _NEG + r"\b(?:bloqu\w*|cerr\w*|cierr\w*|cort\w*|toc\w*|toqu\w*)\b[^.;\n]{0,20}\bpuertos?\b", t
     ))
     negar_cuentas = bool(re.search(
-        r"\b(?:no|nunca|jamas|sin|prohibido)\b[^.;\n]{0,25}\b(?:bloquear|tocar|cambiar)\b[^.;\n]{0,25}\b(?:cuentas?|usuarios?|contrasen\w*|passwd)\b", t
+        _NEG + r"\b(?:bloqu\w*|toc\w*|toqu\w*|cambi\w*)\b[^.;\n]{0,25}\b(?:cuentas?|usuarios?|contrasen\w*|passwd)\b", t
     ))
     negar_banda = bool(re.search(
-        r"\b(?:no|nunca|jamas|sin|prohibido)\b[^.;\n]{0,25}\b(?:limitar|reducir|cortar)\b[^.;\n]{0,25}\b(?:banda|trafico|ancho)\b", t
+        _NEG + r"\b(?:limit\w*|reduc\w*|cort\w*)\b[^.;\n]{0,25}\b(?:banda|trafico|ancho)\b", t
     ))
     negar_matar = bool(re.search(
-        r"\b(?:no|nunca|jamas|sin|prohibido)\b[^.;\n]{0,25}\b(?:matar|cortar|cerrar)\b[^.;\n]{0,25}\bconexi\w*\b", t
+        _NEG + r"\b(?:mat[ae]\w*|cort\w*|cerr\w*|cierr\w*)\b[^.;\n]{0,25}\b(?:conexi\w*|sesi\w*)\b", t
     ))
     negar_aislar = bool(re.search(
-        r"\b(?:no|nunca|jamas|sin|prohibido)\b[^.;\n]{0,25}\b(?:aislar|cuarentena)\b", t
+        _NEG + r"\b(?:aisl\w*|cuarentena)\b", t
     ))
     negar_destino = bool(re.search(
-        r"\b(?:no|nunca|jamas|sin|prohibido)\b[^.;\n]{0,25}\b(?:bloquear|cortar)\b[^.;\n]{0,25}\b(?:destinos?|egreso|salida)\b", t
+        _NEG + r"\b(?:bloqu\w*|cort\w*)\b[^.;\n]{0,25}\b(?:destinos?|egreso|salida)\b", t
     ))
     negar_reiniciar = bool(re.search(
-        r"\b(?:no|nunca|jamas|sin|prohibido)\b[^.;\n]{0,25}\b(?:reiniciar|reboot|apagar)\b", t
+        _NEG + r"\b(?:reinici\w*|reboot|apag\w*)\b", t
     ))
 
-    # Si dice "solo bloquear IP" o "solo permitir observación y bloquear IPs", acota a observación + bloqueo IP
+    # Modo restrictivo ("solo ...", "únicamente ...", "que solo pueda ..."): arranca solo con observación + lo pedido
     if re.search(
-        r"\b(?:solo|unicamente|solamente)\s+(?:permitir\s+)?(?:observ\w*\s+y\s+)?bloquear\s+ips?\b", t
+        r"\b(?:solo|unicamente|solamente)\b[^.;\n]{0,35}\b(?:bloqu\w*\s+ips?|bloqu\w*\s+atacant\w*|bloqu\w*\s+origen)", t
     ):
         base_ips = ["BLOQUEAR_IP"] + (["BLOQUEAR_IP_FIREWALL"] if papel == "cortafuegos" else [])
         acciones = [a for a in (catalogom._OBSERVAR + base_ips) if a in catalogo]
@@ -278,17 +282,17 @@ def interpretar_prompt_determinista(prompt, catalogo, equipo=None):
         if acc_id in catalogo and acc_id not in quitar and acc_id not in acciones:
             acciones.append(acc_id)
 
-    if re.search(r"\b(bloquear\s+ip|bloquear\s+atacante|bloquear\s+origen)\b", t):
+    if re.search(r"\b(bloqu\w*\s+ips?|bloqu\w*\s+atacant\w*|bloqu\w*\s+origen)\b", t):
         asegurar("BLOQUEAR_IP")
         if papel == "cortafuegos":
             asegurar("BLOQUEAR_IP_FIREWALL")
-    if not negar_aislar and re.search(r"\b(aislar|cuarentena)\b", t):
+    if not negar_aislar and re.search(r"\b(aisl\w*|cuarentena)\b", t):
         asegurar("AISLAR_NODO")
-    if not negar_destino and re.search(r"\b(bloquear\s+destino|egreso|c2|exfiltracion)\b", t):
+    if not negar_destino and re.search(r"\b(bloqu\w*\s+destino|egreso|c2|exfiltracion)\b", t):
         asegurar("BLOQUEAR_DESTINO")
-    if not negar_banda and re.search(r"\b(limitar\s+banda|ancho\s+de\s+banda|dos|ddos)\b", t):
+    if not negar_banda and re.search(r"\b(limit\w*\s+banda|ancho\s+de\s+banda|dos|ddos)\b", t):
         asegurar("LIMITAR_BANDA")
-    if not negar_matar and re.search(r"\b(matar\s+conexi|cortar\s+conexi|cerrar\s+sesi)\b", t):
+    if not negar_matar and re.search(r"\b(mat[ae]\w*\s+conexi|cort\w*\s+conexi|cerr\w*\s+sesi)\b", t):
         asegurar("MATAR_CONEXION")
 
     servicios = _extraer_servicios(t, negar_servicios)
@@ -300,8 +304,10 @@ def interpretar_prompt_determinista(prompt, catalogo, equipo=None):
 
     # Postura de automatización del equipo
     if re.search(
-        r"\b(solo\s+con\s+analista|siempre\s+(?:con\s+)?(?:analista|humano)|aprobacion\s+humana|"
-        r"confirmacion\s+(?:humana|manual)|sin\s+automatiz\w*|nunca\s+automatic\w*|requiere\s+analista)\b", t
+        r"\b(solo\s+(?:con\s+)?(?:analista|humano)|siempre\s+(?:con\s+)?(?:analista|humano)|"
+        r"aprobacion\s+(?:humana|de\s+analista)|confirm\w*\s+(?:antes|humana|manual)|"
+        r"sin\s+automatiz\w*|no\s+automat\w*|nunca\s+automat\w*|requiere\s+analista|"
+        r"(?:pedir|pid\w*)\s+permiso|pregunt\w*\s+antes|modo\s+manual)\b", t
     ):
         postura = "con_analista"
     elif re.search(r"\b(automatic\w*|si\s+hay\s+certeza|auto-?conten\w*|sin\s+esperar)\b", t):
@@ -356,15 +362,16 @@ def _prompt_sistema_llm(prompt_operador, catalogo, equipo=None):
     )
 
 
-def interpretar_prompt_llm(prompt, catalogo, equipo=None, generador=None, timeout=90):
+def interpretar_prompt_llm(prompt, catalogo, equipo=None, generador=None, timeout=180):
     """Traduce `prompt` con el LLM local (`json_schema`, `temperature=0`).
+    Usa `prioridad=True` en el servidor local para pasar delante de las alertas en segundo plano.
     Devuelve (propuesta_bruta, origen, modelo, aviso_fallback)."""
     gen = generador or justificador_llm.generador_servidor
     enunciado = _prompt_sistema_llm(prompt, catalogo, equipo=equipo)
     esquema = esquema_propuesta(catalogo)
     try:
         if gen is justificador_llm.generador_servidor:
-            salida = gen(enunciado, n_tokens=260, temperatura=0, esquema=esquema, timeout=timeout)
+            salida = gen(enunciado, n_tokens=260, temperatura=0, esquema=esquema, timeout=timeout, prioridad=True)
         else:
             # Permite inyectar generadores simulados en tests (con o sin kwargs de esquema)
             try:
@@ -556,7 +563,7 @@ def validar_y_compilar(propuesta, catalogo, prompt="", equipo=None, perfil=None,
 
 
 def interpretar_y_compilar(prompt, catalogo, equipo=None, perfil=None, usuario_conector=None,
-                           usar_llm=True, generador=None, timeout=90):
+                           usar_llm=True, generador=None, timeout=180):
     """Punto de entrada completo: interpreta (LLM o determinista), valida frenos duros y compila vista previa."""
     texto = (prompt or "").strip()
     if not texto:

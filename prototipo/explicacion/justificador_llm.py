@@ -1,5 +1,5 @@
 """Justificador con LLM real detrás de la interfaz `justificar` (5A). Subprocess o servidor residente."""
-import json, os, re, subprocess, urllib.request
+import json, os, re, subprocess, threading, time, urllib.request
 from prototipo.motor import analisis
 from prototipo.motor.analisis import CLASES_SIN_AMENAZA
 from prototipo.motor import postura as postura_mod
@@ -292,8 +292,50 @@ URL = os.environ.get("LLAMA_URL", "http://127.0.0.1:8080")
 # modelo responde vacio. "system" es ademas donde corresponde una instruccion.
 ROL = os.environ.get("LLAMA_ROL", "system")
 
+
+class _PuertaPrioridadLLM:
+    """Serializa el acceso al servidor LLM local (por defecto -np 1) con prioridad para
+    peticiones interactivas del operador (p. ej. Conectividad por prompt) frente a la cola
+    de alertas en segundo plano."""
+    def __init__(self):
+        self._cond = threading.Condition()
+        self._en_curso = 0
+        self._esperando_alta = 0
+
+    def _capacidad(self):
+        try:
+            return max(1, int(os.environ.get("LLM_SLOTS") or 1))
+        except ValueError:
+            return 1
+
+    def adquirir(self, prioridad=False, timeout=240):
+        plazo = time.monotonic() + max(1, timeout)
+        with self._cond:
+            if prioridad:
+                self._esperando_alta += 1
+            try:
+                while self._en_curso >= self._capacidad() or (not prioridad and self._esperando_alta > 0):
+                    restante = plazo - time.monotonic()
+                    if restante <= 0:
+                        return None
+                    self._cond.wait(timeout=restante)
+                self._en_curso += 1
+                return max(5.0, plazo - time.monotonic())
+            finally:
+                if prioridad:
+                    self._esperando_alta -= 1
+
+    def liberar(self):
+        with self._cond:
+            self._en_curso = max(0, self._en_curso - 1)
+            self._cond.notify_all()
+
+
+_PUERTA_LLM = _PuertaPrioridadLLM()
+
+
 def generador_servidor(prompt, url=URL, n_tokens=260, temperatura=0, esquema=None,
-                       rol=ROL, timeout=240, _abrir=urllib.request.urlopen):
+                       rol=ROL, timeout=240, _abrir=urllib.request.urlopen, prioridad=False):
     """Ejecutor del LLM contra un `llama-server` residente (endpoint compatible OpenAI).
 
     Gana tres cosas sobre el subprocess de `generador_llama`: el servidor **aplica la
@@ -302,6 +344,7 @@ def generador_servidor(prompt, url=URL, n_tokens=260, temperatura=0, esquema=Non
 
     `esquema`: json-schema opcional. Con el, la restriccion se aplica en el muestreo, de
     modo que el modelo **no puede** emitir algo que no lo cumpla (RF-15 por construccion).
+    `prioridad`: True para peticiones interactivas del operador (pasan delante de las alertas).
 
     Devuelve "" ante cualquier fallo -> el llamador degrada a plantilla (RNF-09).
     """
@@ -318,12 +361,19 @@ def generador_servidor(prompt, url=URL, n_tokens=260, temperatura=0, esquema=Non
     peticion = urllib.request.Request(url.rstrip("/") + "/v1/chat/completions",
                                       json.dumps(cuerpo).encode("utf-8"),
                                       {"Content-Type": "application/json"})
+    usar_puerta = _abrir is urllib.request.urlopen
+    restante = _PUERTA_LLM.adquirir(prioridad=prioridad, timeout=timeout) if usar_puerta else timeout
+    if restante is None:
+        return ""
     try:
-        with _abrir(peticion, timeout=timeout) as respuesta:
+        with _abrir(peticion, timeout=restante) as respuesta:
             datos = json.load(respuesta)
         texto = (datos["choices"][0]["message"]["content"] or "").strip()
     except Exception:      # red, HTTP, JSON malformado o respuesta inesperada
         return ""
+    finally:
+        if usar_puerta:
+            _PUERTA_LLM.liberar()
     # Guardia anti-eco: algunos modelos repiten el prompt en vez de responder. Ese eco
     # **supera** la verificacion de anclaje (RNF-02), porque contiene todos los campos de
     # la alerta, y se colaria como justificacion valida. Se trata como fallo -> plantilla.
