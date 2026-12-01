@@ -2178,3 +2178,58 @@ class TestRutasDeInstalacion(unittest.TestCase):
         r = stream.rutas_instalacion({"perfil": "/etc/mdr/perfil.yml", "hallazgos": "/var/lib/mdr/postura.json"},
                                      {"TRIAJE_POLITICA": "/etc/mdr/politica.yml"})
         self.assertEqual(r["politica"], "/etc/mdr/politica.yml")
+
+
+class TestEsperaHumanaNoBloqueaPoolAgente(unittest.TestCase):
+    """Regresión: en --web --agente, las tarjetas esperando al analista (LectorWeb) deben ceder su
+    permiso del pool de hilos para que la ingesta nunca se congele aunque se llenen las aprobaciones."""
+
+    def test_pendientes_en_lector_web_no_detienen_incidentes_nuevos(self):
+        estado = tablero.EstadoTablero()
+        buf = io.StringIO()
+        perfil_auto = {
+            "activos": {"objetivo-vuln": {"ip": "192.168.1.30", "criticidad": "alta", "servicios_prestados": [22]}},
+            "redes_internas": ["192.168.1.0/24"],
+            "ip_gestion": "192.168.1.254",
+            "continuidad": {
+                "impacto_ninguno": "automatica",
+                "impacto_localizado": "automatica_si_confianza",
+                "impacto_alcanza_servicio": "humano_siempre",
+                "umbral_confianza": 0.9,
+                "actores": {"activo_interno": "humano_siempre"},
+            },
+        }
+        # 2 ataques internos (piden humano) seguidos de 1 externo (automático) con pool de tamaño 1:
+        # sin ceder el permiso durante ev.wait(), el 2.º ya congelaría el lazo.
+        lineas = [_linea("192.168.1.10"), _linea("192.168.1.11", seg=1), _linea("203.0.113.77", seg=2)]
+        resumen = stream._resumen_nuevo()
+        mitigar = lambda dec, al, leer, escribir=print, ejecutor=None: {"resultado": "mitigado", "pasos": [], "reversiones": []}
+        import threading, time
+        from unittest import mock
+        with mock.patch.object(stream, "_MAX_HILOS_AGENTE", 1):
+            hilo = threading.Thread(
+                target=stream.ejecutar,
+                args=(lineas, j("hallazgos.json"), perfil_auto, "prueba", CAT, lazo._EjecutorAuto()),
+                kwargs={"justificar_fn": None, "ventana_agrupacion": 0, "salida_traza": buf,
+                        "escribir": lambda *a, **k: None, "mitigar_fn": mitigar,
+                        "lector_incidente": lambda b: tablero.LectorWeb(estado, timeout=5, lineas=b),
+                        "estado_tablero": estado, "resumen": resumen},
+                daemon=True,
+            )
+            hilo.start()
+            # Las 2 internas deben llegar a pendientes Y la 3.ª externa debe terminar sin esperar a ellas.
+            ok_externa = False
+            for _ in range(200):
+                if len(estado.pendientes()) == 2 and resumen["incidentes"] >= 1:
+                    ok_externa = True
+                    break
+                time.sleep(0.02)
+            for p in estado.pendientes():
+                estado.resolver(p["id"], "2", operador="ana")
+            hilo.join(timeout=5)
+            for _ in range(100):
+                if resumen["incidentes"] == 3:
+                    break
+                time.sleep(0.02)
+        self.assertTrue(ok_externa, f"el lazo se bloqueó: pendientes={len(estado.pendientes())}, resumen={resumen}")
+        self.assertEqual(resumen["incidentes"], 3)

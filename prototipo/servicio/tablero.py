@@ -336,6 +336,14 @@ class LectorWeb:
         self.lineas = lineas          # contexto propio de este incidente (agentes concurrentes); None = buffer compartido
         self.ultimo_operador = None
         self._meta = {}
+        self._al_esperar = None
+        self._al_reanudar = None
+
+    def fijar_espera(self, al_esperar, al_reanudar):
+        """Hooks para ceder/retomar un permiso del pool de hilos mientras se espera al analista,
+        de modo que las tarjetas pendientes en Aprobaciones nunca congelen la ingesta."""
+        self._al_esperar = al_esperar
+        self._al_reanudar = al_reanudar
 
     def fijar_contexto(self, decision, alerta, perfil=None):
         """Adjunta metadatos estructurados a las tarjetas bloqueantes (modo --web --agente) para que
@@ -371,11 +379,24 @@ class LectorWeb:
         return "escalada" if "[s/N]" in prompt else "menu"
 
     def __call__(self, prompt=""):
+        with self.estado._lock:
+            llena = len(self.estado._pendientes) >= self.estado._max_pendientes
+        if llena:
+            self.ultimo_operador = None
+            return ""
         meta = dict(self._meta) if self._meta else None
         if meta is not None:
             meta["encolado_en"] = datetime.now(timezone.utc).isoformat()
         pid, ev = self.estado.registrar_pendiente(self._tipo(prompt), prompt, lineas=self.lineas, meta=meta)
-        respondio = ev.wait(self.timeout)
+        cedido = False
+        try:
+            if self._al_esperar is not None:
+                self._al_esperar()
+                cedido = True
+            respondio = ev.wait(self.timeout)
+        finally:
+            if cedido and self._al_reanudar is not None:
+                self._al_reanudar()
         respuesta = self.estado.respuesta_de(pid) if respondio else ""
         self.ultimo_operador = self.estado.operador_de(pid) if respondio else None
         self.estado.quitar(pid)

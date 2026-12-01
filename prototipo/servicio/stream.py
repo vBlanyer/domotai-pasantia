@@ -1085,6 +1085,8 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
             def esc(t, _buf=buf):
                 escribir(t); _buf.append(t)
             lee = lector_incidente(buf)
+            if hasattr(lee, "fijar_espera"):
+                lee.fijar_espera(_pool_agente.release, _pool_agente.acquire)
         try:
             try:
                 d = _procesar_incidente(
