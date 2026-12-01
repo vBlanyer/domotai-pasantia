@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({
   datos: {} as unknown,
   probar: vi.fn(), guardar: vi.fn(), defecto: vi.fn(), leer: vi.fn(), aceptar: vi.fn(),
   inventario: vi.fn(), alta: vi.fn(), paquete: vi.fn(), rotar: vi.fn(), probarEquipo: vi.fn(), generar: vi.fn(),
+  interpretar: vi.fn(),
   sesion: { modo: "identificado", operador: "ana", desde: 0 } as unknown,
 }))
 vi.mock("@/api", async (orig) => ({
@@ -14,7 +15,7 @@ vi.mock("@/api", async (orig) => ({
   probarConexion: h.probar, guardarConexion: h.guardar, guardarUsuarioDefecto: h.defecto,
   leerClaveHost: h.leer, aceptarClaveHost: h.aceptar,
   guardarInventario: h.inventario, darDeAlta: h.alta, getPaquete: h.paquete, rotarClave: h.rotar, probarEquipo: h.probarEquipo,
-  generarClaveConector: h.generar,
+  generarClaveConector: h.generar, interpretarPromptConectividad: h.interpretar,
   sesionActual: () => h.sesion, operadorActual: () => "ana",
 }))
 import { Conectividad } from "./Conectividad"
@@ -43,7 +44,7 @@ const region = () => within(screen.getByRole("region", { name: "Equipo" }))
 
 describe("Conectividad", () => {
   beforeEach(() => {
-    for (const f of [h.probar, h.guardar, h.defecto, h.leer, h.aceptar, h.inventario, h.alta, h.paquete, h.rotar, h.probarEquipo, h.generar]) f.mockReset()
+    for (const f of [h.probar, h.guardar, h.defecto, h.leer, h.aceptar, h.inventario, h.alta, h.paquete, h.rotar, h.probarEquipo, h.generar, h.interpretar]) f.mockReset()
     h.datos = base(); h.sesion = { modo: "identificado", operador: "ana", desde: 0 }
   })
 
@@ -237,5 +238,49 @@ describe("Conectividad", () => {
     expect(h.aceptar).not.toHaveBeenCalled()
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Aceptar la nueva clave" }))
     await waitFor(() => expect(h.aceptar).toHaveBeenCalledWith("db-core", "SHA256:DBNUEVA", true))   // sustituir: explícito
+  })
+
+  it("configurar con prompt: interpreta, enseña comandos de mdr-accion y aplica backend + política", async () => {
+    h.interpretar.mockResolvedValue({
+      status: 200,
+      datos: {
+        propuesta: {
+          backend: "linux_ufw", backend_nombre: "Linux · UFW (Ubuntu)", papel: "servidor",
+          acciones_permitidas: ["OBS_CONEXIONES", "BLOQUEAR_IP", "CERRAR_SERVICIO"],
+          acciones_efectivas: ["OBS_CONEXIONES", "BLOQUEAR_IP", "CERRAR_SERVICIO"],
+          servicios_permitidos: ["nginx"], cuentas_permitidas: [], cuentas_cualquiera: false,
+          automatizacion_equipo: "con_analista", automatizacion_politica: "humano_siempre",
+          puede_aplicar_politica: true, puertos_protegidos: [80, 443],
+          resumen: "Propuesta UFW para servidor web con aprobación humana.",
+        },
+        acciones_vetadas: ["MATAR_CONEXION"],
+        reglas_envoltorio: ["ss -tunap", "ufw insert 1 deny from * to any", "systemctl stop nginx"],
+        init_requerido: false, init_preview: "",
+        advertencias: ["Cuenta protegida omitida: «root» nunca puede bloquearse."],
+        prompt_hash: "sha256:abcdef0123456789",
+        origen: "llm", modelo: "qwen2.5-3b-instruct",
+      },
+    })
+    h.inventario.mockResolvedValue({ status: 200, datos: { equipo: "fw-core", alta: null, politica_aplicada: "humano_siempre" } })
+    h.paquete.mockResolvedValue({ nombre: "alta-fw-core.sh", contenido: "#!/bin/sh\n# Backend: linux_ufw", formato: "script" })
+    render(vista())
+    await screen.findByText("SHA256:CONECTOR")
+    fireEvent.click(region().getByRole("button", { name: "Con prompt" }))
+    const capa = within(screen.getByRole("dialog"))
+    const area = capa.getByLabelText("Describe el equipo y qué se puede o no bloquear")
+    fireEvent.change(area, { target: { value: "Ubuntu UFW, parar nginx, no tocar 80 ni 443, solo analista" } })
+    fireEvent.click(capa.getByRole("button", { name: "Interpretar y proponer" }))
+    await waitFor(() => expect(h.interpretar).toHaveBeenCalledWith("fw-core", "Ubuntu UFW, parar nginx, no tocar 80 ni 443, solo analista", true))
+    expect(await capa.findByText("Propuesta UFW para servidor web con aprobación humana.")).toBeInTheDocument()
+    expect(capa.getByText(/Cuenta protegida omitida/)).toBeInTheDocument()
+    expect(capa.getByText(/ufw insert 1 deny from \* to any/)).toBeInTheDocument()
+    fireEvent.click(capa.getByRole("button", { name: "Aplicar propuesta al formulario" }))
+    expect(capa.getByLabelText("Cortafuegos / backend del equipo")).toHaveValue("linux_ufw")
+    expect(capa.getByLabelText("Servicios que se pueden parar")).toHaveValue("nginx")
+    fireEvent.click(capa.getByRole("button", { name: "Guardar y generar el paquete de corrección" }))
+    await waitFor(() => expect(h.inventario).toHaveBeenCalledWith(expect.objectContaining({
+      nombre: "fw-core", backend: "linux_ufw", servicios: ["nginx"],
+      prompt_hash: "sha256:abcdef0123456789", aplicar_politica: true, automatizacion_equipo: "con_analista",
+    })))
   })
 })

@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react"
+import { Sparkles } from "lucide-react"
 import {
   guardarInventario, getPaquete, leerClaveHost, aceptarClaveHost, darDeAlta, probarConexion,
-  type Conectividad as Datos, type EquipoConectividad, type FormatoPaquete, type PruebaConexion,
+  interpretarPromptConectividad,
+  type Conectividad as Datos, type EquipoConectividad, type FormatoPaquete, type PropuestaPrompt,
+  type PruebaConexion,
 } from "@/api"
 import { useToast } from "@/components/ui/use-toast"
 import { cn } from "@/lib/utils"
@@ -17,6 +20,35 @@ const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/
 const lista = (t: string) => t.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean)
 const campo = "h-8 w-full rounded-[7px] border border-border bg-card px-2.5 text-[13px] outline-none focus:border-ring"
 
+const BACKENDS_DEFECTO = [
+  { id: "linux_iptables", nombre: "Linux · iptables", descripcion: "Cortafuegos clásico con iptables y service.", init_requerido: false },
+  { id: "linux_nftables", nombre: "Linux · nftables", descripcion: "Cortafuegos moderno con sets idempotentes en tabla inet mdr y systemctl.", init_requerido: true },
+  { id: "linux_ufw", nombre: "Linux · UFW (Ubuntu)", descripcion: "Servidores Ubuntu/Debian administrados con UFW y systemctl.", init_requerido: false },
+  { id: "linux_firewalld", nombre: "Linux · firewalld (RHEL/Rocky)", descripcion: "Servidores RHEL, Rocky y AlmaLinux con firewall-cmd y systemctl.", init_requerido: false },
+  { id: "openwrt_nft", nombre: "OpenWrt · nftables (fw4)", descripcion: "Routers y gateways OpenWrt basados en nftables.", init_requerido: true },
+]
+
+const EJEMPLOS_PROMPT = [
+  {
+    etiqueta: "Ubuntu · UFW web",
+    texto: "Servidor web Ubuntu con UFW: permite bloquear IPs atacantes, cortar conexiones y parar nginx; no bloquear puertos 80 ni 443 ni tocar cuentas; siempre con aprobación humana.",
+  },
+  {
+    etiqueta: "Debian · nftables BD",
+    texto: "Servidor de base de datos Debian 12 con nftables: solo permitir observación y bloquear IPs atacantes; nunca parar servicios ni bloquear puerto 5432; solo con analista.",
+  },
+  {
+    etiqueta: "Borde · iptables",
+    texto: "Cortafuegos perimetral con iptables: permite bloquear IPs en tránsito, bloquear destinos C2 y aislar nodos comprometidos; nunca parar servicios.",
+  },
+]
+
+const ETIQUETA_POSTURA: Record<string, string> = {
+  heredar: "Heredar de la zona / política base",
+  con_analista: "Solo con aprobación de analista (humano_siempre)",
+  si_hay_certeza: "Automática si hay certeza (respetando frenos duros)",
+}
+
 function Etiqueta({ id, texto, ayuda, children }: { id: string; texto: string; ayuda?: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1 text-[12.5px]">
@@ -27,8 +59,9 @@ function Etiqueta({ id, texto, ayuda, children }: { id: string; texto: string; a
   )
 }
 
-export function AltaEquipo({ d, equipo, pasoInicial, onCerrar, onCambio }: {
-  d: Datos; equipo?: EquipoConectividad | null; pasoInicial?: Paso; onCerrar: () => void; onCambio: () => void
+export function AltaEquipo({ d, equipo, pasoInicial, abrirPrompt, onCerrar, onCambio }: {
+  d: Datos; equipo?: EquipoConectividad | null; pasoInicial?: Paso; abrirPrompt?: boolean
+  onCerrar: () => void; onCambio: () => void
 }) {
   const toast = useToast()
   // Un equipo del perfil sin huella fijada (p. ej. exportado por el asistente de red): su alta, sin inventario
@@ -37,6 +70,7 @@ export function AltaEquipo({ d, equipo, pasoInicial, onCerrar, onCambio }: {
   const existente = !!equipo && equipo.alta !== "pendiente" && !primeraVez   // solo su papel y reglas
   const nuevo = !equipo || equipo.alta === "pendiente"
   const papeles = d.papeles ?? []
+  const backends = d.backends?.length ? d.backends : BACKENDS_DEFECTO
   const acciones = d.acciones ?? []
   const [paso, setPaso] = useState<Paso>(pasoInicial ?? (existente || primeraVez ? 2 : 1))
   const [nombre, setNombre] = useState(equipo?.nombre ?? "")
@@ -47,6 +81,7 @@ export function AltaEquipo({ d, equipo, pasoInicial, onCerrar, onCambio }: {
   const [depende, setDepende] = useState<string[]>(equipo?.depende_de ?? [])
   const [interfaz, setInterfaz] = useState(equipo?.interfaz ?? "")
   const [papel, setPapel] = useState(equipo?.papel ?? "servidor")
+  const [backend, setBackend] = useState(equipo?.backend ?? "linux_iptables")
   const [elegidas, setElegidas] = useState<Set<string>>(() => new Set(equipo?.acciones ?? papeles.find((p) => p.id === (equipo?.papel ?? "servidor"))?.acciones ?? []))
   const [servicios, setServicios] = useState((equipo?.servicios ?? []).join(", "))
   const [cuentas, setCuentas] = useState((equipo?.cuentas ?? []).join(", "))
@@ -58,6 +93,16 @@ export function AltaEquipo({ d, equipo, pasoInicial, onCerrar, onCambio }: {
   const [prueba, setPrueba] = useState<PruebaConexion | null>(null)
   const [ocupado, setOcupado] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  // Asistente por prompt (lenguaje natural -> propuesta validada)
+  const [verPrompt, setVerPrompt] = useState(!!abrirPrompt)
+  const [textoPrompt, setTextoPrompt] = useState("")
+  const [usarLlm, setUsarLlm] = useState(true)
+  const [interpretando, setInterpretando] = useState(false)
+  const [propuesta, setPropuesta] = useState<PropuestaPrompt | null>(null)
+  const [promptHashAplicado, setPromptHashAplicado] = useState<string | null>(null)
+  const [posturaAplicada, setPosturaAplicada] = useState<string | null>(null)
+  const [aplicarPolitica, setAplicarPolitica] = useState(false)
 
   // el paquete se pide al entrar en el paso 3 o al cambiar de formato (respuesta asíncrona del daemon)
   useEffect(() => {
@@ -75,15 +120,60 @@ export function AltaEquipo({ d, equipo, pasoInicial, onCerrar, onCambio }: {
   const alternar = (id: string) => setElegidas((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const paso1Ok = NOMBRE.test(nombre) && IPV4.test(ip) && !!zona
   const sinLista = (lst: string) => acciones.filter((a) => a.lista === lst && elegidas.has(a.id))
+  const backendInfo = backends.find((b) => b.id === backend)
+
+  async function interpretar() {
+    if (!textoPrompt.trim()) return
+    setInterpretando(true); setError(null)
+    const r = await interpretarPromptConectividad(nombre || null, textoPrompt.trim(), usarLlm)
+    setInterpretando(false)
+    if (r.status !== 200) {
+      setError(String(r.datos.error ?? `HTTP ${r.status}`))
+      return
+    }
+    setPropuesta(r.datos as unknown as PropuestaPrompt)
+  }
+
+  function aplicarPropuesta() {
+    if (!propuesta) return
+    const p = propuesta.propuesta
+    setBackend(p.backend)
+    setPapel(p.papel)
+    setElegidas(new Set(p.acciones_permitidas))
+    setServicios(p.servicios_permitidos.join(", "))
+    setCualquiera(p.cuentas_cualquiera)
+    setCuentas(p.cuentas_cualquiera ? "" : p.cuentas_permitidas.join(", "))
+    setPromptHashAplicado(propuesta.prompt_hash)
+    if (p.puede_aplicar_politica && p.automatizacion_equipo !== "heredar") {
+      setPosturaAplicada(p.automatizacion_equipo)
+      setAplicarPolitica(true)
+    } else {
+      setPosturaAplicada(null)
+      setAplicarPolitica(false)
+    }
+    toast({
+      type: "success",
+      title: "Propuesta aplicada al formulario",
+      description: "Revisa el backend, las acciones y las listas antes de generar el paquete.",
+    })
+  }
 
   async function guardarReglas() {
     setOcupado(true); setError(null)
     const r = await guardarInventario({
-      nombre, papel, acciones: [...elegidas], servicios: lista(servicios), cuentas: cualquiera ? [] : lista(cuentas), cuentas_cualquiera: cualquiera,
+      nombre, papel, backend, acciones: [...elegidas], servicios: lista(servicios),
+      cuentas: cualquiera ? [] : lista(cuentas), cuentas_cualquiera: cualquiera,
+      ...(promptHashAplicado ? { prompt_hash: promptHashAplicado } : {}),
+      ...(aplicarPolitica && posturaAplicada ? { aplicar_politica: true, automatizacion_equipo: posturaAplicada } : {}),
       ...(nuevo ? { ip, zona, funcion, criticidad, depende_de: depende, interfaz: interfaz.trim() || null } : {}),
     })
     setOcupado(false)
     if (r.status !== 200) { setError(String(r.datos.error ?? `HTTP ${r.status}`)); return }
+    if (r.datos.politica_aplicada) {
+      toast({ type: "success", title: `Política actualizada en ${nombre}`, description: `Postura aplicada: ${String(r.datos.politica_aplicada)}` })
+    } else if (r.datos.politica_aviso) {
+      toast({ type: "info", title: "Reglas guardadas (Política sin cambios)", description: String(r.datos.politica_aviso) })
+    }
     onCambio(); setPaquete(null); setPaso(3)
   }
   async function leer() {
@@ -171,7 +261,146 @@ export function AltaEquipo({ d, equipo, pasoInicial, onCerrar, onCambio }: {
 
         {paso === 2 && (
           <>
-            <p className="text-[12.5px] text-muted-foreground">El papel decide qué acciones del catálogo le aplican. Su envoltorio admitirá solo eso, y el motor no le propondrá lo que no admita.</p>
+            {/* Asistente por prompt: traduce intención en lenguaje natural a catálogo cerrado + backend */}
+            <div className="rounded-[10px] border border-primary/30 bg-primary/5 px-3.5 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[13px] font-semibold">
+                  <Sparkles className="size-4 text-primary" aria-hidden />
+                  <span>Asistente por prompt</span>
+                  <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10.5px] font-medium text-primary">catálogo cerrado</span>
+                </div>
+                <button type="button" onClick={() => setVerPrompt((v) => !v)}
+                  className="text-xs font-medium text-primary hover:underline">
+                  {verPrompt ? "Ocultar asistente" : "Describir política con un prompt"}
+                </button>
+              </div>
+              {!verPrompt && (
+                <p className="mt-1 text-[12px] text-muted-foreground">
+                  Escribe en lenguaje natural qué equipo es, su cortafuegos (iptables, nftables, UFW, firewalld, OpenWrt) y qué acciones se pueden o no bloquear.
+                </p>
+              )}
+              {verPrompt && (
+                <div className="mt-2.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
+                    <span className="text-muted-foreground">Ejemplos:</span>
+                    {EJEMPLOS_PROMPT.map((ej) => (
+                      <button key={ej.etiqueta} type="button" onClick={() => setTextoPrompt(ej.texto)}
+                        className="rounded-full border border-border bg-card px-2.5 py-0.5 text-[11.5px] hover:border-primary/50 hover:bg-primary/5">
+                        {ej.etiqueta}
+                      </button>
+                    ))}
+                  </div>
+                  <label htmlFor="al-prompt" className="sr-only">Describe el equipo y qué se puede o no bloquear</label>
+                  <textarea id="al-prompt" rows={3} maxLength={1500} value={textoPrompt}
+                    onChange={(e) => setTextoPrompt(e.target.value)}
+                    placeholder="Ej.: Servidor web Ubuntu con UFW. Permite bloquear IPs atacantes y parar nginx, pero nunca cerrar puertos 80 ni 443 ni bloquear cuentas. Toda contención requiere aprobación humana."
+                    className="w-full rounded-[7px] border border-border bg-card px-2.5 py-2 text-[12.5px] leading-snug outline-none focus:border-ring" />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 text-[12px] text-muted-foreground">
+                      <input type="checkbox" className="size-3.5 accent-primary" checked={usarLlm} onChange={(e) => setUsarLlm(e.target.checked)} />
+                      Usar modelo LLM local (si no responde, pasa al modo determinista)
+                    </label>
+                    <Boton tono="pri" onClick={interpretar} disabled={interpretando || !textoPrompt.trim()}>
+                      <Sparkles className="size-3.5" aria-hidden />
+                      {interpretando ? "Interpretando…" : "Interpretar y proponer"}
+                    </Boton>
+                  </div>
+
+                  {propuesta && (
+                    <div className="space-y-2.5 rounded-lg border border-border bg-card p-3 text-[12.5px]" aria-label="Vista previa de propuesta">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold">Propuesta generada</span>
+                        <span className="rounded bg-primary/12 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+                          {propuesta.propuesta.backend_nombre}
+                        </span>
+                        <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                          {propuesta.origen === "llm" ? `LLM${propuesta.modelo ? ` · ${propuesta.modelo}` : ""}`
+                            : propuesta.origen === "determinista_fallback" ? "Respaldo determinista" : "Determinista"}
+                        </span>
+                      </div>
+                      <p className="text-[12.5px] text-foreground">{propuesta.propuesta.resumen}</p>
+
+                      {propuesta.advertencias.length > 0 && (
+                        <ul role="status" className="space-y-1 rounded-md border border-aviso/35 bg-aviso/10 px-2.5 py-2 text-[11.5px] text-aviso">
+                          {propuesta.advertencias.map((av, i) => <li key={i}>• {av}</li>)}
+                        </ul>
+                      )}
+
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <div className="rounded-md border border-ok/30 bg-ok/5 px-2.5 py-2">
+                          <div className="mb-1 text-[11px] font-semibold text-ok">Permitidas ({propuesta.propuesta.acciones_efectivas.length})</div>
+                          <div className="flex flex-wrap gap-1">
+                            {propuesta.propuesta.acciones_efectivas.map((a) => (
+                              <span key={a} className="rounded bg-ok/15 px-1.5 py-0.5 font-mono text-[10.5px] text-ok">{a}</span>
+                            ))}
+                          </div>
+                        </div>
+                        <div className="rounded-md border border-border bg-muted/40 px-2.5 py-2">
+                          <div className="mb-1 text-[11px] font-semibold text-muted-foreground">Vetadas ({propuesta.acciones_vetadas.length})</div>
+                          <div className="flex flex-wrap gap-1">
+                            {propuesta.acciones_vetadas.map((a) => (
+                              <span key={a} className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground line-through">{a}</span>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11.5px] text-muted-foreground">
+                        <span>Postura: <b className="font-medium text-foreground">{ETIQUETA_POSTURA[propuesta.propuesta.automatizacion_equipo] ?? propuesta.propuesta.automatizacion_equipo}</b></span>
+                        {propuesta.propuesta.puertos_protegidos.length > 0 && (
+                          <span>Puertos protegidos: <b className="font-mono font-medium text-foreground">{propuesta.propuesta.puertos_protegidos.join(", ")}</b></span>
+                        )}
+                      </div>
+
+                      <details className="rounded-md border border-border bg-muted/30 px-2.5 py-1.5">
+                        <summary className="cursor-pointer text-[11.5px] font-medium text-foreground">
+                          Comandos que autorizará <code>mdr-accion</code> ({propuesta.reglas_envoltorio.length} reglas)
+                        </summary>
+                        <pre className="mt-2 max-h-40 overflow-auto rounded bg-[#0d1117] px-3 py-2 font-mono text-[11px] leading-relaxed text-[#c9d4e0]">
+                          {propuesta.reglas_envoltorio.join("\n")}
+                        </pre>
+                        {propuesta.init_requerido && propuesta.init_preview && (
+                          <div className="mt-2">
+                            <div className="text-[11px] font-medium text-muted-foreground">Inicialización idempotente incluida en el paquete de alta:</div>
+                            <pre className="mt-1 max-h-32 overflow-auto rounded bg-[#0d1117] px-3 py-2 font-mono text-[10.5px] leading-relaxed text-[#c9d4e0]">
+                              {propuesta.init_preview}
+                            </pre>
+                          </div>
+                        )}
+                      </details>
+
+                      <div className="flex flex-wrap justify-end gap-2 pt-1">
+                        <Boton onClick={() => setPropuesta(null)}>Descartar</Boton>
+                        <Boton tono="pri" onClick={aplicarPropuesta}>Aplicar propuesta al formulario</Boton>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <p className="text-[12.5px] text-muted-foreground">El papel y el cortafuegos deciden qué acciones del catálogo le aplican y qué comandos incluirá su envoltorio <code>mdr-accion</code>.</p>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Etiqueta id="al-backend" texto="Cortafuegos / backend del equipo"
+                ayuda={backendInfo ? `${backendInfo.descripcion}${backendInfo.init_requerido ? " El paquete inicializa sus sets de forma idempotente." : ""}` : undefined}>
+                <select id="al-backend" className={campo} value={backend} onChange={(e) => setBackend(e.target.value)}>
+                  {backends.map((b) => <option key={b.id} value={b.id}>{b.nombre}</option>)}
+                </select>
+              </Etiqueta>
+              {posturaAplicada && (
+                <div className="flex flex-col justify-center rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-[12px]">
+                  <label className="flex items-start gap-2">
+                    <input type="checkbox" className="mt-0.5 size-4 accent-primary" checked={aplicarPolitica} onChange={(e) => setAplicarPolitica(e.target.checked)} />
+                    <span>
+                      <b className="font-medium">Aplicar también en Políticas</b>
+                      <span className="block text-[11.5px] text-muted-foreground">{ETIQUETA_POSTURA[posturaAplicada]}</span>
+                    </span>
+                  </label>
+                </div>
+              )}
+            </div>
+
             <div className="grid gap-2.5 sm:grid-cols-3" role="radiogroup" aria-label="Papel del equipo">
               {papeles.map((p) => (
                 <button key={p.id} type="button" role="radio" aria-checked={papel === p.id} onClick={() => elegirPapel(p.id)}

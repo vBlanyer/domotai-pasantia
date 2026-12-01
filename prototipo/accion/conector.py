@@ -1,7 +1,7 @@
 """El conector: traduce la orden a un comando del catálogo y lo ejecuta por el ejecutor inyectado."""
 import ipaddress, json, os, re, sys
 
-from prototipo.accion import fallos
+from prototipo.accion import backends, fallos
 
 _SEGURO = re.compile(r'^[A-Za-z0-9._:-]+\Z')   # IPs, puertos, nombres de servicio: sin metacaracteres de shell
 
@@ -31,8 +31,9 @@ def ip_valida(ip):
     except ValueError:
         return False
 
-def render_comando(catalogo, accion_id, params):
-    return catalogo[accion_id]["comando"].format(**params)
+def render_comando(catalogo, accion_id, params, backend=None):
+    cat = backends.catalogo_para_backend(catalogo, backend) if backend else catalogo
+    return cat[accion_id]["comando"].format(**params)
 
 
 def objetivo_presente(salida, params):
@@ -75,7 +76,8 @@ def ahora_iso():
     return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds")
 
 def ejecutar_orden(orden, catalogo, ejecutor, timestamp):
-    acc = catalogo[orden["accion_id"]]
+    cat = backends.catalogo_para_backend(catalogo, orden.get("backend")) if orden.get("backend") else catalogo
+    acc = cat[orden["accion_id"]]
     if not ip_valida(orden.get("nodo_ip")):
         return _resultado(orden, None, -1, "nodo_ip rechazado: no es una IP valida", False, False, timestamp)
     if not _params_seguros(orden.get("params", {})):
@@ -97,7 +99,7 @@ def ejecutar_orden(orden, catalogo, ejecutor, timestamp):
         if rapido and fallos.no_entro(rc_v, out_v):
             return {**_resultado(orden, None, rc_v, out_v, False, False, timestamp), "sin_entrar": True}
     # 2. Ejecutar y volver a verificar para confirmar el efecto.
-    cmd = render_comando(catalogo, orden["accion_id"], orden["params"])
+    cmd = render_comando(cat, orden["accion_id"], orden["params"])
     rc, out = ejecutor(orden["nodo_ip"], cmd)
     if rapido and fallos.no_entro(rc, out):
         return {**_resultado(orden, cmd, rc, out, False, False, timestamp), "sin_entrar": True}

@@ -28,7 +28,7 @@ pendiente.
 """
 import json, re
 from prototipo.motor import actores, impacto, politica, servicios
-from prototipo.accion import conector, fallos
+from prototipo.accion import backends, conector, fallos
 from prototipo.explicacion import rag
 from prototipo.motor import perfil as perfilm
 
@@ -54,6 +54,9 @@ def resolver_topologia(perfil, hallazgos=None):
         cascada = impacto.afectados_en_cascada(nombre, perfil)
         if cascada:
             enriquecido["afecta_en_cascada"] = cascada
+        b = backends.backend_de(perfil, nombre)
+        if b != backends.BACKEND_DEFECTO:
+            enriquecido["backend"] = b
         topo[nombre] = enriquecido
     topo["ip_gestion"] = perfil.get("ip_gestion")
     return topo
@@ -210,7 +213,8 @@ def herramienta_verificar_mitigacion(topo, catalogo, ejecutor, dispositivo, ip):
     # invocar esta herramienta por su cuenta con un origen_ip hostil.
     if not conector.ip_valida(nodo.get("ip")) or not conector._params_seguros({"ip": ip}):
         return "activo"
-    cmd = catalogo[accion_id]["verificacion"].format(ip=ip)
+    cat = backends.catalogo_para_backend(catalogo, nodo.get("backend")) if nodo.get("backend") else catalogo
+    cmd = cat[accion_id]["verificacion"].format(ip=ip)
     rc, _ = ejecutor(nodo.get("ip"), cmd)
     return "bloqueado" if rc == 0 else "activo"
 
@@ -283,9 +287,11 @@ def herramienta_ejecutar_comando(topo, catalogo, ejecutor, dispositivo, accion, 
                 f"deja de llegar a nada a través de {dispositivo}"
             texto = f"{propio} sigue en marcha, pero {sus}"
             consecuencia = f"{consecuencia} · {texto}" if consecuencia else texto
-    comando = catalogo[accion_id]["comando"].format(ip=ip)
+    backend = nodo.get("backend") or (backends.backend_de(perfil, dispositivo) if perfil else backends.BACKEND_DEFECTO)
+    cat = backends.catalogo_para_backend(catalogo, backend) if backend != backends.BACKEND_DEFECTO else catalogo
+    comando = cat[accion_id]["comando"].format(ip=ip)
     ok, motivo_invalido = validar_comando(comando, ip_gestion)
-    reversion_cmd = catalogo[accion_id].get("reversion_cmd", "").format(ip=ip)
+    reversion_cmd = cat[accion_id].get("reversion_cmd", "").format(ip=ip)
     if not ok:
         return (f"Error: {motivo_invalido}",
                 {"accion_id": accion_id, "vetado": True, "reversion_cmd": reversion_cmd})
@@ -295,7 +301,8 @@ def herramienta_ejecutar_comando(topo, catalogo, ejecutor, dispositivo, accion, 
         return (f"Cancelado por el humano: {accion_id} en {dispositivo}",
                 {"accion_id": accion_id, "cancelado": True, "reversion_cmd": reversion_cmd})
     orden = {"decision_id": decision_id, "accion_id": accion_id, "nodo_objetivo": dispositivo,
-             "nodo_ip": nodo.get("ip"), "params": {"ip": ip}, "impacto": catalogo[accion_id]["impacto"]}
+             "nodo_ip": nodo.get("ip"), "params": {"ip": ip}, "impacto": cat[accion_id]["impacto"],
+             **({"backend": backend} if backend != backends.BACKEND_DEFECTO else {})}
     res = conector.ejecutar_orden(orden, catalogo, ejecutor, timestamp)
     if res.get("exito"):
         return (f"OK: {accion_id} aplicada en {dispositivo} (rc={res.get('codigo_salida')})",

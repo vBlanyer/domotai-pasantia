@@ -15,7 +15,7 @@ import tempfile
 
 import yaml
 
-from prototipo.accion import catalogo as catalogom
+from prototipo.accion import backends, catalogo as catalogom
 
 _NOMBRE = re.compile(r"^[a-z0-9][a-z0-9-]{1,30}\Z")
 _INTERFAZ = re.compile(r"^[a-z][a-z0-9._-]{0,14}\Z")
@@ -68,10 +68,11 @@ def _lista(v, que):
 
 
 def validar_reglas(catalogo, datos):
-    """Papel, acciones y listas de un equipo, validados contra el catálogo cerrado."""
+    """Papel, backend, acciones y listas de un equipo, validados contra el catálogo cerrado."""
     papel = datos.get("papel")
     if papel not in catalogom.PAPELES:
         raise ValueError("papel desconocido")
+    backend = backends.normalizar_backend(datos.get("backend"))
     acciones = datos.get("acciones")
     acciones = list(catalogom.PAPELES[papel]["acciones"]) if acciones is None else acciones
     if not isinstance(acciones, list) or any(a not in catalogo for a in acciones):
@@ -81,8 +82,8 @@ def validar_reglas(catalogo, datos):
     if set(cuentas) & _CUENTAS_PROHIBIDAS:
         raise ValueError("cuentas: no se admiten cuentas del sistema ni la del conector")
     cualquiera = datos.get("cuentas_cualquiera") is True
-    return {"papel": papel, "acciones": [a for a in catalogo if a in set(acciones)], "servicios": servicios,
-            "cuentas": [] if cualquiera else cuentas, "cuentas_cualquiera": cualquiera}
+    return {"papel": papel, "backend": backend, "acciones": [a for a in catalogo if a in set(acciones)],
+            "servicios": servicios, "cuentas": [] if cualquiera else cuentas, "cuentas_cualquiera": cualquiera}
 
 
 def _nombres_e_ips(perfil, inventario):
@@ -189,6 +190,7 @@ def fusionar(perfil, inventario):
     - el papel de cada equipo va a `papeles_equipo` (lo lee el filtro del motor). Un pendiente no entra."""
     out = copy.deepcopy(perfil or {})
     papeles = dict(out.get("papeles_equipo") or {})
+    backends_eq = dict(out.get("backends_equipo") or {})
     for n, e in sorted((inventario or {}).get("equipos", {}).items()):
         if e.get("nuevo"):
             if e.get("estado") != "activo":
@@ -209,12 +211,23 @@ def fusionar(perfil, inventario):
             vt = next((topo[m] for m in miembros if m != n and isinstance(topo.get(m), dict) and topo[m].get("gateway")), None)
             if vt:
                 out.setdefault("topologia", {})[n] = {"rol": "host_victima", "ip": e["ip"], "gateway": vt["gateway"]}
+        b = None
+        if e.get("backend"):
+            try:
+                b = backends.normalizar_backend(e.get("backend"))
+            except ValueError:
+                b = backends.BACKEND_DEFECTO
+            if b != backends.BACKEND_DEFECTO:
+                backends_eq[n] = b
         if e.get("papel") in catalogom.PAPELES:
             cualquiera = e.get("cuentas_cualquiera") is True
             papeles[n] = {"papel": e["papel"],
                           "acciones": catalogom.acciones_efectivas(e.get("acciones") or [], e.get("servicios"), e.get("cuentas"), cualquiera),
                           "servicios": list(e.get("servicios") or []), "cuentas": list(e.get("cuentas") or []),
-                          "cuentas_cualquiera": cualquiera}
+                          "cuentas_cualquiera": cualquiera,
+                          **({"backend": b} if b and b != backends.BACKEND_DEFECTO else {})}
     if papeles:
         out["papeles_equipo"] = papeles
+    if backends_eq:
+        out["backends_equipo"] = backends_eq
     return out

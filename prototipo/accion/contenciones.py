@@ -44,8 +44,9 @@ def comprobar_vigente(orden, catalogo, ejecutor):
     equipo, alguien que vació el cortafuegos); None si no se pudo saber (sin conexión, permisos, una
     acción sin estado que comprobar). Con None el llamador sigue como estaba: no se da por perdida una
     contención que ni se pudo mirar."""
-    from prototipo.accion import conector, fallos
-    acc = catalogo.get((orden or {}).get("accion_id"), {})
+    from prototipo.accion import backends, conector, fallos
+    cat = backends.catalogo_para_backend(catalogo, (orden or {}).get("backend")) if (orden or {}).get("backend") else catalogo
+    acc = cat.get((orden or {}).get("accion_id"), {})
     if acc.get("reversion") not in _REVERSIBLES or not acc.get("verificacion"):
         return None, None, ""
     params = orden.get("params") or {}
@@ -87,8 +88,10 @@ def activas(registros, catalogo):
         orden, via_escalada = orden_efectiva(reg)
         if not orden:
             continue
+        from prototipo.accion import backends
         accion_id = orden.get("accion_id")
-        acc = catalogo.get(accion_id, {})
+        cat = backends.catalogo_para_backend(catalogo, orden.get("backend")) if orden.get("backend") else catalogo
+        acc = cat.get(accion_id, {})
         if acc.get("reversion") not in _REVERSIBLES or not acc.get("reversion_cmd"):
             continue                                  # transitoria / sin reversión: no deja estado que listar
         # El objetivo depende de la acción: IP (BLOQUEAR_IP), cuenta (FORZAR_CAMBIO_PASS) o servicio/

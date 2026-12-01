@@ -21,11 +21,12 @@ import threading
 import time
 from datetime import datetime, timezone
 
-from prototipo.accion import catalogo as catalogom, conectividad as cx, conector, fallos
+from prototipo.accion import backends, catalogo as catalogom, conectividad as cx, conector, fallos
 from prototipo.servicio import inventario_store as inv, politica_store
 
 _MODOS_EDITABLES = ("clave", "directo")
 FRENO_S = 10
+FRENO_PROMPT_S = 2
 _lock = threading.Lock()
 
 
@@ -101,7 +102,8 @@ def _equipos(srv):
 
 
 def _reglas_vista(i):
-    return {"papel": i.get("papel"), "acciones": i.get("acciones"), "servicios": i.get("servicios") or [],
+    return {"papel": i.get("papel"), "backend": i.get("backend") or backends.BACKEND_DEFECTO,
+            "acciones": i.get("acciones"), "servicios": i.get("servicios") or [],
             "cuentas": i.get("cuentas") or [], "cuentas_cualquiera": i.get("cuentas_cualquiera") is True}
 
 
@@ -182,22 +184,31 @@ def _catalogo(srv):
 
 
 def _esperadas(srv, e):
-    """Reglas del sudoers que el equipo debería tener según su papel (sin papel: el catálogo entero)."""
+    """Reglas del sudoers que el equipo debería tener según su papel y backend."""
     cat = _catalogo(srv)
     if not cat:
         return None
+    backend = e.get("backend") or backends.BACKEND_DEFECTO
     if e.get("papel"):
         return catalogom.reglas_de_equipo(cat, e.get("acciones") or [], e.get("servicios"), e.get("cuentas"),
-                                          e.get("cuentas_cualquiera") is True)
-    return catalogom.reglas_de_equipo(cat, None)
+                                          e.get("cuentas_cualquiera") is True, backend=backend)
+    return catalogom.reglas_de_equipo(cat, None, backend=backend)
 
 
 def _permitido(esperadas):
-    """Un comando del catálogo SIN comodines para la prueba (iptables -L -n si el equipo lo admite)."""
+    """Un comando del catálogo SIN comodines para la prueba (adaptado al backend del equipo)."""
     if not esperadas:
         return None
-    if ("iptables", "-L -n") in esperadas:
-        return "iptables -L -n"
+    preferidos = (
+        ("iptables", "-L -n"),
+        ("nft", "list set inet mdr bloqueados_in"),
+        ("ufw", "status"),
+        ("firewall-cmd", "--list-ports"),
+        ("ss", "-tunap"),
+    )
+    for par in preferidos:
+        if par in esperadas:
+            return f"{par[0]} {par[1]}".strip()
     sin = next(((b, a) for b, a in esperadas if "*" not in a), None)
     return f"{sin[0]} {sin[1]}".strip() if sin else None
 
@@ -260,10 +271,13 @@ def contexto_equipo(srv, ip, accion_id=None):
            "prueba_en": prueba.get("en") if vigente else None}
     cat = _catalogo(srv)
     if vigente and accion_id in cat:
+        eq = next((x for x in _equipos(srv) if x.get("ip") == ip), None)
+        b = (eq or {}).get("backend") or backends.BACKEND_DEFECTO
+        cat_b = backends.catalogo_para_backend(cat, b)
         faltan = set((prueba.get("reglas") or {}).get("faltan") or [])
         texto = lambda r: f"{r[0]} {r[1]}".strip()
-        falta = next((texto(cx._norm(b, a)) for b, a in catalogom.reglas({accion_id: cat[accion_id]})
-                      if texto(cx._norm(b, a)) in faltan), None)
+        falta = next((texto(cx._norm(b_bin, a)) for b_bin, a in catalogom.reglas({accion_id: cat_b[accion_id]})
+                      if texto(cx._norm(b_bin, a)) in faltan), None)
         if falta:
             ctx["regla_falta"] = falta
     return ctx
@@ -308,6 +322,7 @@ def resumen(srv, operador):
             "ruta_clave": conector.SSH_CLAVE, "known_hosts": conector.SSH_KNOWN_HOSTS,
             "clave": clave, "equipos": equipos, "cambios": _cambios(srv),
             "papeles": [{"id": k, **v} for k, v in catalogom.PAPELES.items()],
+            "backends": backends.listar_backends(),
             "acciones": [{"id": k, "comando": (v.get("comando") or "").split(";")[0].strip(), "nunca_automatica": bool(v.get("nunca_automatica")),
                           "lista": (catalogom.ACCION_CON_LISTA.get(k) or (None, None))[1]} for k, v in cat.items()],
             "zonas": inv.zonas(perfil), "activos": sorted((perfil.get("activos") or {}).keys()),
@@ -367,13 +382,13 @@ def _probar(srv, modo, e, usuario, puerto, operador=None):
     return r
 
 
-def _frenar(srv, que, ip):
+def _frenar(srv, que, ip, ventana=FRENO_S):
     """Segundos que faltan para poder repetir `que` sobre `ip` (0 = adelante, y se anota)."""
     ahora = time.monotonic()
     with _lock:
         antes = srv.conectividad_ultimo.get((que, ip))
-        if antes is not None and ahora - antes < FRENO_S:
-            return max(1, int(FRENO_S - (ahora - antes) + 0.999))
+        if antes is not None and ahora - antes < ventana:
+            return max(1, int(ventana - (ahora - antes) + 0.999))
         srv.conectividad_ultimo[(que, ip)] = ahora
     return 0
 
@@ -429,6 +444,8 @@ def post(srv, ruta, cuerpo, operador):
                      "coincide": bool(presentada and presentada in {h for _, h in claves})}
     if ruta == "/api/conectividad/inventario":
         return _post_inventario(srv, cuerpo, operador)
+    if ruta == "/api/conectividad/interpretar-prompt":
+        return _post_interpretar_prompt(srv, cuerpo, operador)
     if ruta == "/api/conectividad/inventario/quitar":
         return _post_quitar(srv, cuerpo, operador)
     if ruta == "/api/conectividad/alta":
@@ -543,14 +560,92 @@ def _olvidar_prueba(srv, ip):
             pass
 
 
+def _post_interpretar_prompt(srv, cuerpo, operador):
+    """POST /api/conectividad/interpretar-prompt: traduce lenguaje natural a propuesta cerrada
+    de papel, backend, acciones y postura (sin escribir nada hasta que el operador confirme)."""
+    from prototipo.explicacion import traductor_politica as tp
+    prompt = cuerpo.get("prompt")
+    if not isinstance(prompt, str) or not prompt.strip():
+        return 400, {"error": "describe qué equipo es y qué acciones se pueden o no bloquear"}
+    if len(prompt.strip()) > tp.MAX_PROMPT:
+        return 400, {"error": f"la descripción supera el límite de {tp.MAX_PROMPT} caracteres"}
+    nombre_eq = cuerpo.get("equipo")
+    e = _equipo(srv, nombre_eq) if nombre_eq else None
+    if e and e["protegido"]:
+        return 400, {"error": "equipo protegido (canal de gestión del MDR): no se configura desde aquí"}
+    clave_freno = f"{operador}:{nombre_eq or '*'}"
+    espera = _frenar(srv, "prompt", clave_freno, ventana=FRENO_PROMPT_S)
+    if espera:
+        return 429, {"error": f"espera {espera} s antes de volver a interpretar un prompt", "reintentar_en": espera}
+    cat = _catalogo(srv)
+    if not cat:
+        return 503, {"error": "catálogo de acciones no disponible"}
+    ajustes = cx.cargar(srv.ruta_conectividad) if srv.ruta_conectividad else {"usuario_defecto": None, "equipos": {}}
+    usuario_eq = ((ajustes["equipos"].get(e["ip"]) or {}).get("usuario") if e else None) or ajustes.get("usuario_defecto") or conector.SSH_USUARIO
+    equipo_ctx = dict(e) if e else ({"nombre": str(nombre_eq).strip()} if isinstance(nombre_eq, str) and nombre_eq.strip() else None)
+    usar_llm = cuerpo.get("usar_llm", True) is not False
+    gen = getattr(srv, "conectividad_traductor_llm", None)
+    try:
+        res = tp.interpretar_y_compilar(
+            prompt, cat, equipo=equipo_ctx, perfil=srv._perfil_base, usuario_conector=usuario_eq,
+            usar_llm=usar_llm, generador=gen,
+        )
+    except ValueError as ex:
+        return 400, {"error": str(ex)}
+    prop = res["propuesta"]
+    _auditar(srv, operador, "prompt_interpretado", (equipo_ctx or {}).get("nombre") or "(nuevo)", None, {
+        "origen": res["origen"], "modelo": res.get("modelo"), "backend": prop["backend"],
+        "papel": prop["papel"], "acciones": len(prop["acciones_efectivas"]), "prompt_hash": res["prompt_hash"],
+    })
+    return 200, res
+
+
+def _aplicar_politica_equipo(srv, nombre, postura, operador):
+    """Aplica opcionalmente el override de automatización del equipo en Políticas respetando la
+    precedencia de politica.yml (solo endurece, nunca afloja). Devuelve (valor_aplicado, aviso)."""
+    from prototipo.motor import perfil as perfilm
+    mapa = {"con_analista": "humano_siempre", "si_hay_certeza": "automatica_si_confianza"}
+    valor = mapa.get(postura)
+    if not valor:
+        return None, None
+    ruta_ov = getattr(srv, "ruta_overlay", None)
+    if not ruta_ov:
+        return None, "la edición de Políticas no está habilitada en este arranque"
+    base = srv._perfil_base
+    if nombre not in (base.get("activos") or {}):
+        return None, "el equipo aún está pendiente: aplica su postura en Políticas tras completar el alta"
+    if perfilm.cambio_afloja(base, "overrides_por_activo", nombre, valor):
+        return None, "la política base ya exige analista en este equipo: la consola solo puede endurecer, no aflojar"
+    lock = getattr(srv, "_politica_lock", None) or threading.Lock()
+    with lock:
+        ov_ant = politica_store.cargar_overlay(ruta_ov)
+        ov_nuevo = politica_store.aplicar_cambio(ov_ant, "activo", nombre, valor)
+        candidato = perfilm.fusionar_politicas(base, ov_nuevo)
+        nuevos = [a for a in perfilm.validar(candidato) if a not in perfilm.validar(base)]
+        if nuevos:
+            return None, f"cambio de política descartado por validación ({nuevos[0]})"
+        antes = ((ov_ant.get("overrides_por_activo") or {}).get(nombre) or {}).get("automatizacion")
+        politica_store.guardar_overlay(ruta_ov, ov_nuevo)
+        srv.perfil = candidato
+        if getattr(srv, "ruta_auditoria", None):
+            politica_store.registrar_auditoria(srv.ruta_auditoria, operador, "activo", nombre, antes, valor)
+    _auditar(srv, operador, "politica_equipo", nombre, antes, valor)
+    return valor, None
+
+
 def _post_inventario(srv, cuerpo, operador):
-    """Alta de un equipo nuevo (queda PENDIENTE) o cambio del papel y las reglas de uno existente."""
+    """Alta de un equipo nuevo (queda PENDIENTE) o cambio del papel, backend y reglas de uno existente."""
     nombre = cuerpo.get("nombre")
     cat = _catalogo(srv)
     try:
         reglas = inv.validar_reglas(cat, cuerpo)
     except ValueError as ex:
         return 400, {"error": str(ex)}
+    prompt_hash = cuerpo.get("prompt_hash")
+    if isinstance(prompt_hash, str) and prompt_hash.startswith("sha256:") and len(prompt_hash) <= 32:
+        prompt_hash_ok = prompt_hash
+    else:
+        prompt_hash_ok = None
     with _lock:
         inventario = _inventario(srv)
         previo = inventario["equipos"].get(nombre)
@@ -568,13 +663,22 @@ def _post_inventario(srv, cuerpo, operador):
             except ValueError as ex:
                 return 400, {"error": str(ex)}
             nuevo = {**datos, **reglas, "nuevo": True, "estado": "pendiente"}
-        nuevo = {**nuevo, "actualizado_por": operador, "actualizado_en": _ahora()}
+        nuevo = {**nuevo, "actualizado_por": operador, "actualizado_en": _ahora(),
+                 **({"prompt_hash": prompt_hash_ok} if prompt_hash_ok else {})}
         inventario["equipos"][nombre] = nuevo
         inv.guardar(srv.ruta_inventario, inventario)
         _auditar(srv, operador, "inventario", nombre, previo, nuevo)
         _olvidar_prueba(srv, (existente or {}).get("ip") or nuevo.get("ip"))
     _reaplicar_perfil(srv)
-    return 200, {"equipo": nombre, "alta": "pendiente" if nuevo.get("nuevo") and nuevo.get("estado") != "activo" else None}
+    pol_aplicada, pol_aviso = (None, None)
+    if cuerpo.get("aplicar_politica") is True and cuerpo.get("automatizacion_equipo"):
+        pol_aplicada, pol_aviso = _aplicar_politica_equipo(srv, nombre, cuerpo.get("automatizacion_equipo"), operador)
+    resp = {"equipo": nombre, "alta": "pendiente" if nuevo.get("nuevo") and nuevo.get("estado") != "activo" else None}
+    if pol_aplicada:
+        resp["politica_aplicada"] = pol_aplicada
+    if pol_aviso:
+        resp["politica_aviso"] = pol_aviso
+    return 200, resp
 
 
 def _post_quitar(srv, cuerpo, operador):
@@ -637,13 +741,17 @@ def paquete(srv, equipo, formato, operador):
     ajustes = cx.cargar(srv.ruta_conectividad) if srv.ruta_conectividad else {"usuario_defecto": None, "equipos": {}}
     usuario = (ajustes["equipos"].get(e["ip"]) or {}).get("usuario") or ajustes.get("usuario_defecto") or conector.SSH_USUARIO
     cat = _catalogo(srv)
+    backend = e.get("backend") or backends.BACKEND_DEFECTO
     reglas = catalogom.reglas_de_equipo(cat, e.get("acciones") if e.get("papel") else None, e.get("servicios"), e.get("cuentas"),
-                                        e.get("cuentas_cualquiera") is True)
+                                        e.get("cuentas_cualquiera") is True, backend=backend)
     generado = datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC") + (f" por {operador}" if operador else "")
     try:
         env = catalogom.envoltorio_de_equipo(cat, e.get("acciones") if e.get("papel") else None, e.get("servicios"),
-                                             e.get("cuentas"), e.get("cuentas_cualquiera") is True, usuario=usuario)
-        nombre, contenido = cx.paquete(formato, e, usuario, pub if rc == 0 else "", reglas, generado, envoltorio=env)
+                                             e.get("cuentas"), e.get("cuentas_cualquiera") is True, usuario=usuario,
+                                             backend=backend)
+        init_sh = backends.init_script(backend, (srv.perfil or {}).get("ip_gestion"))
+        nombre, contenido = cx.paquete(formato, e, usuario, pub if rc == 0 else "", reglas, generado, envoltorio=env,
+                                       init_sh=init_sh)
     except ValueError as ex:
         return 400, {"error": str(ex)}
     return 200, {"nombre": nombre, "contenido": contenido, "formato": formato}

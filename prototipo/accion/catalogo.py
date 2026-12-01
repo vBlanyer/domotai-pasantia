@@ -2,6 +2,8 @@
 import re
 import yaml
 
+from prototipo.accion import backends
+
 def cargar_catalogo(ruta):
     with open(ruta, encoding="utf-8") as f:
         return yaml.safe_load(f)
@@ -19,12 +21,16 @@ def impacto_de(catalogo, accion_id):
 # un comodin no puede absorber argumentos que no esten en la plantilla.
 
 _PLANTILLA = re.compile(r"\{[a-z_]+\}")
+_PUERTO_TCP = re.compile(r"^\{puerto\}/tcp\Z")
 _BINARIO = re.compile(r"^[a-z][a-z0-9_-]*$")
 # Valores de allowlist del sudoers: nombres de servicio/cuenta limpios. Rechaza `*` (reabriría el
 # comodín), espacios y metacaracteres (sudoers roto) — misma disciplina que conector._SEGURO.
 # Empieza por letra o número: un valor que empezara por «-» sería una opción del binario
 # (`passwd -l -d`, `service --status-all stop`).
 _VALOR_SEGURO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+
+def _desescapar(token):
+    return token.replace("{{", "{").replace("}}", "}")
 
 def _tramos(plantilla):
     """Los comandos de una plantilla: cada tramo de ';' y solo el primer tramo de una tuberia
@@ -33,7 +39,7 @@ def _tramos(plantilla):
     for tramo in (plantilla or "").split(";"):
         partes = tramo.split("|", 1)[0].split()
         if partes and _BINARIO.match(partes[0]):
-            salida.append((partes[0], " ".join(_PLANTILLA.sub("*", p) for p in partes[1:])))
+            salida.append((partes[0], " ".join(_desescapar(_PLANTILLA.sub("*", p)) for p in partes[1:])))
     return salida
 
 def comandos_privilegiados(catalogo):
@@ -108,15 +114,17 @@ def reglas(catalogo, allowlist=None):
     return out
 
 
-def reglas_de_equipo(catalogo, acciones=None, servicios=(), cuentas=(), cuentas_cualquiera=False):
-    """Reglas del sudoers de un equipo según su papel. `acciones=None` = equipo sin papel declarado:
-    el catálogo entero (el comportamiento heredado del laboratorio). Con `cuentas_cualquiera` el
-    sudoers de `passwd` conserva el comodín (como el aprovisionamiento clásico): la frontera «salvo las
-    cuentas del sistema» la pone el filtro del motor, no sudo."""
+def reglas_de_equipo(catalogo, acciones=None, servicios=(), cuentas=(), cuentas_cualquiera=False,
+                     backend=backends.BACKEND_DEFECTO):
+    """Reglas del sudoers de un equipo según su papel y backend. `acciones=None` = equipo sin papel declarado:
+    el catálogo entero adaptado a `backend`. Con `cuentas_cualquiera` el sudoers de `passwd` conserva el
+    comodín: la frontera «salvo las cuentas del sistema» la pone el filtro del motor, no sudo."""
+    cat = backends.catalogo_para_backend(catalogo, backend)
     if acciones is None:
-        return reglas(catalogo)
-    sub = {k: v for k, v in catalogo.items() if k in set(acciones_efectivas(acciones, servicios, cuentas, cuentas_cualquiera))}
-    return reglas(sub, {"service": list(servicios or []), "passwd": [] if cuentas_cualquiera else list(cuentas or [])})
+        return reglas(cat)
+    sub = {k: v for k, v in cat.items() if k in set(acciones_efectivas(acciones, servicios, cuentas, cuentas_cualquiera))}
+    svc_bin = backends.servicio_bin_de(backend)
+    return reglas(sub, {svc_bin: list(servicios or []), "passwd": [] if cuentas_cualquiera else list(cuentas or [])})
 
 
 # ------------------------------------------------------------- envoltorio mdr-accion --
@@ -135,6 +143,7 @@ _casa() { _una_linea "$1" && printf '%s' "$1" | grep -Eqx -- "$2"; }
 _OCT='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
 es_ip() { _casa "$1" "($_OCT\.){3}$_OCT"; }
 es_puerto() { _casa "$1" '[0-9]{1,5}' && [ "$1" -ge 1 ] && [ "$1" -le 65535 ]; }
+es_puerto_tcp() { case "$1" in */tcp) es_puerto "${1%/tcp}" ;; *) return 1 ;; esac; }
 es_iface() { _casa "$1" '[A-Za-z0-9][A-Za-z0-9._-]{0,14}'; }
 es_rate() { _casa "$1" '[0-9]{1,9}(bit|kbit|mbit|gbit)'; }
 es_nombre() { _casa "$1" '[A-Za-z0-9][A-Za-z0-9._-]{0,62}'; }
@@ -147,6 +156,14 @@ def _cuentas_del_sistema():
     return CUENTAS_DEL_SISTEMA
 
 
+def _token_tipado(p):
+    if _PLANTILLA.fullmatch(p):
+        return (_TIPO_PARAMETRO.get(p[1:-1], "nombre"),)
+    if _PUERTO_TCP.fullmatch(p):
+        return ("puerto_tcp",)
+    return _desescapar(p)
+
+
 def _plantillas_tipadas(catalogo, allowlist=None):
     """[(binario, [token])] en el mismo orden que `reglas`: cada token es un literal o («tipo»,) para un
     parámetro. Con allowlist, el único parámetro de ese binario pasa a ser cada valor permitido (literal)."""
@@ -157,9 +174,8 @@ def _plantillas_tipadas(catalogo, allowlist=None):
             for tramo in (accion.get(campo) or "").split(";"):
                 partes = tramo.split("|", 1)[0].split()
                 if partes and _BINARIO.match(partes[0]):
-                    clave = (partes[0], " ".join(_PLANTILLA.sub("*", p) for p in partes[1:]))
-                    crudas.setdefault(clave, [(_TIPO_PARAMETRO.get(p[1:-1], "nombre"),) if _PLANTILLA.fullmatch(p) else p
-                                              for p in partes[1:]])
+                    clave = (partes[0], " ".join(_desescapar(_PLANTILLA.sub("*", p)) for p in partes[1:]))
+                    crudas.setdefault(clave, [_token_tipado(p) for p in partes[1:]])
     out = []
     for binario, args in reglas(catalogo, allowlist):
         tokens = crudas.get((binario, args))
@@ -201,7 +217,7 @@ def envoltorio(catalogo, allowlist=None, path=PATH_SEGURO, usuario=None):
         "FIN_REGLAS",
         "exit 0",
         "fi",
-        "if " + " || ".join(nombres) + "; then",
+        "if " + (" || ".join(nombres) if nombres else "false") + "; then",
         '  exec "$@"',
         "fi",
         'echo "mdr-accion: orden fuera del catálogo; no se ejecuta" >&2',
@@ -211,12 +227,14 @@ def envoltorio(catalogo, allowlist=None, path=PATH_SEGURO, usuario=None):
 
 
 def envoltorio_de_equipo(catalogo, acciones=None, servicios=(), cuentas=(), cuentas_cualquiera=False, path=PATH_SEGURO,
-                         usuario=None):
-    """El envoltorio de un equipo según su papel: las mismas reglas que `reglas_de_equipo`."""
+                         usuario=None, backend=backends.BACKEND_DEFECTO):
+    """El envoltorio de un equipo según su papel y backend: las mismas reglas que `reglas_de_equipo`."""
+    cat = backends.catalogo_para_backend(catalogo, backend)
     if acciones is None:
-        return envoltorio(catalogo, path=path, usuario=usuario)
-    sub = {k: v for k, v in catalogo.items() if k in set(acciones_efectivas(acciones, servicios, cuentas, cuentas_cualquiera))}
-    return envoltorio(sub, {"service": list(servicios or []), "passwd": [] if cuentas_cualquiera else list(cuentas or [])},
+        return envoltorio(cat, path=path, usuario=usuario)
+    sub = {k: v for k, v in cat.items() if k in set(acciones_efectivas(acciones, servicios, cuentas, cuentas_cualquiera))}
+    svc_bin = backends.servicio_bin_de(backend)
+    return envoltorio(sub, {svc_bin: list(servicios or []), "passwd": [] if cuentas_cualquiera else list(cuentas or [])},
                       path=path, usuario=usuario)
 
 

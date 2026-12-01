@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { RefreshCw, TriangleAlert } from "lucide-react"
+import { RefreshCw, Sparkles, TriangleAlert } from "lucide-react"
 import {
   getConectividad, probarConexion, probarEquipo, guardarConexion, guardarUsuarioDefecto, leerClaveHost, aceptarClaveHost,
   quitarInventario, sesionActual, operadorActual, generarClaveConector,
@@ -40,9 +40,10 @@ const motivoCorto = (d: Datos) => {
 const TEXTO_CAMBIO: Record<string, string> = {
   clave_host: "clave del host aceptada", prueba: "prueba", lectura_clave_host: "clave del host leída", inventario: "papel e inventario",
   alta: "dado de alta", equipo: "ajuste", usuario_defecto: "usuario por defecto",
+  prompt_interpretado: "prompt interpretado", politica_equipo: "política del equipo",
 }
 
-type Asistente = { equipo: EquipoConectividad | null; paso?: 1 | 2 | 3 | 4 } | null
+type Asistente = { equipo: EquipoConectividad | null; paso?: 1 | 2 | 3 | 4; abrirPrompt?: boolean } | null
 
 function Inspector({ d, e, onCambio, onAsistente }: { d: Datos; e: EquipoConectividad; onCambio: () => void; onAsistente: (a: Asistente) => void }) {
   const toast = useToast()
@@ -171,10 +172,22 @@ function Inspector({ d, e, onCambio, onAsistente }: { d: Datos; e: EquipoConecti
       )}
 
       {!e.protegido && !pendiente && (
-        <Seccion titulo="Papel y reglas" extra={puede ? <Boton className="h-6 px-2 text-xs" onClick={() => onAsistente({ equipo: e, paso: 2 })}>Editar</Boton> : null}>
+        <Seccion titulo="Papel y reglas" extra={puede ? (
+          <div className="flex items-center gap-1.5">
+            <Boton className="h-6 px-2 text-xs" onClick={() => onAsistente({ equipo: e, paso: 2, abrirPrompt: true })}>
+              <Sparkles className="size-3 text-primary" aria-hidden />Con prompt
+            </Boton>
+            <Boton className="h-6 px-2 text-xs" onClick={() => onAsistente({ equipo: e, paso: 2 })}>Editar</Boton>
+          </div>
+        ) : null}>
           <p className="text-[13px]">{e.papel
             ? <><b className="font-medium">{papelTexto(e, d.papeles)}</b>{e.servicios?.length ? ` · servicios: ${e.servicios.join(", ")}` : ""}{e.cuentas_cualquiera ? " · cuentas: cualquiera salvo las del sistema" : e.cuentas?.length ? ` · cuentas: ${e.cuentas.join(", ")}` : ""}</>
             : <span className="text-muted-foreground">Sin papel declarado: su envoltorio admite el catálogo entero. Declara su papel para reducirlo a lo que necesita.</span>}</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Backend: <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
+              {d.backends?.find((b) => b.id === e.backend)?.nombre ?? e.backend ?? "Linux · iptables"}
+            </span>
+          </p>
           <p className="mt-1.5 flex items-center gap-1.5 text-xs"><span className={cn("size-2 rounded-full", PUNTO[reg.tono])} /><span className={TEXTO[reg.tono]}>Reglas en el equipo: {reg.texto}</span>{reg.sub && <span className="text-muted-foreground">· {reg.sub}</span>}</p>
           {reglas && (reglas.sobran.length > 0 || reglas.faltan.length > 0) && (
             <div className="mt-2 space-y-2">
@@ -408,6 +421,9 @@ export function Conectividad() {
                       <span className="block text-[11.5px] text-muted-foreground">{[e.ip, e.zona].filter(Boolean).join(" · ")}</span></td>
                     {e.protegido ? <td colSpan={4} className="px-3 py-2 text-xs text-muted-foreground">Canal de gestión del MDR: no se contiene ni se configura desde aquí.</td> : <>
                       <td className="px-3 py-2">{papelTexto(e, d.papeles) ?? <span className="text-muted-foreground">sin papel</span>}
+                        {e.backend && e.backend !== "linux_iptables" && (
+                          <span className="ml-1.5 rounded bg-muted px-1 py-0.5 font-mono text-[10.5px] text-muted-foreground">{e.backend.replace("linux_", "")}</span>
+                        )}
                         {(e.servicios?.length || e.cuentas?.length || e.cuentas_cualquiera) ? <span className="block text-[11.5px] text-muted-foreground">{[...(e.servicios ?? []), ...(e.cuentas_cualquiera ? ["cualquier cuenta"] : (e.cuentas ?? []).map((c) => `cuenta ${c}`))].join(" · ")}</span> : null}</td>
                       <td className="px-3 py-2">{est.aviso && <span className="mb-0.5 flex items-center gap-1.5 text-[11.5px] font-semibold whitespace-nowrap text-critico" title={est.aviso.sub}>
                           <TriangleAlert className="size-3" aria-hidden />{est.aviso.texto}</span>}
@@ -428,7 +444,7 @@ export function Conectividad() {
           : <div className="rounded-lg border border-dashed border-border bg-card px-4 py-5 text-sm text-muted-foreground">El perfil no declara equipos con IP.</div>}
       </div>
 
-      {asistente && <AltaEquipo d={d} equipo={asistente.equipo} pasoInicial={asistente.paso} onCerrar={() => setAsistente(null)} onCambio={recargar} />}
+      {asistente && <AltaEquipo d={d} equipo={asistente.equipo} pasoInicial={asistente.paso} abrirPrompt={asistente.abrirPrompt} onCerrar={() => setAsistente(null)} onCambio={recargar} />}
       {rotar && <RotacionClave d={d} onCerrar={() => setRotar(false)} onCambio={recargar} />}
     </div>
   )

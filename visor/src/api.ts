@@ -666,8 +666,9 @@ export const ConectividadSchema = z.object({
       clase: z.string(), desde: z.string(), fallos: z.number().nullable().optional(),
       regresion: z.boolean().nullable().optional(), ultimo_sondeo: z.string().nullable().optional(),
     }).nullable().optional(),
-    // inventario operativo: papel y reglas del equipo, y si es un alta pendiente o hecha desde la consola
-    papel: z.string().nullable().optional(), acciones: z.array(z.string()).nullable().optional(),
+    // inventario operativo: papel, backend y reglas del equipo, y si es un alta pendiente o hecha desde la consola
+    papel: z.string().nullable().optional(), backend: z.string().nullable().optional(),
+    acciones: z.array(z.string()).nullable().optional(),
     servicios: z.array(z.string()).optional(), cuentas: z.array(z.string()).optional(), cuentas_cualquiera: z.boolean().optional(),
     alta: z.string().nullable().optional(), criticidad: z.string().nullable().optional(),
     depende_de: z.array(z.string()).optional(), interfaz: z.string().nullable().optional(),
@@ -676,6 +677,7 @@ export const ConectividadSchema = z.object({
     generar_clave: z.boolean().optional() }).optional(),
   falta_clave: z.boolean().optional(),
   papeles: z.array(z.object({ id: z.string(), nombre: z.string(), descripcion: z.string(), acciones: z.array(z.string()) })).optional(),
+  backends: z.array(z.object({ id: z.string(), nombre: z.string(), descripcion: z.string(), init_requerido: z.boolean() })).optional(),
   acciones: z.array(z.object({ id: z.string(), comando: z.string(), nunca_automatica: z.boolean(), lista: z.string().nullable().optional() })).optional(),
   zonas: z.array(z.string()).optional(), activos: z.array(z.string()).optional(), criticidades: z.array(z.string()).optional(),
   rotacion: RotacionSchema.nullable().optional(),
@@ -713,11 +715,28 @@ export const leerClaveHost = (equipo: string) => postConectividad("/api/conectiv
 // `reemplazar`: sustituir una clave ya fijada (posible suplantación) hay que pedirlo explícitamente.
 export const aceptarClaveHost = (equipo: string, huella: string, reemplazar = false) =>
   postConectividad("/api/conectividad/clave-host", reemplazar ? { equipo, huella, reemplazar: true } : { equipo, huella })
-// Inventario operativo: alta de un equipo nuevo (queda pendiente) o papel y reglas de uno existente.
+// Inventario operativo: alta de un equipo nuevo (queda pendiente) o papel, backend y reglas de uno existente.
 export type DatosInventario = {
   nombre: string; ip?: string; zona?: string; funcion?: string; criticidad?: string; depende_de?: string[]; interfaz?: string | null
-  papel: string; acciones: string[]; servicios: string[]; cuentas: string[]; cuentas_cualquiera?: boolean
+  papel: string; backend?: string; acciones: string[]; servicios: string[]; cuentas: string[]; cuentas_cualquiera?: boolean
+  prompt_hash?: string | null; aplicar_politica?: boolean; automatizacion_equipo?: string | null
 }
+export type PropuestaPrompt = {
+  propuesta: {
+    backend: string; backend_nombre: string; papel: string
+    acciones_permitidas: string[]; acciones_efectivas: string[]
+    servicios_permitidos: string[]; cuentas_permitidas: string[]; cuentas_cualquiera: boolean
+    automatizacion_equipo: "heredar" | "si_hay_certeza" | "con_analista"
+    automatizacion_politica: string | null; puede_aplicar_politica: boolean
+    puertos_protegidos: number[]; resumen: string
+  }
+  acciones_vetadas: string[]; reglas_envoltorio: string[]
+  init_requerido: boolean; init_preview: string
+  advertencias: string[]; prompt_hash: string
+  origen: string; modelo?: string | null
+}
+export const interpretarPromptConectividad = (equipo: string | null, prompt: string, usar_llm = true) =>
+  postConectividad("/api/conectividad/interpretar-prompt", { ...(equipo ? { equipo } : {}), prompt, usar_llm })
 // Genera el par de claves del conector cuando aún no hay ninguno (despliegue nuevo, sin el script).
 export const generarClaveConector = (tipo: "ed25519" | "rsa") => postConectividad("/api/conectividad/clave-conector", { tipo })
 // Probar con los ajustes guardados del equipo (sin proponer otros): «Probar todos».

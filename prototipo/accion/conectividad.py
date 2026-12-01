@@ -422,10 +422,11 @@ def guardar_rotacion(ruta, estado):
 
 
 # ------------------------------------------------------------------ paquete de alta --
-RUTAS_TIPICAS = {"iptables": "/usr/sbin/iptables", "ss": "/usr/bin/ss", "ps": "/usr/bin/ps", "ip": "/usr/sbin/ip",
+RUTAS_TIPICAS = {"iptables": "/usr/sbin/iptables", "nft": "/usr/sbin/nft", "ufw": "/usr/sbin/ufw",
+                 "firewall-cmd": "/usr/bin/firewall-cmd", "ss": "/usr/bin/ss", "ps": "/usr/bin/ps", "ip": "/usr/sbin/ip",
                  "timeout": "/usr/bin/timeout", "tc": "/usr/sbin/tc", "service": "/usr/sbin/service",
-                 "passwd": "/usr/bin/passwd", "reboot": "/usr/sbin/reboot", "ping": "/usr/bin/ping",
-                 "restaurar": "/usr/local/sbin/restaurar"}
+                 "systemctl": "/usr/bin/systemctl", "passwd": "/usr/bin/passwd", "reboot": "/usr/sbin/reboot",
+                 "ping": "/usr/bin/ping", "restaurar": "/usr/local/sbin/restaurar"}
 
 
 def _sq(texto):
@@ -480,9 +481,9 @@ fi
 """
 
 
-def paquete(formato, equipo, usuario, publica, reglas, generado, envoltorio=None):
+def paquete(formato, equipo, usuario, publica, reglas, generado, envoltorio=None, init_sh=None):
     """Paquete de alta de un equipo: «script» (sh idempotente), «ansible» o «sudoers». Instala el
-    envoltorio /usr/local/sbin/mdr-accion (`envoltorio`, generado desde el catálogo para su papel) y un
+    envoltorio /usr/local/sbin/mdr-accion (`envoltorio`, generado desde el catálogo para su papel y backend) y un
     sudoers que SOLO permite ese envoltorio (#13 de la revisión del 15/11). Solo lleva la clave PÚBLICA.
     Devuelve (nombre_fichero, contenido)."""
     from prototipo.accion.catalogo import ENVOLTORIO_RUTA
@@ -495,6 +496,7 @@ def paquete(formato, equipo, usuario, publica, reglas, generado, envoltorio=None
         raise ValueError("falta el envoltorio del equipo")
     nombre = equipo["nombre"]
     papel = equipo.get("papel") or "sin papel (catálogo completo)"
+    backend = equipo.get("backend") or "linux_iptables"
     listas = " · ".join(x for x in (f"servicios: {', '.join(equipo.get('servicios') or [])}" if equipo.get("servicios") else "",
                                     "cuentas: cualquiera salvo las del sistema" if equipo.get("cuentas_cualquiera")
                                     else f"cuentas: {', '.join(equipo.get('cuentas') or [])}" if equipo.get("cuentas") else "") if x)
@@ -502,16 +504,25 @@ def paquete(formato, equipo, usuario, publica, reglas, generado, envoltorio=None
     linea_sudo = f"{usuario} ALL=(root) NOPASSWD: {ENVOLTORIO_RUTA}"
     env = envoltorio.rstrip("\n")
     binarios = " ".join(sorted({b for b, _ in reglas}))
+    init_bloque = (init_sh or "").strip()
     if formato == "sudoers":
-        lineas = [f"# {cab}", f"# Papel: {papel}{' · ' + listas if listas else ''}",
+        lineas = [f"# {cab}", f"# Papel: {papel} · Backend: {backend}{' · ' + listas if listas else ''}",
                   f"# Instala antes el envoltorio {ENVOLTORIO_RUTA} (root:root, 0755): el paquete «script» lo hace.",
                   "# El conector solo puede ejecutar como root el envoltorio, que valida cada argumento.",
                   linea_sudo]
         return f"mdr-{usuario}.sudoers", "\n".join(lineas) + "\n"
     if formato == "ansible":
         env_yaml = "\n".join(("          " + l) if l else "" for l in env.splitlines())
+        init_task = ""
+        if init_bloque:
+            init_yaml = "\n".join(("        " + l) if l else "" for l in init_bloque.splitlines())
+            init_task = (
+                f"    - name: Inicializar tablas/sets idempotentes del cortafuegos ({backend})\n"
+                f"      ansible.builtin.shell: |\n{init_yaml}\n"
+                f"      changed_when: false\n"
+            )
         return f"alta-{nombre}.yml", (
-            f"# {cab}\n# Papel: {papel}{' · ' + listas if listas else ''}.\n"
+            f"# {cab}\n# Papel: {papel} · Backend: {backend}{' · ' + listas if listas else ''}.\n"
             f"- name: Alta de {nombre} en el MDR\n  hosts: {nombre}\n  become: true\n  tasks:\n"
             f"    - name: Comprobar que este es {nombre} ({equipo.get('ip')}) antes de tocar nada\n"
             f"      ansible.builtin.assert:\n        that: \"'{equipo.get('ip')}' in ansible_all_ipv4_addresses\"\n"
@@ -523,6 +534,7 @@ def paquete(formato, equipo, usuario, publica, reglas, generado, envoltorio=None
             f"    - name: Envoltorio del MDR (valida cada argumento contra el catálogo)\n"
             f"      ansible.builtin.copy:\n        dest: {ENVOLTORIO_RUTA}\n        owner: root\n        group: root\n"
             f"        mode: \"0755\"\n        content: |\n{env_yaml}\n"
+            f"{init_task}"
             f"    - name: Apartar los sudoers anteriores del conector (copia en /root)\n"
             f"      ansible.builtin.shell: |\n        U={usuario}\n"
             + "".join(("        " + l) if l else "" for l in _LIMPIEZA_SUDOERS.splitlines(True))
@@ -535,9 +547,10 @@ def paquete(formato, equipo, usuario, publica, reglas, generado, envoltorio=None
             f"      ansible.builtin.command: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub\n      changed_when: false\n")
     if formato != "script":
         raise ValueError("formato desconocido")
+    init_sh_txt = (init_bloque + "\n") if init_bloque else ""
     return f"alta-{nombre}.sh", f"""#!/bin/sh
 # {cab}
-# Papel: {papel}{' · ' + listas if listas else ''}
+# Papel: {papel} · Backend: {backend}{' · ' + listas if listas else ''}
 # Ejecútalo UNA vez como root en {nombre} ({equipo.get('ip')}). Es idempotente y no contiene ningún secreto:
 # solo la clave PÚBLICA del conector. Al final imprime la huella de la clave del host para la plataforma.
 set -eu
@@ -575,7 +588,7 @@ install -m 755 -o root -g root "$E" {ENVOLTORIO_RUTA}
 for b in {binarios}; do
   command -v "$b" >/dev/null 2>&1 || echo "  aviso: $b no está instalado; las acciones que lo usan fallarán" >&2
 done
-T=$(mktemp)
+{init_sh_txt}T=$(mktemp)
 cat > "$T" <<'MDR_SUDOERS_FIN'
 # Generado por el MDR para {nombre}. No editar a mano: se regenera desde la plataforma.
 {linea_sudo}

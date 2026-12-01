@@ -14,7 +14,7 @@ import json
 import os
 import sys
 
-from prototipo.accion import catalogo as catm, conector
+from prototipo.accion import backends, catalogo as catm, conector
 from prototipo.servicio import traza
 
 _REVERSIBLES = ("definida",)
@@ -43,7 +43,8 @@ def revertir(registro, catalogo, ejecutor, timestamp, motivo=""):
     if not orden:
         return {**base, "accion_id": None, "nodo": None, "comando_ejecutado": None, "codigo_salida": -1,
                 "salida": "la decision no ejecuto ninguna orden", "exito": False}
-    acc = catalogo.get(orden.get("accion_id"), {})
+    cat = backends.catalogo_para_backend(catalogo, orden.get("backend")) if orden.get("backend") else catalogo
+    acc = cat.get(orden.get("accion_id"), {})
     base.update({"accion_id": orden.get("accion_id"), "nodo": orden.get("nodo_objetivo")})
     if acc.get("reversion") not in _REVERSIBLES or not acc.get("reversion_cmd"):
         return {**base, "comando_ejecutado": None, "codigo_salida": -1, "exito": False,

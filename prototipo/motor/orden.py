@@ -30,6 +30,14 @@ _ACCIONES_SOBRE_ORIGEN = {"BLOQUEAR_IP", "MATAR_CONEXION"}
 _ACCIONES_SOBRE_CUENTA = {"FORZAR_CAMBIO_PASS"}   # la acción recae sobre el usuario, no la IP ni el servicio
 _ACCIONES_SOBRE_NODO = {"AISLAR_NODO"}            # cuarentena: se ejecuta en el cortafuegos de borde, no en el host
 
+def _con_backend(orden, perfil, nodo_ejecutor):
+    if not perfil or not nodo_ejecutor:
+        return orden
+    b = ((perfil.get("backends_equipo") or {}).get(nodo_ejecutor)
+         or ((perfil.get("papeles_equipo") or {}).get(nodo_ejecutor) or {}).get("backend"))
+    return {**orden, "backend": b} if b and b != "linux_iptables" else orden
+
+
 def construir(decision, alerta, perfil=None):
     accion = decision.get("accion_final")
     if accion is None:
@@ -46,14 +54,14 @@ def construir(decision, alerta, perfil=None):
         # la cuarentena deja pasar lo que va al MDR: sin IP de gestión válida no hay cuarentena (el filtro la veta)
         if not objetivo or not ejec_ip or not actores.es_ipv4(gestion):
             return None
-        return {
+        return _con_backend({
             "decision_id": decision.get("id_decision"), "accion_id": accion,
             "nodo_objetivo": activo,          # el host en cuarentena (lo que lee el operador)
             "nodo_ip": ejec_ip,               # dónde se ejecuta: el cortafuegos de borde
             "params": {"ip_nodo": objetivo,   # a quién corta el reenvío: la IP del host
                        "ip_gestion": gestion},  # salvo hacia el MDR: así puede verificarla y deshacerla
             "impacto": decision.get("impacto"), "justificacion": decision.get("justificacion"),
-        }
+        }, perfil, _ejec)
     if accion == "LIMITAR_BANDA":
         # DoS (7ª familia): acotar la banda del enlace del host víctima (contención gradual con `tc`).
         # if = la interfaz declarada del nodo en el inventario; rate = política del perfil (defecto
@@ -63,13 +71,13 @@ def construir(decision, alerta, perfil=None):
             return None
         # en minúsculas: es como tc la entiende y como la admite el envoltorio (validar() avisa si no vale)
         rate = str(((perfil or {}).get("continuidad") or {}).get("limite_banda") or "1mbit").lower()
-        return {
+        return _con_backend({
             "decision_id": decision.get("id_decision"), "accion_id": accion,
             "nodo_objetivo": activo,          # el host cuyo enlace se acota (corre en él mismo)
             "nodo_ip": _ip(perfil, activo),
             "params": {"if": interfaz, "rate": rate},
             "impacto": decision.get("impacto"), "justificacion": decision.get("justificacion"),
-        }
+        }, perfil, activo)
     if accion == "BLOQUEAR_DESTINO":
         # Exfiltracion/C2 (9ª familia): corta el EGRESO hacia el destino malicioso en el cortafuegos
         # de borde del host que baliza (como BLOQUEAR_IP_FIREWALL, pero por destino -d). El destino sale
@@ -81,20 +89,20 @@ def construir(decision, alerta, perfil=None):
         # con un destino vacio o no-IPv4 (p. ej. IPv6, que el catalogo no sabe bloquear).
         if not actores.es_ipv4(destino) or not ejec_ip:
             return None
-        return {
+        return _con_backend({
             "decision_id": decision.get("id_decision"), "accion_id": accion,
             "nodo_objetivo": activo,       # el host interno que baliza (lo que lee el operador)
             "nodo_ip": ejec_ip,            # donde se ejecuta: el cortafuegos de borde
             "params": {"ip": destino},     # a quien se corta el egreso: el destino malicioso
             "impacto": decision.get("impacto"), "justificacion": decision.get("justificacion"),
-        }
+        }, perfil, _ejec)
     if accion in _ACCIONES_SOBRE_ORIGEN:
         params = {"ip": alerta.get("origen_ip")}
     elif accion in _ACCIONES_SOBRE_CUENTA:
         params = {"usuario": alerta.get("usuario")}
     else:
         params = {"servicio": alerta.get("servicio")}
-    return {
+    return _con_backend({
         "decision_id": decision.get("id_decision"),
         "accion_id": accion,
         "nodo_objetivo": activo,
@@ -102,4 +110,4 @@ def construir(decision, alerta, perfil=None):
         "params": params,
         "impacto": decision.get("impacto"),
         "justificacion": decision.get("justificacion"),
-    }
+    }, perfil, activo)

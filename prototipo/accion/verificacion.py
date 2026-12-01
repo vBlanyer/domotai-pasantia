@@ -1,4 +1,5 @@
 """Confirma el efecto de una acción ejecutando el comando de verificación del catálogo."""
+from prototipo.accion import backends
 from prototipo.accion.conector import _params_seguros, ip_valida, objetivo_presente
 
 def confirmar(orden, catalogo, ejecutor):
@@ -6,7 +7,8 @@ def confirmar(orden, catalogo, ejecutor):
         return {"verificado": False, "evidencia": "nodo_ip rechazado: no es una IP valida"}
     if not _params_seguros(orden.get("params", {})):
         return {"verificado": False, "evidencia": "params rechazados: caracteres no permitidos"}
-    acc = catalogo[orden["accion_id"]]
+    cat = backends.catalogo_para_backend(catalogo, orden.get("backend")) if orden.get("backend") else catalogo
+    acc = cat[orden["accion_id"]]
     cmd = acc["verificacion"].format(**orden["params"])
     rc, salida = ejecutor(orden["nodo_ip"], cmd)
     # Transitoria (MATAR_CONEXION): el listado de verificación (`ss -tunap`) debe CORRER (rc0) y la

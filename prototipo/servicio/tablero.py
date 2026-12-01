@@ -1339,7 +1339,7 @@ class _Manejador(BaseHTTPRequestHandler):
                             "/api/conectividad", "/api/conectividad/probar", "/api/conectividad/leer-clave-host",
                             "/api/conectividad/clave-host", "/api/conectividad/inventario",
                             "/api/conectividad/inventario/quitar", "/api/conectividad/alta", "/api/conectividad/rotacion",
-                            "/api/conectividad/clave-conector"):
+                            "/api/conectividad/clave-conector", "/api/conectividad/interpretar-prompt"):
                 return self._responder({"error": "no encontrado"}, 404)
             try:
                 n = int(self.headers.get("Content-Length") or 0)
