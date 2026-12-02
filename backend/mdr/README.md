@@ -14,7 +14,7 @@ La Fase 5 completa se divide en tres subproyectos:
 - **5C** — el clasificador y el justificador reales (árbol de decisión que nutre el baseline
   determinista + modelo generativo), enchufados detrás de la misma interfaz que hoy usa el baseline.
 
-Diseño completo: [`archivo/proceso-desarrollo/superpowers/specs/2026-08-31-fase5a-nucleo-decision-design.md`](../../archivo/proceso-desarrollo/superpowers/specs/2026-08-31-fase5a-nucleo-decision-design.md).
+Diseño completo: [`docs/archivo/proceso-desarrollo/superpowers/specs/2026-08-31-fase5a-nucleo-decision-design.md`](../../docs/archivo/proceso-desarrollo/superpowers/specs/2026-08-31-fase5a-nucleo-decision-design.md).
 Regla de negocio (política + perfil): [`docs/04-fase4-diseno-de-arquitectura/politica-decision-continuidad.md`](../../docs/04-fase4-diseno-de-arquitectura/politica-decision-continuidad.md).
 
 ## Mapa del paquete (por capas)

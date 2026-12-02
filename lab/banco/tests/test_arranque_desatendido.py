@@ -179,14 +179,14 @@ class TestServicio(unittest.TestCase):
     def test_mismas_variables_que_reiniciar(self):
         import re
         s = _leer(SERVICIO)
-        exports = re.findall(r"^export (TRIAJE_\w+=\S+)", _leer(os.path.join(RAIZ, "reiniciar.sh")), re.M)
+        exports = re.findall(r"^export (TRIAJE_\w+=\S+)", _leer(os.path.join(RAIZ, "lab", "banco", "reiniciar.sh")), re.M)
         self.assertGreaterEqual(len(exports), 4)
         for e in exports:
             self.assertIn(f"export {e}", s)
 
     def test_el_banco_da_mas_margen_al_ssh_del_conector(self):
         # Bajo una fuerza bruta contra el sshd del equipo, a los 5 s el MDR lo daba por caído (18/11).
-        for ruta in (SERVICIO, os.path.join(RAIZ, "reiniciar.sh")):
+        for ruta in (SERVICIO, os.path.join(RAIZ, "lab", "banco", "reiniciar.sh")):
             self.assertIn("export TRIAJE_SSH_PLAZO_CONEXION=15", _leer(ruta))
 
     def test_la_imagen_trae_ss_para_cortar_sesiones(self):
@@ -243,7 +243,8 @@ class TestReiniciarRetomaLaTraza(unittest.TestCase):
         import shutil, subprocess, tempfile
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
-        shutil.copy(os.path.join(RAIZ, "reiniciar.sh"), d)
+        os.makedirs(os.path.join(d, "lab", "banco"))
+        shutil.copy(os.path.join(RAIZ, "lab", "banco", "reiniciar.sh"), os.path.join(d, "lab", "banco", "reiniciar.sh"))
         os.makedirs(os.path.join(d, "run"))
         for i, t in enumerate(trazas):
             ruta = os.path.join(d, "run", t)
@@ -255,7 +256,7 @@ class TestReiniciarRetomaLaTraza(unittest.TestCase):
             with open(os.path.join(bin_, nombre), "w") as f:
                 f.write(f"#!/bin/sh\n{cuerpo}\n")
             os.chmod(os.path.join(bin_, nombre), 0o755)
-        cp = subprocess.run(["sh", "reiniciar.sh", *args], cwd=d, capture_output=True, text=True, timeout=20,
+        cp = subprocess.run(["sh", "lab/banco/reiniciar.sh", *args], cwd=d, capture_output=True, text=True, timeout=20,
                             env={**os.environ, "PATH": bin_ + os.pathsep + os.environ["PATH"]})
         return next((l for l in cp.stdout.splitlines() if l.startswith("ARGS ")), cp.stdout + cp.stderr)
 
@@ -457,6 +458,6 @@ class TestRedTrasReiniciar(unittest.TestCase):
         self.assertIn("perdió su red", r.stdout + r.stderr)
 
     def test_reiniciar_tambien_lo_comprueba(self):
-        texto = open(os.path.join(RAIZ, "reiniciar.sh"), encoding="utf-8").read()
+        texto = open(os.path.join(RAIZ, "lab", "banco", "reiniciar.sh"), encoding="utf-8").read()
         self.assertIn('sh "$B" comprobar-red', texto)
         self.assertIn('B="$RAIZ/lab/banco/banco.sh"', texto)

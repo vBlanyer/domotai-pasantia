@@ -13,7 +13,9 @@ estado está. Empieza por ahí.
   - [v2-trabajo-aplazado.md](00-general/v2-trabajo-aplazado.md) — el único registro de «v2»: lo aplazado conscientemente a después de la entrega, con su porqué.
   - [decision-rumbo-xdr-vs-triaje.md](00-general/decision-rumbo-xdr-vs-triaje.md) — la disyuntiva de septiembre entre correlación XDR y reforzar el triaje, y su desenlace (se reforzó el triaje: 10 familias).
   - [bucle-de-feedback-rf12.md](00-general/bucle-de-feedback-rf12.md) — diseño del consumo de las reclasificaciones del analista (RF-12).
+- [RUNBOOK.md](RUNBOOK.md) — guía operativa completa para levantar y probar el laboratorio.
 - [pruebas/](pruebas/) — guías prácticas de prueba y evidencia por escenario.
+- [archivo/](archivo/) — archivo histórico del proceso de desarrollo (planes/specs).
 - [material-superado/](material-superado/) — material superado, conservado por trazabilidad. No es diseño vigente.
 
 ## Las siete fases

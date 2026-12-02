@@ -54,8 +54,8 @@ docker exec clab-red-cliente-wazuh sh -c 'tail -n0 -F /var/ossec/logs/alerts/ale
 ```
 
 En otra terminal, **lanza ataques** por menú: `sh lab/banco/banco.sh atacar`. Atajo para relanzar el daemon:
-`sh reiniciar.sh`. El runbook operativo completo (pantallas, flags y solución de problemas) es
-**[`RUNBOOK.md`](RUNBOOK.md)**.
+`sh lab/banco/reiniciar.sh`. El runbook operativo completo (pantallas, flags y solución de problemas) es
+**[`docs/RUNBOOK.md`](docs/RUNBOOK.md)**.
 
 > El LLM (`--con-llm`) y el RAG necesitan GPU/conda (o el sustituto con Claude Code,
 > [`lab/scripts/llm_claude.py`](lab/scripts/llm_claude.py)) y **no hacen falta** para validar el resultado
@@ -65,7 +65,7 @@ En otra terminal, **lanza ataques** por menú: `sh lab/banco/banco.sh atacar`. A
 > El **modo agente de mitigación** (`--agente`, ReAct) es otra opción (experimental): en vez de aplicar la
 > política directa, un agente decide la estrategia de contención —primero en el host atacado, y escala al
 > cortafuegos solo si falla—, siempre bajo el filtro del perfil (auto lo permitido, pregunta lo retenido).
-> El camino por defecto, sin `--agente`, es la política determinista. Detalle y flags en el **[`RUNBOOK.md`](RUNBOOK.md)**.
+> El camino por defecto, sin `--agente`, es la política determinista. Detalle y flags en el **[`docs/RUNBOOK.md`](docs/RUNBOOK.md)**.
 
 ---
 
@@ -111,14 +111,12 @@ Así el sistema **dice la verdad** en el borde de su competencia en vez de inven
 ├── infra/aws/          Despliegue en AWS (OpenTofu): mdr/ (producción) y laboratorio/ (pruebas), con su
 │                       módulo común; probado sin cuenta (emulador, simulacros), sin apply real
 ├── evaluacion/         Arnés de evaluación contra el baseline + resultados medidos
-├── lab/                Laboratorio: banco y oficina en Containerlab, dataset etiquetado, topologías, campañas
-├── docs/               Documentación unificada: fases (00-general … 07-fase7), manuales, informe LaTeX
-│                       (docs/report/), guías de prueba (docs/pruebas/) y material-superado/
-├── archivo/            Archivo del PROCESO de desarrollo (planes/specs); no es diseño vigente
+├── lab/                Laboratorio: banco y oficina en Containerlab, dataset etiquetado, topologías,
+│                       campañas y `lab/banco/reiniciar.sh`
+├── docs/               Documentación unificada: RUNBOOK.md, fases (00-general … 07-fase7), manuales,
+│                       informe LaTeX (docs/report/), guías de prueba (docs/pruebas/) y archivo/
 ├── README.md           Qué es el proyecto y qué hay construido
-├── CHANGELOG.md        Qué cambió en cada versión
-├── RUNBOOK.md          Cómo arrancar y operar todo, paso a paso
-└── reiniciar.sh        Reinicia el daemon en vivo sobre el banco levantado
+└── CHANGELOG.md        Qué cambió en cada versión
 ```
 
 En detalle:
@@ -127,12 +125,12 @@ En detalle:
 - **[`frontend/`](frontend/)** — la consola web (React/TS) que sirve el daemon. *Producto.*
 - **[`deploy/`](deploy/)** — artefactos de despliegue (systemd, wrapper, `/healthz`, retención). *Producto.*
 - **[`evaluacion/`](evaluacion/resultados/README.md)** — el marco de medición y los resultados (Fase 6).
-- **[`lab/`](lab/)** — el laboratorio ejecutable, el banco y el dataset (Fase 3).
-- **[`docs/`](docs/README.md)** — la documentación completa unificada (fases 0–7, informe y guías de prueba). La
+- **[`lab/`](lab/)** — el laboratorio ejecutable, el banco (`lab/banco/reiniciar.sh`) y el dataset (Fase 3).
+- **[`docs/`](docs/README.md)** — la documentación completa unificada (fases 0–7, informe, runbook y guías de prueba). La
   **integración en producción**, la **hoja de ruta de cierre** y los **requisitos del cliente/gobernanza** están
   en [`docs/04-fase4-diseno-de-arquitectura/`](docs/04-fase4-diseno-de-arquitectura/).
 - **[`docs/pruebas/`](docs/pruebas/)** — guías de prueba y evidencia por escenario.
-- **[`RUNBOOK.md`](RUNBOOK.md)** — cómo operar el sistema completo paso a paso.
+- **[`docs/RUNBOOK.md`](docs/RUNBOOK.md)** — cómo operar el sistema completo paso a paso.
 - **Manual de usuario** — puesta en marcha en el laboratorio, cada vista de la consola web, Conectividad, Políticas y
   el perfil de la red:
   [`docs/07-fase7-documentacion-e-informe-final/manual-de-usuario.md`](docs/07-fase7-documentacion-e-informe-final/manual-de-usuario.md).
@@ -142,7 +140,7 @@ En detalle:
 - **Referencia de API** — endpoints HTTP del daemon (`/api/*`, `/healthz`):
   [`docs/07-fase7-documentacion-e-informe-final/referencia-api.md`](docs/07-fase7-documentacion-e-informe-final/referencia-api.md).
 - **[`CHANGELOG.md`](CHANGELOG.md)** — qué cambió en cada versión (v1.0, v1.1 y posteriores).
-- **[`archivo/`](archivo/)** — archivo del **proceso de desarrollo** (planes/specs); no es diseño vigente.
+- **[`docs/archivo/`](docs/archivo/)** — archivo del **proceso de desarrollo** (planes/specs); no es diseño vigente.
   El **material de referencia superado** del propio diseño vive aparte, en
   [`docs/material-superado/`](docs/material-superado/).
 

@@ -2,8 +2,8 @@
 
 Runbook operativo del MDR: cómo levantar todo, qué pantallas hay (terminal, web, lanzador de ataques,
 panel de salud, banco de pruebas) y cómo apagarlo. Para el detalle de cada prueba, ver
-[`docs/pruebas/`](docs/pruebas/README.md); para el laboratorio del banco, [`docs/pruebas/08`](docs/pruebas/08-laboratorio-banco.md)
-y el [README del banco](lab/banco/README.md); para el visor web, [`docs/pruebas/09`](docs/pruebas/09-tablero-web.md).
+[`docs/pruebas/`](pruebas/README.md); para el laboratorio del banco, [`docs/pruebas/08`](pruebas/08-laboratorio-banco.md)
+y el [README del banco](../lab/banco/README.md); para la consola web, [`docs/pruebas/09`](pruebas/09-tablero-web.md).
 
 El sistema **no detecta** ataques: **refina** las alertas que genera un SIEM (aquí Wazuh emula el del
 cliente). El escenario insignia es el **laboratorio del banco** (14 nodos en Containerlab); todo lo de abajo
@@ -17,10 +17,10 @@ usa ese escenario.
 |---|---|
 | El motor y sus pruebas | **Python 3** (probado en 3.14) + **PyYAML**. Sin pip/venv/pytest. |
 | El laboratorio (demo en vivo) | **Docker** + **Containerlab**. |
-| El visor web (React) | **Node.js** + **npm** (solo para `visor/`; el núcleo sigue Python). |
-| Justificación con LLM (`--con-llm`) | Entorno conda con `llama.cpp` + el modelo `modelos/llama-3.2-1b-q4.gguf`. **Opcional**: sin él, la justificación es por plantilla, instantánea. |
+| La consola web (React) | **Node.js** + **npm** (solo para `frontend/`; el núcleo sigue Python). |
+| Justificación con LLM (`--con-llm`) | Entorno conda con `llama.cpp` + el modelo `modelos/llama-3.2-1b-q4.gguf` (o servidor remoto Pepo). **Opcional**: sin él, la justificación es por plantilla, instantánea. |
 
-Todos los comandos se ejecutan **desde la raíz del repositorio**, salvo los de `visor/` (que lo indican).
+Todos los comandos se ejecutan **desde la raíz del repositorio**, salvo los de `frontend/` (que lo indican).
 
 ---
 
@@ -256,7 +256,7 @@ prototipo no cambia: el justificador, el RAG agéntico y el agente le hablan com
 sh lab/scripts/llm-server.sh --parar                 # si el llama-server ocupa el 8080
 sh lab/scripts/llm-server.sh --embedder              # embeddings del RAG, locales (opcional)
 python3 lab/scripts/llm_claude.py &                  # Haiku por defecto; --modelo sonnet
-sh reiniciar.sh --con-llm --agente
+sh lab/banco/reiniciar.sh --con-llm --agente
 ```
 
 - Cada llamada tarda unos 8–15 s con Haiku (el 1B local, 70–98 s).

@@ -71,7 +71,7 @@ revisa y sale en el informe del mes. La IP es de documentación: no es de nadie.
 > **Nota:** instalar el MDR en la red de un cliente, sin laboratorio, se explica en el
 > **manual de producción** (`manual-de-produccion.md`). Todo lo que este manual cuenta de la consola
 > vale igual allí. El detalle técnico del laboratorio y de los flags está en el RUNBOOK
-> (`RUNBOOK.md`), y la API, en la referencia de API.
+> (`docs/RUNBOOK.md`), y la API, en la referencia de API.
 
 ## 2. Conceptos clave
 
@@ -170,13 +170,13 @@ del banco (con el SIEM), el MDR y la consola web.
 |---|---|
 | Python 3 (probado en 3.14) con PyYAML | El MDR. No hace falta entorno virtual. |
 | Docker y Containerlab | La red del banco del laboratorio |
-| Node.js y npm | Construir la consola web (`visor/`) |
+| Node.js y npm | Construir la consola web (`frontend/`) |
 | Opcional: llama.cpp y el modelo en `modelos/` | Solo para `--con-llm` |
 
 La consola web hay que construirla una vez, y de nuevo cada vez que cambie su código:
 
 ```
-cd visor && npm install && npm run build && cd ..
+cd frontend && npm install && npm run build && cd ..
 ```
 
 ### Pasos
@@ -193,7 +193,7 @@ cd visor && npm install && npm run build && cd ..
 3. **Arranca el MDR con la consola web:**
 
    ```
-   sh reiniciar.sh
+   sh lab/banco/reiniciar.sh
    ```
 
    Detiene el MDR anterior si lo había, lee las alertas de Wazuh con el perfil del banco y **retoma la
@@ -203,11 +203,11 @@ cd visor && npm install && npm run build && cd ..
 
 | Variante | Cuándo |
 |---|---|
-| `TRIAJE_CONECTIVIDAD_ABIERTA=1 sh reiniciar.sh` | Laboratorio sin tokens: deja probar y editar Conectividad |
-| `TRIAJE_CONSOLA_OPERADORES='{"tok-ana":"ana"}' sh reiniciar.sh` | Con un token por analista (sección 5) |
-| `sh reiniciar.sh --con-llm` | Justificación redactada por el modelo de lenguaje local y Asistente IA habilitado |
+| `TRIAJE_CONECTIVIDAD_ABIERTA=1 sh lab/banco/reiniciar.sh` | Laboratorio sin tokens: deja probar y editar Conectividad |
+| `TRIAJE_CONSOLA_OPERADORES='{"tok-ana":"ana"}' sh lab/banco/reiniciar.sh` | Con un token por analista (sección 5) |
+| `sh lab/banco/reiniciar.sh --con-llm` | Justificación redactada por el modelo de lenguaje local y Asistente IA habilitado |
 | `sh lab/banco/banco.sh mdr-nuevo --pepo --con-llm --agente` | Banco nuevo conectado al servidor LLM remoto Pepo (requiere `.env.pepo`) |
-| `sh reiniciar.sh --traza-nueva` | Empezar de cero con otra traza (la cola anterior no vuelve) |
+| `sh lab/banco/reiniciar.sh --traza-nueva` | Empezar de cero con otra traza (la cola anterior no vuelve) |
 
 ### Lanzar ataques de prueba
 

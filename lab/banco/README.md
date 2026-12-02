@@ -37,7 +37,7 @@ Para ensayar la instalación desde cero sobre el banco (como el laboratorio ofic
    «Leer la clave del host», comparar la huella, fijarla y «Probar».
 5. Un ataque (`sh lab/banco/banco.sh atacar`) para ver la contención con el acceso dado a mano.
 
-Para volver al banco de siempre: `sh lab/banco/banco.sh aprovisionar` y `sh reiniciar.sh` (perfil `bancario.yml`).
+Para volver al banco de siempre: `sh lab/banco/banco.sh aprovisionar` y `sh lab/banco/reiniciar.sh` (perfil `bancario.yml`).
 
 `comprobar-alertas` abre desde el auditor una conexión sin banner SSH a `web-banking:22`, espera
 (hasta `ALERTAS_ESPERA_MAX` s, 120 por defecto) a que Wazuh levante la regla 100200 y falla si no llega.

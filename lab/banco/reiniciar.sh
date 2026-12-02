@@ -3,16 +3,16 @@
 # relanza leyendo las alertas de Wazuh, RETOMANDO la traza más reciente de run/: la numeración sigue y
 # las aprobaciones pendientes vuelven a la cola (se restauran desde la traza que se retoma).
 #
-#   sh reiniciar.sh                 # modo plantilla (rápido, ideal para probar la UI)
-#   sh reiniciar.sh --traza-nueva   # empieza una traza nueva (la cola anterior no vuelve)
-#   sh reiniciar.sh --con-llm       # EXPERIMENTAL: justificador LLM + RAG (necesita el llama-server;
-#                                   #   sin GPU tarda minutos por alerta; sin servidor arranca sin LLM)
-#   sh reiniciar.sh --agente        # EXPERIMENTAL: mitigación con el agente ReAct (mismos requisitos)
-#   (cualquier flag extra de prototipo.servicio.stream se pasa tal cual)
+#   sh lab/banco/reiniciar.sh                 # modo plantilla (rápido, ideal para probar la UI)
+#   sh lab/banco/reiniciar.sh --traza-nueva   # empieza una traza nueva (la cola anterior no vuelve)
+#   sh lab/banco/reiniciar.sh --con-llm       # EXPERIMENTAL: justificador LLM + RAG (necesita el llama-server;
+#                                             #   sin GPU tarda minutos por alerta; sin servidor arranca sin LLM)
+#   sh lab/banco/reiniciar.sh --agente        # EXPERIMENTAL: mitigación con el agente ReAct (mismos requisitos)
+#   (cualquier flag extra de mdr.servicio.stream se pasa tal cual)
 #
 # Ctrl+C para detener. Requiere el banco levantado (sh lab/lab.sh up banco) y aprovisionado.
 set -e
-RAIZ=$(cd "$(dirname "$0")" && pwd)
+RAIZ=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$RAIZ"
 export PYTHONPATH="$RAIZ:$RAIZ/backend${PYTHONPATH:+:$PYTHONPATH}"
 

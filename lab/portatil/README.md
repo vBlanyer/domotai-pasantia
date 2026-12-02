@@ -59,4 +59,4 @@ el objetivo, y alimenta el daemon con `wazuh-run.sh alerts` o con `--escuchar` (
 La topología **enrutada** del banco: fw-core como punto de contención del borde, cascadas de
 dependencias, bloqueo de egreso (exfiltración) y aislamiento en el FORWARD. Para eso está el
 laboratorio Containerlab ([`lab/topologias/banco.clab.yml`](../topologias/banco.clab.yml) +
-[RUNBOOK](../../RUNBOOK.md)). Esta demo prueba la **portabilidad del sistema**, no sustituye al banco.
+[RUNBOOK](../../docs/RUNBOOK.md)). Esta demo prueba la **portabilidad del sistema**, no sustituye al banco.

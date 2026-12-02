@@ -120,6 +120,6 @@ export function franjaPermisos(puede: boolean, motivo: string | null | undefined
   if (modo === "compartido")
     return { tono: "aviso", titulo: "Con el token compartido.", texto: "Puedes ver la configuración. Probar, dar de alta y cambiar ajustes exige entrar con tu token de operador." }
   if (modo === "abierta")
-    return { tono: "aviso", titulo: "Consola abierta.", texto: "Puedes ver la configuración. Probar y cambiar exige un token de operador, o arrancar el laboratorio con la opción de conectividad abierta: TRIAJE_CONECTIVIDAD_ABIERTA=1 sh reiniciar.sh" }
+    return { tono: "aviso", titulo: "Consola abierta.", texto: "Puedes ver la configuración. Probar y cambiar exige un token de operador, o arrancar el laboratorio con la opción de conectividad abierta: TRIAJE_CONECTIVIDAD_ABIERTA=1 sh lab/banco/reiniciar.sh" }
   return { tono: "aviso", titulo: "Solo lectura.", texto: "Puedes ver la configuración. Probar y cambiar exige tu token de operador." }
 }
