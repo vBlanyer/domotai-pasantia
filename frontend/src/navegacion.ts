@@ -2,7 +2,7 @@
 // botones atrás/adelante del navegador recorren las vistas. Solo el nombre de la vista: el contexto de
 // una vista de detalle (qué atacante, qué incidente) no viaja en la URL.
 export const VISTAS = ["panel", "metricas", "salud", "red", "ubicaciones", "incidentes", "decisiones", "aprobaciones",
-  "consola", "trazas", "contenciones", "watchlist", "asistente-ia", "politicas", "asistente", "conectividad", "incidente", "atacante"] as const
+  "consola", "trazas", "contenciones", "watchlist", "asistente-ia", "politicas", "asistente", "conectividad", "operadores", "incidente", "atacante"] as const
 export type Vista = (typeof VISTAS)[number]
 
 const PREFIJO = "#/"

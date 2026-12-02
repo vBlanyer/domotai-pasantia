@@ -123,56 +123,72 @@ def _cmd_bd_estado(args):
         puente.cerrar()
 
 
-def _buscar_operador_id(repo, nombre):
-    if repo.motor == "sqlite":
-        f = repo._conn.execute("SELECT id FROM operadores WHERE nombre = ?", (nombre,)).fetchone()
-        return int(f["id"]) if f else None
-    with repo._tx() as cur:
-        cur.execute("SELECT id FROM operadores WHERE nombre = %s", (nombre,))
-        f = cur.fetchone()
-        return int(f["id"]) if f else None
-
-
 def _cmd_operador_db(args):
     url = _resolver_db_url(args.db_url)
     puente = persistencia_db.abrir_desde_entorno(url=url)
     try:
+        if args.accion == "lista":
+            ops = puente.listar_operadores(incluir_inactivos=True)
+            if not ops:
+                print("No hay operadores registrados en la base de datos.")
+                return 0
+            for o in ops:
+                est = "activo" if o["activo"] else "inactivo"
+                print(f"[{o['id']}] {o['nombre']}  rol={o['rol']}  estado={est}")
+                for t in o["tokens"]:
+                    exp = f"  expira={t['expira_en']}" if t["expira_en"] else ""
+                    uso = f"  ultimo_uso={t['ultimo_uso']}" if t["ultimo_uso"] else ""
+                    print(f"    token #{t['id']} ({t['etiqueta']}) [{t['estado']}]{exp}{uso}")
+            return 0
+
         if args.accion == "alta":
-            op_id = puente.repo.crear_operador(args.nombre, rol=args.rol)
-            tok = puente.repo.crear_token_operador(op_id, etiqueta=args.etiqueta, expira_en=args.expira)
-            puente.repo.registrar_auditoria(
-                categoria="operador",
-                clave=args.nombre,
-                despues={"rol": args.rol, "token_id": tok["id"]},
-                motivo="alta de operador",
-                operador_id=op_id,
-                operador_nombre="cli",
+            res = puente.crear_operador_con_token(
+                args.nombre, rol=args.rol, etiqueta=args.etiqueta,
+                expira_en=args.expira, dias=args.dias, por_operador="cli",
             )
-            print(f"Operador '{args.nombre}' creado (id={op_id}, rol={args.rol}).")
+            op, tok = res["operador"], res["token"]
+            print(f"Operador '{op['nombre']}' creado (id={op['id']}, rol={op['rol']}).")
             print(f"Token (id={tok['id']}, guárdalo ahora, no se vuelve a mostrar): {tok['token_plano']}")
             return 0
 
         if args.accion == "token":
-            op_id = _buscar_operador_id(puente.repo, args.nombre)
-            if op_id is None:
+            op = puente.repo.obtener_operador(nombre=args.nombre)
+            if op is None:
                 print(f"mdr: operador '{args.nombre}' no encontrado", file=sys.stderr)
                 return 1
-            tok = puente.repo.crear_token_operador(op_id, etiqueta=args.etiqueta, expira_en=args.expira)
-            print(f"Nuevo token para '{args.nombre}' (id={tok['id']}): {tok['token_plano']}")
+            res = puente.emitir_token_operador(
+                op["id"], etiqueta=args.etiqueta, expira_en=args.expira, dias=args.dias, por_operador="cli",
+            )
+            tok = res["token"]
+            print(f"Nuevo token para '{op['nombre']}' (id={tok['id']}, guárdalo ahora): {tok['token_plano']}")
             return 0
 
         if args.accion == "revocar":
-            ok = puente.repo.revocar_token(int(args.token_id))
+            ok = puente.revocar_token_operador(int(args.token_id), por_operador="cli")
             if not ok:
                 print(f"mdr: token id={args.token_id} no encontrado o ya revocado", file=sys.stderr)
                 return 1
-            puente.repo.registrar_auditoria(
-                categoria="operador",
-                clave=f"token:{args.token_id}",
-                motivo="token revocado",
-                operador_nombre="cli",
-            )
             print(f"Token id={args.token_id} revocado.")
+            return 0
+
+        if args.accion in ("desactivar", "activar", "rol"):
+            op = puente.repo.obtener_operador(nombre=args.nombre)
+            if op is None:
+                print(f"mdr: operador '{args.nombre}' no encontrado", file=sys.stderr)
+                return 1
+            try:
+                if args.accion == "desactivar":
+                    act = puente.actualizar_operador(op["id"], activo=False, por_operador="cli")
+                    print(f"Operador '{act['nombre']}' desactivado (todos sus tokens fueron revocados).")
+                elif args.accion == "activar":
+                    act = puente.actualizar_operador(op["id"], activo=True, por_operador="cli")
+                    print(f"Operador '{act['nombre']}' reactivado (emite un nuevo token con `operador-db token`).")
+                else:
+                    act = puente.actualizar_operador(op["id"], rol=args.nuevo_rol, por_operador="cli")
+                    print(f"Operador '{act['nombre']}' actualizado a rol={act['rol']}.")
+            except ValueError as e:
+                print(f"mdr: {e}", file=sys.stderr)
+                return 1
             return 0
 
         return 2
@@ -197,10 +213,15 @@ def main(argv=None):
     p_op = sub.add_parser("operador-db", help="Gestiona operadores y tokens rotables en la BD")
     sub_op = p_op.add_subparsers(dest="accion", required=True)
 
+    p_lst = sub_op.add_parser("lista", help="Lista operadores, roles y tokens")
+    p_lst.add_argument("--db-url", dest="db_url", default=None)
+    p_lst.set_defaults(fn=_cmd_operador_db)
+
     p_alta = sub_op.add_parser("alta", help="Crea un operador y genera su primer token")
     p_alta.add_argument("nombre")
     p_alta.add_argument("--rol", choices=("analista", "operador", "admin"), default="operador")
     p_alta.add_argument("--etiqueta", default="principal")
+    p_alta.add_argument("--dias", type=int, default=None, help="Vigencia del token en días (opcional)")
     p_alta.add_argument("--expira", default=None, help="Fecha ISO UTC de expiración (opcional)")
     p_alta.add_argument("--db-url", dest="db_url", default=None)
     p_alta.set_defaults(fn=_cmd_operador_db)
@@ -208,6 +229,7 @@ def main(argv=None):
     p_tok = sub_op.add_parser("token", help="Emite un token adicional/rotado para un operador existente")
     p_tok.add_argument("nombre")
     p_tok.add_argument("--etiqueta", default="rotacion")
+    p_tok.add_argument("--dias", type=int, default=None, help="Vigencia del token en días (opcional)")
     p_tok.add_argument("--expira", default=None)
     p_tok.add_argument("--db-url", dest="db_url", default=None)
     p_tok.set_defaults(fn=_cmd_operador_db)
@@ -216,6 +238,22 @@ def main(argv=None):
     p_rev.add_argument("token_id", type=int)
     p_rev.add_argument("--db-url", dest="db_url", default=None)
     p_rev.set_defaults(fn=_cmd_operador_db)
+
+    p_des = sub_op.add_parser("desactivar", help="Desactiva un operador y revoca todos sus tokens")
+    p_des.add_argument("nombre")
+    p_des.add_argument("--db-url", dest="db_url", default=None)
+    p_des.set_defaults(fn=_cmd_operador_db)
+
+    p_act = sub_op.add_parser("activar", help="Reactiva un operador previamente desactivado")
+    p_act.add_argument("nombre")
+    p_act.add_argument("--db-url", dest="db_url", default=None)
+    p_act.set_defaults(fn=_cmd_operador_db)
+
+    p_rol = sub_op.add_parser("rol", help="Cambia el rol de un operador (analista|operador|admin)")
+    p_rol.add_argument("nombre")
+    p_rol.add_argument("nuevo_rol", choices=("analista", "operador", "admin"))
+    p_rol.add_argument("--db-url", dest="db_url", default=None)
+    p_rol.set_defaults(fn=_cmd_operador_db)
 
     args = p.parse_args(argv)
     return args.fn(args)

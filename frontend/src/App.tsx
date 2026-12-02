@@ -2,13 +2,13 @@ import { useState, useEffect, useMemo, useRef, useCallback, type ComponentType }
 import {
   Moon, Sun, Menu, Bell, BellOff, Pause, PanelLeftClose, PanelLeftOpen,
   LayoutDashboard, SquareTerminal, ListChecks, Shield, List, TriangleAlert, Network, MapPin, Eye, ScrollText,
-  ChartBar, SlidersHorizontal, Activity, KeyRound, Radar, Sparkles,
+  ChartBar, SlidersHorizontal, Activity, KeyRound, Radar, Sparkles, Users,
 } from "lucide-react"
 import {
   useSondeo, getSalud, getPendientes, getPausa, getContenciones, getTrazas, getConectividad, tokenActual, listaConocida, comprobarSesion,
   iniciarSesion, cerrarSesion, sesionActual, operadorActual, EVENTO_NO_AUTORIZADO, type Pendiente, type Sesion, type ModoSesion,
 } from "@/api"
-import { Acceso, Reautenticar, ChipSesion, BandaAbierta, type Motivo, type Entrada as EntradaSesion } from "@/components/Acceso"
+import { Acceso, Reautenticar, ChipSesion, BandaAbierta, BandaSoloLectura, type Motivo, type Entrada as EntradaSesion } from "@/components/Acceso"
 import { campanasDe, estadoDeCasos, claveDeCampana, estadoGeo } from "@/datos"
 import { cn } from "@/lib/utils"
 import { tituloConPendientes, nuevosPendientes, textoAviso } from "@/alertas"
@@ -29,6 +29,7 @@ import { Politicas } from "@/components/Politicas"
 import { Conectividad } from "@/components/Conectividad"
 import { AsistenteRed } from "@/components/AsistenteRed"
 import { AsistenteIA } from "@/components/AsistenteIA"
+import { Operadores } from "@/components/Operadores"
 import { Incidentes } from "@/components/Incidentes"
 import { VistaIncidente } from "@/components/VistaIncidente"
 import { Punto } from "@/components/bits"
@@ -95,7 +96,7 @@ function useAvisoPendientes(pend: Pendiente[] | null, habilitado: boolean) {
 // Menú agrupado por lo que está haciendo el analista: Panel como inicio; Operar = lo que mira durante
 // un ataque; Investigar = lo que mira después, para entender; Informar = lo que enseña a otros;
 // Configurar = lo que toca de vez en cuando.
-type Entrada = { id: Vista; nombre: string; icono: ComponentType<{ className?: string }> }
+type Entrada = { id: Vista; nombre: string; icono: ComponentType<{ className?: string }>; soloAdmin?: boolean }
 const NAV: { grupo: string | null; vistas: Entrada[] }[] = [
   { grupo: null, vistas: [{ id: "panel", nombre: "Panel", icono: LayoutDashboard }] },
   { grupo: "Operar", vistas: [
@@ -119,6 +120,7 @@ const NAV: { grupo: string | null; vistas: Entrada[] }[] = [
     { id: "politicas", nombre: "Políticas de respuesta", icono: SlidersHorizontal },
     { id: "asistente", nombre: "Asistente de red", icono: Radar },
     { id: "conectividad", nombre: "Conectividad", icono: KeyRound },
+    { id: "operadores", nombre: "Operadores", icono: Users, soloAdmin: true },
     { id: "salud", nombre: "Estado de servicios", icono: Activity },
   ] },
 ]
@@ -168,7 +170,9 @@ function Interfaz({ sesion, onCerrarSesion, onCambiarNombre }: { sesion: Sesion;
   const [incidenteSel, setIncidenteSel] = useState<{ clave: string; cidr: string } | null>(null)   // detalle de incidente
   const [incidente, setIncidente] = useState<Decision | null>(null)
   const [menu, setMenu] = useState(false)             // drawer de navegación en móvil (< md)
-  const vista = vistaVisible(vistaPedida, { atacante: !!atacanteIp, incidente: !!incidente })
+  const puedeGestionarOperadores = Boolean(sesion.gestionOperadores && sesion.rol === "admin")
+  const vistaBase = vistaVisible(vistaPedida, { atacante: !!atacanteIp, incidente: !!incidente })
+  const vista = vistaBase === "operadores" && !puedeGestionarOperadores ? "panel" : vistaBase
   const verAtacante = (ip: string) => { setAtacanteIp(ip); setVolverAtacante(vista); setVista("atacante") }
   useEffect(() => {
     const h = hashDeVista(vista), actual = window.location.hash
@@ -243,7 +247,7 @@ function Interfaz({ sesion, onCerrarSesion, onCambiarNombre }: { sesion: Sesion;
           {NAV.map((g) => (
             <div key={g.grupo ?? "inicio"} className={!g.grupo ? "" : compacto ? "mt-2 border-t border-sidebar-border pt-2" : "mt-4"}>
               {g.grupo && !compacto && <div className="mb-1 px-3 text-[11px] font-medium text-muted-foreground">{g.grupo}</div>}
-              {g.vistas.map((n) => {
+              {g.vistas.filter((n) => !n.soloAdmin || puedeGestionarOperadores).map((n) => {
                 const activo = vista === n.id
                 const Icono = n.icono
                 return (
@@ -310,6 +314,7 @@ function Interfaz({ sesion, onCerrarSesion, onCambiarNombre }: { sesion: Sesion;
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {sesion.modo === "abierta" && <BandaAbierta />}
+        {sesion.rol === "analista" && <BandaSoloLectura />}
         <header className="flex flex-wrap items-center justify-between gap-y-2 border-b border-border bg-card px-4 py-4 md:px-8 print:hidden">
           <div className="flex items-center gap-2">
             <button
@@ -399,6 +404,7 @@ function Interfaz({ sesion, onCerrarSesion, onCambiarNombre }: { sesion: Sesion;
           {vista === "politicas" && <Politicas />}
           {vista === "asistente" && <AsistenteRed />}
           {vista === "conectividad" && <Conectividad />}
+          {vista === "operadores" && puedeGestionarOperadores && <Operadores />}
           {vista === "incidentes" && <Incidentes claveInicial={incidenteSel?.clave ?? null}
             onSeleccionar={(clave) => setIncidenteSel((s) => (clave ? { clave, cidr: s?.cidr ?? "" } : null))}
             onVerDecisiones={(prefijo) => { setEquipo(null); setTextoDec(prefijo); setClaseDec(""); setVista("decisiones") }}
@@ -429,11 +435,14 @@ export default function App() {
   const [generacion, setGeneracion] = useState(0)     // remonta la consola si cambia quién firma
   const dentro = fase.f === "dentro"
 
-  const entrar = useCallback(({ modo, operador }: EntradaSesion) => {
+  const entrar = useCallback(({ modo, operador, rol, gestionOperadores }: EntradaSesion) => {
     const antes = sesionActual()?.operador
-    iniciarSesion(modo, operador)
+    const rolAntes = sesionActual()?.rol
+    iniciarSesion(modo, operador, rol, gestionOperadores)
     setReentrar(false)
-    if (antes !== undefined && antes !== (sesionActual()?.operador ?? "")) setGeneracion((g) => g + 1)
+    if (antes !== undefined && (antes !== (sesionActual()?.operador ?? "") || rolAntes !== (sesionActual()?.rol ?? null))) {
+      setGeneracion((g) => g + 1)
+    }
     setFase(modo !== "identificado" && !operadorActual().trim() ? { f: "nombre", modo } : { f: "dentro" })
   }, [])
 
@@ -442,7 +451,14 @@ export default function App() {
     const token = tokenActual()
     comprobarSesion(token).then((r) => {
       if (!vivo) return
-      if (r.tipo === "ok") return entrar({ modo: !r.requiereToken ? "abierta" : r.operador ? "identificado" : "compartido", operador: r.operador })
+      if (r.tipo === "ok") {
+        return entrar({
+          modo: !r.requiereToken ? "abierta" : r.operador ? "identificado" : "compartido",
+          operador: r.operador,
+          rol: r.rol,
+          gestionOperadores: r.gestionOperadores,
+        })
+      }
       if (r.tipo === "rechazado") return setFase({ f: "acceso", motivo: token ? "caducado" : undefined })
       if (r.tipo === "bloqueado") return setFase({ f: "acceso", motivo: "bloqueado", segundos: r.segundos })
       setFase({ f: "acceso", motivo: "sin_red" })

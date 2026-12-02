@@ -9,10 +9,12 @@ import os
 
 from .base import (
     GENESIS,
+    ROLES_VALIDOS,
     RepositorioDatos,
     ahora_iso,
     calcular_hash,
     calcular_hmac,
+    estado_token,
     generar_token,
     hash_token,
     normalizar_indicador,
@@ -22,12 +24,14 @@ from .resiliencia import SpoolResiliente
 
 __all__ = [
     "GENESIS",
+    "ROLES_VALIDOS",
     "RepositorioDatos",
     "SpoolResiliente",
     "abrir",
     "ahora_iso",
     "calcular_hash",
     "calcular_hmac",
+    "estado_token",
     "generar_token",
     "hash_token",
     "normalizar_indicador",

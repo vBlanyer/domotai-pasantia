@@ -523,19 +523,38 @@ export async function actualizarPolitica(cambio: CambioPolitica, token?: string)
 export const getPausa = () => pedir("/api/pausa", z.object({ pausada: z.boolean() }))
 
 // ---- sesión de la consola ---------------------------------------------------------------------
-// Tres modos, según lo que diga /api/sesion al entrar:
-//  · identificado: token por persona (TRIAJE_CONSOLA_OPERADORES); el nombre lo da el daemon y firma.
-//  · compartido: token común (TRIAJE_CONSOLA_TOKEN); el nombre lo escribe el analista, sin verificar.
-//  · abierta: el daemon no exige token (laboratorio); nombre escrito, sin verificar.
+// Modelo unificado por token de operador en BD (RBAC: analista / operador / admin).
+// Se conservan «compartido» y «abierta» solo por compatibilidad con tests heredados sin BD.
 export type ModoSesion = "abierta" | "identificado" | "compartido"
-export type Sesion = { modo: ModoSesion; operador: string; desde: number }
+export type RolOperador = "analista" | "operador" | "admin"
+export type Sesion = {
+  modo: ModoSesion
+  operador: string
+  rol?: RolOperador | null
+  gestionOperadores?: boolean
+  desde: number
+}
 let sesion: Sesion | null = null
 export const sesionActual = () => sesion
-export function iniciarSesion(modo: ModoSesion, operadorDelToken?: string | null): void {
-  sesion = { modo, operador: modo === "identificado" ? (operadorDelToken ?? "") : "", desde: Date.now() }
+export function iniciarSesion(
+  modo: ModoSesion,
+  operadorDelToken?: string | null,
+  rol?: RolOperador | null,
+  gestionOperadores?: boolean,
+): void {
+  sesion = {
+    modo,
+    operador: modo === "identificado" ? (operadorDelToken ?? "") : "",
+    rol: rol ?? null,
+    gestionOperadores: Boolean(gestionOperadores),
+    desde: Date.now(),
+  }
 }
 export function cerrarSesion(): void { sesion = null; fijarToken("", false) }
 export const operadorVerificado = () => sesion?.modo === "identificado" && !!sesion.operador
+export const rolActual = (): RolOperador | null => sesion?.rol ?? null
+export const esAdmin = (): boolean => sesion?.rol === "admin"
+export const puedeOperar = (): boolean => !sesion?.rol || sesion.rol === "operador" || sesion.rol === "admin"
 
 // Nombre del operador que firma (no repudio). Con token por persona manda el del daemon; si no, el que
 // escribió el analista (se recuerda por navegador) y viaja en el cuerpo de cada acción.
@@ -571,8 +590,10 @@ function avisarNoAutorizado(): void {
 }
 
 export type ResultadoSesion =
-  | { tipo: "ok"; requiereToken: boolean; operador: string | null }
+  | { tipo: "ok"; requiereToken: boolean; operador: string | null; rol?: RolOperador | null; gestionOperadores?: boolean }
   | { tipo: "rechazado" } | { tipo: "bloqueado"; segundos: number } | { tipo: "sin_red" }
+
+const ROLES_VALIDOS = new Set<string>(["analista", "operador", "admin"])
 
 // Prueba un token contra /api/sesion SIN guardarlo: la pantalla de acceso solo lo guarda si vale.
 export async function comprobarSesion(token: string): Promise<ResultadoSesion> {
@@ -585,13 +606,108 @@ export async function comprobarSesion(token: string): Promise<ResultadoSesion> {
     }
     if (r.status === 401 || r.status === 403) return { tipo: "rechazado" }
     // un daemon anterior sin /api/sesion responde 404 DESPUÉS de pasar la auth: el token vale
-    if (r.status === 404) return { tipo: "ok", requiereToken: !!token, operador: null }
+    if (r.status === 404) return { tipo: "ok", requiereToken: !!token, operador: null, rol: null, gestionOperadores: false }
     if (!r.ok) return { tipo: "sin_red" }
     const j = await r.json()
-    return { tipo: "ok", requiereToken: !!j?.requiere_token, operador: typeof j?.operador === "string" && j.operador ? j.operador : null }
+    const rol: RolOperador | null = typeof j?.rol === "string" && ROLES_VALIDOS.has(j.rol) ? (j.rol as RolOperador) : null
+    return {
+      tipo: "ok",
+      requiereToken: !!j?.requiere_token,
+      operador: typeof j?.operador === "string" && j.operador ? j.operador : null,
+      rol,
+      gestionOperadores: !!j?.gestion_operadores,
+    }
   } catch {
     return { tipo: "sin_red" }
   }
+}
+
+// ---- Gestión de operadores y tokens (solo rol admin, respaldo en BD) --------------------------
+export const TokenOperadorSchema = z.object({
+  id: z.number(),
+  etiqueta: z.string(),
+  creado_en: z.string(),
+  expira_en: z.string().nullable(),
+  revocado_en: z.string().nullable(),
+  ultimo_uso: z.string().nullable(),
+  estado: z.enum(["activo", "revocado", "expirado"]),
+})
+export type TokenOperador = z.infer<typeof TokenOperadorSchema>
+
+export const OperadorGestionSchema = z.object({
+  id: z.number(),
+  nombre: z.string(),
+  rol: z.enum(["analista", "operador", "admin"]),
+  activo: z.boolean(),
+  creado_en: z.string(),
+  tokens: z.array(TokenOperadorSchema),
+})
+export type OperadorGestion = z.infer<typeof OperadorGestionSchema>
+
+export const OperadoresRespSchema = z.object({
+  operadores: z.array(OperadorGestionSchema),
+})
+
+export const TokenEmitidoSchema = z.object({
+  operador: z.object({
+    id: z.number(),
+    nombre: z.string(),
+    rol: z.enum(["analista", "operador", "admin"]),
+    activo: z.boolean(),
+    creado_en: z.string(),
+  }),
+  token: z.object({
+    id: z.number(),
+    etiqueta: z.string(),
+    expira_en: z.string().nullable(),
+    token_plano: z.string(),
+  }),
+})
+export type TokenEmitido = z.infer<typeof TokenEmitidoSchema>
+
+export const getOperadores = () => pedir("/api/operadores", OperadoresRespSchema)
+
+async function postOperadores(ruta: string, cuerpo: Record<string, unknown>): Promise<unknown> {
+  const r = await fetch(BASE + ruta, {
+    method: "POST",
+    headers: cabeceras({ "Content-Type": "application/json" }),
+    body: JSON.stringify(cuerpo),
+  })
+  if (r.status === 401 || r.status === 429) avisarNoAutorizado()
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error((j as { error?: string }).error ?? `HTTP ${r.status}`)
+  return j
+}
+
+export async function crearOperador(p: {
+  nombre: string; rol: RolOperador; etiqueta?: string; dias?: number | null
+}): Promise<TokenEmitido> {
+  return TokenEmitidoSchema.parse(await postOperadores("/api/operadores", {
+    nombre: p.nombre,
+    rol: p.rol,
+    etiqueta: p.etiqueta || "principal",
+    ...(p.dias ? { dias: p.dias } : {}),
+  }))
+}
+
+export async function emitirTokenOperador(p: {
+  operador_id: number; etiqueta?: string; dias?: number | null
+}): Promise<TokenEmitido> {
+  return TokenEmitidoSchema.parse(await postOperadores("/api/operadores/token", {
+    operador_id: p.operador_id,
+    etiqueta: p.etiqueta || "rotacion",
+    ...(p.dias ? { dias: p.dias } : {}),
+  }))
+}
+
+export async function revocarTokenOperador(token_id: number): Promise<void> {
+  await postOperadores("/api/operadores/revocar", { token_id })
+}
+
+export async function actualizarOperador(p: {
+  operador_id: number; rol?: RolOperador; activo?: boolean
+}): Promise<void> {
+  await postOperadores("/api/operadores/actualizar", p)
 }
 function cabeceras(base: Record<string, string> = {}): Record<string, string> {
   const t = tokenActual()

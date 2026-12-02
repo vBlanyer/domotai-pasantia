@@ -234,17 +234,105 @@ class PuenteDatos:
             est = self.repo.obtener_estado("auth_db_habilitada")
             if isinstance(est, dict) and est.get("activa"):
                 return True
-            # También detecta automáticamente si hay operadores creados en la BD
-            if hasattr(self.repo, "_conn") and self.repo.motor == "sqlite":
-                f = self.repo._conn.execute("SELECT 1 FROM operadores WHERE activo = 1 LIMIT 1").fetchone()
-                return f is not None
-            if hasattr(self.repo, "_tx") and self.repo.motor == "postgresql":
-                with self.repo._tx() as cur:
-                    cur.execute("SELECT 1 FROM operadores WHERE activo = TRUE LIMIT 1")
-                    return cur.fetchone() is not None
+            return bool(self.repo.tiene_operadores_activos())
         except Exception:
             return False
-        return False
+
+    @staticmethod
+    def _resolver_expiracion(expira_en=None, dias=None):
+        if expira_en:
+            return str(expira_en).strip()
+        if dias is not None:
+            d = int(dias)
+            if d <= 0:
+                raise ValueError("dias debe ser un entero positivo")
+            return (datetime.now(timezone.utc) + timedelta(days=d)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        return None
+
+    def listar_operadores(self, incluir_inactivos=True):
+        return self.repo.listar_operadores(incluir_inactivos=incluir_inactivos)
+
+    def crear_operador_con_token(self, nombre, rol="operador", etiqueta="principal",
+                                 expira_en=None, dias=None, por_operador="admin"):
+        nombre = str(nombre or "").strip()
+        if not nombre or len(nombre) > 80:
+            raise ValueError("el nombre debe tener entre 1 y 80 caracteres")
+        if rol not in datos.ROLES_VALIDOS:
+            raise ValueError(f"rol inválido: {rol} (usa {', '.join(datos.ROLES_VALIDOS)})")
+        etiqueta = str(etiqueta or "principal").strip()[:60] or "principal"
+        exp = self._resolver_expiracion(expira_en=expira_en, dias=dias)
+        if self.repo.obtener_operador(nombre=nombre) is not None:
+            raise ValueError(f"ya existe un operador llamado '{nombre}'")
+        op_id = self.repo.crear_operador(nombre, rol=rol)
+        tok = self.repo.crear_token_operador(op_id, etiqueta=etiqueta, expira_en=exp)
+        self.repo.registrar_auditoria(
+            categoria="operador",
+            dimension="alta",
+            clave=nombre,
+            despues={"operador_id": op_id, "rol": rol, "token_id": tok["id"], "etiqueta": etiqueta, "expira_en": exp},
+            motivo="alta de operador",
+            operador_id=op_id,
+            operador_nombre=por_operador,
+        )
+        return {
+            "operador": self.repo.obtener_operador(operador_id=op_id),
+            "token": {"id": tok["id"], "etiqueta": etiqueta, "expira_en": exp, "token_plano": tok["token_plano"]},
+        }
+
+    def emitir_token_operador(self, operador_id, etiqueta="rotacion", expira_en=None, dias=None, por_operador="admin"):
+        op = self.repo.obtener_operador(operador_id=int(operador_id))
+        if op is None:
+            raise LookupError("operador no encontrado")
+        if not op["activo"]:
+            raise ValueError("no se puede emitir un token para un operador desactivado")
+        etiqueta = str(etiqueta or "rotacion").strip()[:60] or "rotacion"
+        exp = self._resolver_expiracion(expira_en=expira_en, dias=dias)
+        tok = self.repo.crear_token_operador(op["id"], etiqueta=etiqueta, expira_en=exp)
+        self.repo.registrar_auditoria(
+            categoria="operador",
+            dimension="token",
+            clave=op["nombre"],
+            despues={"operador_id": op["id"], "token_id": tok["id"], "etiqueta": etiqueta, "expira_en": exp},
+            motivo="nuevo token emitido",
+            operador_id=op["id"],
+            operador_nombre=por_operador,
+        )
+        return {
+            "operador": op,
+            "token": {"id": tok["id"], "etiqueta": etiqueta, "expira_en": exp, "token_plano": tok["token_plano"]},
+        }
+
+    def revocar_token_operador(self, token_id, por_operador="admin"):
+        tid = int(token_id)
+        ok = self.repo.revocar_token(tid)
+        if not ok:
+            return False
+        self.repo.registrar_auditoria(
+            categoria="operador",
+            dimension="revocar_token",
+            clave=f"token:{tid}",
+            motivo="token revocado",
+            operador_nombre=por_operador,
+        )
+        return True
+
+    def actualizar_operador(self, operador_id, rol=None, activo=None, por_operador="admin"):
+        oid = int(operador_id)
+        antes = self.repo.obtener_operador(operador_id=oid)
+        if antes is None:
+            return None
+        despues = self.repo.actualizar_operador(oid, rol=rol, activo=activo)
+        self.repo.registrar_auditoria(
+            categoria="operador",
+            dimension="actualizar",
+            clave=antes["nombre"],
+            antes={"rol": antes["rol"], "activo": antes["activo"]},
+            despues={"rol": despues["rol"], "activo": despues["activo"]},
+            motivo="cambio de rol o estado",
+            operador_id=oid,
+            operador_nombre=por_operador,
+        )
+        return despues
 
     def sincronizar_politica_operativa(self, dimension, clave, antes, despues, operador=None):
         ts = datos.ahora_iso()

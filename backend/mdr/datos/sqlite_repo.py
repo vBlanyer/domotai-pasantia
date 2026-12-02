@@ -12,10 +12,12 @@ import threading
 from .base import (
     DIR_MIGRACIONES,
     GENESIS,
+    ROLES_VALIDOS,
     RepositorioDatos,
     ahora_iso,
     calcular_hash,
     calcular_hmac,
+    estado_token,
     extraer_campos_decision,
     generar_token,
     hash_token,
@@ -819,6 +821,11 @@ class RepositorioSQLite(RepositorioDatos):
     # --- Dominio 4 ---
 
     def crear_operador(self, nombre, rol="analista", ts=None):
+        nombre = str(nombre or "").strip()
+        if not nombre:
+            raise ValueError("nombre de operador vacío")
+        if rol not in ROLES_VALIDOS:
+            raise ValueError(f"rol inválido: {rol}")
         ahora = ts or ahora_iso()
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
@@ -893,6 +900,133 @@ class RepositorioSQLite(RepositorioDatos):
             except BaseException:
                 self._conn.execute("ROLLBACK")
                 raise
+
+    def listar_operadores(self, incluir_inactivos=True):
+        ahora = ahora_iso()
+        with self._lock:
+            if incluir_inactivos:
+                ops = self._conn.execute(
+                    "SELECT id, nombre, rol, activo, creado_en FROM operadores ORDER BY id ASC"
+                ).fetchall()
+            else:
+                ops = self._conn.execute(
+                    "SELECT id, nombre, rol, activo, creado_en FROM operadores WHERE activo = 1 ORDER BY id ASC"
+                ).fetchall()
+            toks = self._conn.execute(
+                """SELECT id, operador_id, etiqueta, creado_en, expira_en, revocado_en, ultimo_uso
+                   FROM operador_tokens ORDER BY id DESC"""
+            ).fetchall()
+        por_op = {}
+        for t in toks:
+            por_op.setdefault(int(t["operador_id"]), []).append({
+                "id": int(t["id"]),
+                "etiqueta": t["etiqueta"],
+                "creado_en": t["creado_en"],
+                "expira_en": t["expira_en"],
+                "revocado_en": t["revocado_en"],
+                "ultimo_uso": t["ultimo_uso"],
+                "estado": estado_token(t["revocado_en"], t["expira_en"], ahora=ahora),
+            })
+        return [
+            {
+                "id": int(o["id"]),
+                "nombre": o["nombre"],
+                "rol": o["rol"],
+                "activo": bool(o["activo"]),
+                "creado_en": o["creado_en"],
+                "tokens": por_op.get(int(o["id"]), []),
+            }
+            for o in ops
+        ]
+
+    def obtener_operador(self, operador_id=None, nombre=None):
+        with self._lock:
+            if operador_id is not None:
+                o = self._conn.execute(
+                    "SELECT id, nombre, rol, activo, creado_en FROM operadores WHERE id = ?",
+                    (int(operador_id),),
+                ).fetchone()
+            elif nombre is not None:
+                o = self._conn.execute(
+                    "SELECT id, nombre, rol, activo, creado_en FROM operadores WHERE nombre = ?",
+                    (str(nombre),),
+                ).fetchone()
+            else:
+                return None
+            if not o:
+                return None
+            return {
+                "id": int(o["id"]),
+                "nombre": o["nombre"],
+                "rol": o["rol"],
+                "activo": bool(o["activo"]),
+                "creado_en": o["creado_en"],
+            }
+
+    def actualizar_operador(self, operador_id, rol=None, activo=None, ts=None):
+        if rol is not None and rol not in ROLES_VALIDOS:
+            raise ValueError(f"rol inválido: {rol}")
+        ahora = ts or ahora_iso()
+        oid = int(operador_id)
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                actual = self._conn.execute(
+                    "SELECT id, nombre, rol, activo, creado_en FROM operadores WHERE id = ?",
+                    (oid,),
+                ).fetchone()
+                if not actual:
+                    self._conn.execute("ROLLBACK")
+                    return None
+                nuevo_rol = rol if rol is not None else actual["rol"]
+                nuevo_activo = bool(activo) if activo is not None else bool(actual["activo"])
+                if actual["rol"] == "admin" and bool(actual["activo"]) and (nuevo_rol != "admin" or not nuevo_activo):
+                    n = self._conn.execute(
+                        "SELECT COUNT(*) AS n FROM operadores WHERE rol = 'admin' AND activo = 1 AND id <> ?",
+                        (oid,),
+                    ).fetchone()["n"]
+                    if int(n) == 0:
+                        raise ValueError("no se puede desactivar ni degradar al último administrador activo")
+                self._conn.execute(
+                    "UPDATE operadores SET rol = ?, activo = ? WHERE id = ?",
+                    (nuevo_rol, 1 if nuevo_activo else 0, oid),
+                )
+                if not nuevo_activo:
+                    self._conn.execute(
+                        "UPDATE operador_tokens SET revocado_en = ? WHERE operador_id = ? AND revocado_en IS NULL",
+                        (ahora, oid),
+                    )
+                self._conn.execute("COMMIT")
+                return {
+                    "id": oid,
+                    "nombre": actual["nombre"],
+                    "rol": nuevo_rol,
+                    "activo": nuevo_activo,
+                    "creado_en": actual["creado_en"],
+                }
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+
+    def revocar_tokens_operador(self, operador_id, ts=None):
+        ahora = ts or ahora_iso()
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                cur = self._conn.execute(
+                    "UPDATE operador_tokens SET revocado_en = ? WHERE operador_id = ? AND revocado_en IS NULL",
+                    (ahora, int(operador_id)),
+                )
+                self._conn.execute("COMMIT")
+                return cur.rowcount
+            except BaseException:
+                self._conn.execute("ROLLBACK")
+                raise
+
+    def tiene_operadores_activos(self):
+        with self._lock:
+            f = self._conn.execute("SELECT 1 FROM operadores WHERE activo = 1 LIMIT 1").fetchone()
+            return f is not None
 
     def registrar_auditoria(self, categoria, dimension=None, clave=None, antes=None,
                             despues=None, motivo=None, operador_id=None,

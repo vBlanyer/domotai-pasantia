@@ -1582,18 +1582,20 @@ def construir_web(cfg, perfil, catalogo=None, ejecutor=None, puente_db=None):
     deps = {n: (a or {}).get("depende_de", []) for n, a in activos.items()}
     # Cola de aprobación no bloqueante salvo en modo agente (que aprueba por paso, bloqueante).
     async_web = not cfg.get("agente")
-    # Auth opcional de la consola (#6/#8): sin TRIAJE_CONSOLA_TOKEN la consola queda abierta (como hoy).
-    # TRIAJE_CONSOLA_OPERADORES es un JSON opcional {token: nombre} para el no repudio por persona.
-    token = os.environ.get("TRIAJE_CONSOLA_TOKEN") or None
+    # Con BD activa (`puente_db`), los operadores y tokens viven únicamente en la BD (fail-closed + RBAC).
+    # Sin BD (tests/modo legado), se mantienen TRIAJE_CONSOLA_TOKEN / TRIAJE_CONSOLA_OPERADORES.
+    token = None
     operadores = {}
-    _ops = os.environ.get("TRIAJE_CONSOLA_OPERADORES")
-    if _ops:
-        try:
-            operadores = json.loads(_ops)
-        except (ValueError, TypeError):
-            operadores = {}      # fail-safe: un JSON inválido no tumba el daemon ni abre la consola
-        if not isinstance(operadores, dict):
-            operadores = {}      # un JSON válido pero de otra forma ([..]/42) tampoco debe colarse
+    if puente_db is None:
+        token = os.environ.get("TRIAJE_CONSOLA_TOKEN") or None
+        _ops = os.environ.get("TRIAJE_CONSOLA_OPERADORES")
+        if _ops:
+            try:
+                operadores = json.loads(_ops)
+            except (ValueError, TypeError):
+                operadores = {}      # fail-safe: un JSON inválido no tumba el daemon ni abre la consola
+            if not isinstance(operadores, dict):
+                operadores = {}      # un JSON válido pero de otra forma ([..]/42) tampoco debe colarse
     # Ajustes del conector editables desde la vista «Conectividad»: el conector los lee de este fichero
     # (TRIAJE_CONECTIVIDAD) por encima de las variables de entorno. Si ya viene fijado, se respeta.
     ruta_conectividad = validar_ruta_conectividad(os.environ.setdefault(
@@ -1643,11 +1645,15 @@ def _contexto_arranque(cfg, ejecutor=None):
 
 
 def _aviso_consola_abierta(cfg):
-    """Con --web y sin tokens, cualquiera que llegue al puerto entra en la consola: el arranque lo dice
+    """Con --web y sin BD ni tokens, cualquiera que llegue al puerto entra en la consola: el arranque lo dice
     (#15 de la revisión del 15/11), igual que dice si la traza va sin firma."""
-    if cfg.get("web") and not (os.environ.get("TRIAJE_CONSOLA_TOKEN") or os.environ.get("TRIAJE_CONSOLA_OPERADORES")):
+    if not cfg.get("web"):
+        return None
+    if os.environ.get("MDR_DB_URL"):
+        return None
+    if not (os.environ.get("TRIAJE_CONSOLA_TOKEN") or os.environ.get("TRIAJE_CONSOLA_OPERADORES")):
         return ("[inicio] consola SIN autenticación (ni TRIAJE_CONSOLA_OPERADORES ni TRIAJE_CONSOLA_TOKEN): "
-                "da de alta un analista con «mdr analista alta»")
+                "configura MDR_DB_URL y crea un admin con «mdr operador-db alta admin --rol admin»")
     return None
 
 
@@ -1752,6 +1758,10 @@ def main(argv):
         sal_bd = puente_db.estado_salud()
         print(f"[inicio] base de datos activa: {sal_bd.get('motor')} (migración v{sal_bd.get('migracion')})"
               + (f" · {drenadas} pendientes drenadas del spool" if drenadas else ""))
+        print("[inicio] autenticación unificada por token en base de datos (RBAC: analista / operador / admin)")
+        if not puente_db.tiene_operadores_db():
+            print("[aviso] no hay operadores activos en la BD (acceso web bloqueado con 401). "
+                  "Crea el primer administrador con: mdr operador-db alta admin --rol admin")
     if cfg["web"]:
         estado, servidor, escribir_fn, leer_fn = construir_web(cfg, perfil, catalogo,
                                                                actividad.envolver(ejecutor),

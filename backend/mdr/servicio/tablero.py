@@ -972,6 +972,42 @@ def _host_de(valor):
     return v.split(":", 1)[0]
 
 
+_NIVEL_ROL = {"analista": 1, "operador": 2, "admin": 3}
+
+# Rutas POST permitidas al rol `operador` (operación SOC diaria). Cualquier otro POST de
+# configuración (políticas, asistente de red, conectividad de escritura, operadores) exige `admin`.
+_POST_ANALISTA = frozenset({"/api/asistente-ia/preguntar"})
+_POST_OPERADOR = frozenset({
+    "/api/aprobar",
+    "/api/pausa",
+    "/api/revertir",
+    "/api/revertir-todo",
+    "/api/watchlist",
+    "/api/caso",
+    "/api/conectividad/probar",
+    "/api/conectividad/simular-politica",
+    "/api/politica/interpretar-prompt",
+})
+
+
+def rol_requerido(metodo, ruta):
+    """Devuelve el rol mínimo requerido ('analista', 'operador' o 'admin') para `(metodo, ruta)`."""
+    if ruta == "/api/operadores" or ruta.startswith("/api/operadores/"):
+        return "admin"
+    if metodo == "GET":
+        return "analista"
+    if ruta in _POST_ANALISTA:
+        return "analista"
+    if ruta in _POST_OPERADOR:
+        return "operador"
+    return "admin"
+
+
+def rol_autorizado(rol_actual, metodo, ruta):
+    """Comprueba si `rol_actual` satisface el mínimo exigido por `(metodo, ruta)`."""
+    return _NIVEL_ROL.get(rol_actual, 0) >= _NIVEL_ROL[rol_requerido(metodo, ruta)]
+
+
 def _token_de(cabecera):
     """El token de una cabecera 'Authorization: Bearer <token>'; '' si no hay o no es Bearer
     (el esquema es case-insensitive, RFC 6750)."""
@@ -1074,34 +1110,55 @@ class _Manejador(BaseHTTPRequestHandler):
         return _host_de(self.headers.get("Host")) in _HOSTS_OK
 
     def _operador_bd(self):
+        if getattr(self, "_cache_op_bd_resuelto", False):
+            return self._cache_op_bd
         puente = getattr(self.server, "puente_db", None)
-        if puente is None:
-            return None
-        presentado = _token_de(self.headers.get("Authorization"))
-        return puente.validar_token(presentado) if presentado else None
+        res = None
+        if puente is not None:
+            presentado = _token_de(self.headers.get("Authorization"))
+            res = puente.validar_token(presentado) if presentado else None
+        self._cache_op_bd = res
+        self._cache_op_bd_resuelto = True
+        return res
 
     def _auth_ok(self):
-        # Auth opcional (#6): válido = el token compartido, cualquiera del mapa de operadores (#8),
-        # o un token activo en `operador_tokens` de la BD (Fase 3). Sin ninguno, consola abierta.
+        # Con BD activa (`puente_db`), la única fuente de verdad son los tokens de `operador_tokens`
+        # (fail-closed: nunca abierta, nunca token compartido ni fichero paralelo).
+        # Sin `puente_db`, se conserva la compatibilidad con tests aislados.
         s = self.server
+        if getattr(s, "puente_db", None) is not None:
+            return self._operador_bd() is not None
         if not self._requiere_token():
             return True
         ops = getattr(s, "operadores", None)
         claves = [k for k in (ops.keys() if isinstance(ops, dict) else []) if k]
         tok_est = getattr(s, "token", None)
         candidatos = ([tok_est] if tok_est else []) + claves
-        if candidatos and autorizado(candidatos, self.headers.get("Authorization")):
-            return True
-        return self._operador_bd() is not None
+        return bool(candidatos and autorizado(candidatos, self.headers.get("Authorization")))
 
     def _requiere_token(self):
         s = self.server
-        puente = getattr(s, "puente_db", None)
-        return bool(
-            getattr(s, "token", None)
-            or getattr(s, "operadores", None)
-            or (puente is not None and puente.tiene_operadores_db())
-        )
+        if getattr(s, "puente_db", None) is not None:
+            return True
+        return bool(getattr(s, "token", None) or getattr(s, "operadores", None))
+
+    def _rechazo_permiso(self, metodo, ruta):
+        """Aplica RBAC cuando la sesión está autenticada contra la BD. Devuelve True si respondió 403."""
+        if getattr(self.server, "puente_db", None) is None:
+            return False
+        op = self._operador_bd()
+        if not op:
+            return False
+        rol = op.get("rol")
+        req = rol_requerido(metodo, ruta)
+        if not rol_autorizado(rol, metodo, ruta):
+            self._responder({
+                "error": f"permiso insuficiente (requiere rol {req})",
+                "rol_requerido": req,
+                "tu_rol": rol,
+            }, 403)
+            return True
+        return False
 
     def _rechazo_auth(self):
         """None si la petición pasa la auth; si no, responde 401 (o 429 durante un bloqueo por intentos)
@@ -1196,16 +1253,36 @@ class _Manejador(BaseHTTPRequestHandler):
         if not self._host_ok():
             return self._responder({"error": "host no permitido"}, 403)
         # La API va protegida; los estáticos no, para que la SPA cargue y pida el token al operador.
+        ruta = self.path.split("?", 1)[0]
         if self.path.startswith("/api/") and self._rechazo_auth():
             return
+        if self.path.startswith("/api/") and self._rechazo_permiso("GET", ruta):
+            return
         s = self.server
-        ruta = self.path.split("?", 1)[0]
         try:
             if ruta == "/api/sesion":   # pantalla de acceso: si se exige token y quién firma con el presentado
                 op_bd = self._operador_bd()
-                op_nombre = (op_bd["nombre"] if op_bd else
-                             operador_de(getattr(s, "operadores", None), self.headers.get("Authorization")))
-                return self._responder({"requiere_token": self._requiere_token(), "operador": op_nombre})
+                if op_bd is not None:
+                    return self._responder({
+                        "requiere_token": True,
+                        "operador": op_bd["nombre"],
+                        "rol": op_bd["rol"],
+                        "operador_id": op_bd["operador_id"],
+                        "gestion_operadores": op_bd["rol"] == "admin",
+                    })
+                op_nombre = operador_de(getattr(s, "operadores", None), self.headers.get("Authorization"))
+                return self._responder({
+                    "requiere_token": self._requiere_token(),
+                    "operador": op_nombre,
+                    "rol": "admin" if op_nombre else None,
+                    "operador_id": None,
+                    "gestion_operadores": False,
+                })
+            if ruta == "/api/operadores":
+                puente = getattr(s, "puente_db", None)
+                if puente is None:
+                    return self._responder({"error": "gestión de operadores requiere base de datos activa"}, 503)
+                return self._responder({"operadores": puente.listar_operadores(incluir_inactivos=True)})
             if ruta == "/api/pausa":   # estado del kill switch (#8)
                 return self._responder({"pausada": s.estado.pausada()})
             if ruta == "/healthz":    # salud del PROPIO daemon (#5), distinto de /api/salud (servicios del cliente)
@@ -1220,6 +1297,9 @@ class _Manejador(BaseHTTPRequestHandler):
                 return self._responder({"activa": False, "motor": None, "ok": True, "migracion": 0, "spool_pendientes": 0})
             if ruta == "/api/conectividad":   # conectividad del conector con cada equipo (sin claves privadas)
                 from mdr.servicio import conectividad_web
+                op_bd = self._operador_bd()
+                if op_bd is not None:
+                    return self._responder(conectividad_web.resumen(s, op_bd["nombre"], rol=op_bd["rol"]))
                 ops = getattr(s, "operadores", None)
                 quien = operador_de(ops, self.headers.get("Authorization")) if isinstance(ops, dict) and ops else (
                     "consola" if os.environ.get("TRIAJE_CONECTIVIDAD_ABIERTA") == "1" else None)
@@ -1450,6 +1530,58 @@ class _Manejador(BaseHTTPRequestHandler):
                     s.puente_db.sincronizar_politica_operativa(dim, clave, antes, valor, operador=operador)
         return self._responder({"ok": True, "aplicados": len(validados)})
 
+    def _post_operadores(self, s, ruta, cuerpo, operador):
+        puente = getattr(s, "puente_db", None)
+        if puente is None:
+            return self._responder({"error": "gestión de operadores requiere base de datos activa"}, 503)
+        try:
+            if ruta == "/api/operadores":
+                res = puente.crear_operador_con_token(
+                    cuerpo.get("nombre"),
+                    rol=cuerpo.get("rol") or "operador",
+                    etiqueta=cuerpo.get("etiqueta") or "principal",
+                    expira_en=cuerpo.get("expira_en"),
+                    dias=cuerpo.get("dias"),
+                    por_operador=operador or "admin",
+                )
+                return self._responder(res, 201)
+            if ruta == "/api/operadores/token":
+                if cuerpo.get("operador_id") is None:
+                    return self._responder({"error": "falta operador_id"}, 400)
+                res = puente.emitir_token_operador(
+                    int(cuerpo["operador_id"]),
+                    etiqueta=cuerpo.get("etiqueta") or "rotacion",
+                    expira_en=cuerpo.get("expira_en"),
+                    dias=cuerpo.get("dias"),
+                    por_operador=operador or "admin",
+                )
+                return self._responder(res, 201)
+            if ruta == "/api/operadores/revocar":
+                if cuerpo.get("token_id") is None:
+                    return self._responder({"error": "falta token_id"}, 400)
+                ok = puente.revocar_token_operador(int(cuerpo["token_id"]), por_operador=operador or "admin")
+                if not ok:
+                    return self._responder({"error": "token no encontrado o ya revocado"}, 404)
+                return self._responder({"ok": True, "token_id": int(cuerpo["token_id"])})
+            if ruta == "/api/operadores/actualizar":
+                if cuerpo.get("operador_id") is None:
+                    return self._responder({"error": "falta operador_id"}, 400)
+                rol = cuerpo.get("rol") if "rol" in cuerpo else None
+                activo = cuerpo.get("activo") if "activo" in cuerpo else None
+                if rol is None and activo is None:
+                    return self._responder({"error": "indica rol o activo"}, 400)
+                act = puente.actualizar_operador(
+                    int(cuerpo["operador_id"]), rol=rol, activo=activo, por_operador=operador or "admin",
+                )
+                if act is None:
+                    return self._responder({"error": "operador no encontrado"}, 404)
+                return self._responder({"operador": act})
+        except LookupError as e:
+            return self._responder({"error": str(e)}, 404)
+        except (ValueError, TypeError) as e:
+            return self._responder({"error": str(e)}, 400)
+        return self._responder({"error": "no encontrado"}, 404)
+
     def do_POST(self):
         # Guardia de seguridad ANTES de resolver nada (el POST ejecuta una contención real): Host del
         # propio tablero (anti-rebinding) y Origin de confianza (anti-CSRF entre-sitios).
@@ -1471,8 +1603,11 @@ class _Manejador(BaseHTTPRequestHandler):
                             "/api/conectividad/clave-host", "/api/conectividad/inventario",
                             "/api/conectividad/inventario/quitar", "/api/conectividad/alta", "/api/conectividad/rotacion",
                             "/api/conectividad/clave-conector", "/api/conectividad/interpretar-prompt",
-                            "/api/conectividad/maniobra", "/api/conectividad/simular-politica"):
+                            "/api/conectividad/maniobra", "/api/conectividad/simular-politica",
+                            "/api/operadores", "/api/operadores/token", "/api/operadores/revocar", "/api/operadores/actualizar"):
                 return self._responder({"error": "no encontrado"}, 404)
+            if self._rechazo_permiso("POST", ruta):
+                return
             try:
                 n = int(self.headers.get("Content-Length") or 0)
             except ValueError:
@@ -1488,9 +1623,12 @@ class _Manejador(BaseHTTPRequestHandler):
             if not isinstance(cuerpo, dict):      # #22: una lista o un número daban 500 en vez de 400
                 return self._responder({"error": "el cuerpo debe ser un objeto JSON"}, 400)
             op_bd = self._operador_bd()
+            rol_bd = op_bd["rol"] if op_bd else None
             operador = (op_bd["nombre"] if op_bd else
                         resolver_operador(getattr(s, "operadores", None),
                                           self.headers.get("Authorization"), cuerpo))
+            if ruta == "/api/operadores" or ruta.startswith("/api/operadores/"):
+                return self._post_operadores(s, ruta, cuerpo, operador)
             if ruta == "/api/politica":   # edita la postura de automatización (overlay operativo, fail-closed)
                 return self._post_politica(s, cuerpo, operador)
             if ruta == "/api/politica/interpretar-prompt":
@@ -1509,7 +1647,7 @@ class _Manejador(BaseHTTPRequestHandler):
                 return self._responder(resp, codigo)
             if ruta.startswith("/api/conectividad"):   # ajustes del conector por equipo (fail-closed)
                 from mdr.servicio import conectividad_web
-                codigo, resp = conectividad_web.post(s, ruta, cuerpo, operador)
+                codigo, resp = conectividad_web.post(s, ruta, cuerpo, operador, rol=rol_bd)
                 return self._responder(resp, codigo)
             if ruta == "/api/pausa":      # kill switch (#8): fija la pausa global de la automatización
                 pausada = s.estado.pausar(bool(cuerpo.get("pausar")), operador=operador)

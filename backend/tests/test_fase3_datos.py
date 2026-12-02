@@ -53,7 +53,7 @@ class TestFase3Datos(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_auth_operador_tokens_y_politica_operativa_en_bd(self):
-        op_id = self.puente.repo.crear_operador("ana", rol="operador")
+        op_id = self.puente.repo.crear_operador("ana", rol="admin")
         tok = self.puente.repo.crear_token_operador(op_id, etiqueta="laptop")
 
         srv = tablero.crear_servidor(

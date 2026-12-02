@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react"
-import { ChevronDown, LogOut, UserPen } from "lucide-react"
-import { comprobarSesion, fijarToken, fijarOperador, operadorActual, type ModoSesion, type Sesion } from "@/api"
+import { ChevronDown, LogOut, ShieldCheck, UserPen } from "lucide-react"
+import { comprobarSesion, fijarToken, fijarOperador, operadorActual, type ModoSesion, type RolOperador, type Sesion } from "@/api"
 import { cn } from "@/lib/utils"
 
-// Acceso a la consola. Usa el modelo que el daemon ya tiene: un token por operador (autentica y firma)
-// o un token compartido; sin token configurado la consola está abierta (laboratorio). Antes de entrar
-// no se pinta ningún dato del cliente: solo si el daemon responde.
+// Acceso a la consola. Modelo unificado: token personal de operador verificado en BD (RBAC: analista /
+// operador / admin). Antes de entrar no se pinta ningún dato del cliente.
 
 export type Motivo = "rechazado" | "caducado" | "sin_red" | "bloqueado"
-export type Entrada = { modo: ModoSesion; operador: string | null }
+export type Entrada = { modo: ModoSesion; operador: string | null; rol?: RolOperador | null; gestionOperadores?: boolean }
 
 const MENSAJE: Record<Motivo, { tono: "crit" | "aviso"; titulo: string; texto: string }> = {
   rechazado: { tono: "crit", titulo: "El daemon no reconoce ese token.", texto: "Revisa que esté completo o pide uno nuevo; puede haber sido revocado." },
@@ -76,7 +75,12 @@ function FormToken({ motivoInicial, segundosIniciales = 0, boton, onEntrar, reco
     if (r.tipo === "ok") {
       if (!r.requiereToken) return onEntrar({ modo: "abierta", operador: null })
       fijarToken(token.trim(), recordar)
-      return onEntrar({ modo: r.operador ? "identificado" : "compartido", operador: r.operador })
+      return onEntrar({
+        modo: r.operador ? "identificado" : "compartido",
+        operador: r.operador,
+        ...(r.rol !== undefined ? { rol: r.rol } : {}),
+        ...(r.gestionOperadores !== undefined ? { gestionOperadores: r.gestionOperadores } : {}),
+      })
     }
     if (r.tipo === "bloqueado") setSegundos(r.segundos)
     setMotivo(r.tipo)
@@ -177,7 +181,7 @@ export function Acceso({ motivo, segundos, pedirNombre, onEntrar, onNombre }: {
             : <FormToken motivoInicial={motivo} segundosIniciales={segundos} boton="Entrar" onEntrar={onEntrar} onDaemon={setResponde} />}
           {!pedirNombre && (
             <p className="border-t border-border pt-3.5 text-xs text-muted-foreground">
-              ¿Sin token? Pídelo al responsable del servicio MDR. Se configura en el daemon con <span className="font-mono">TRIAJE_CONSOLA_OPERADORES</span> (un token por persona).
+              ¿Sin token? Pídelo a un administrador desde <span className="font-medium text-foreground">Operadores</span> o créalo por CLI con <span className="font-mono">bin/mdr operador-db alta &lt;nombre&gt; --rol admin</span>.
             </p>
           )}
         </div>
@@ -211,7 +215,19 @@ function Item({ children, onClick }: { children: ReactNode; onClick: () => void 
   return <button type="button" role="menuitem" onClick={onClick} className="flex w-full items-center gap-2 border-t border-border px-3.5 py-2.5 text-left text-[13px] hover:bg-muted">{children}</button>
 }
 
-// Quién eres, en la cabecera: nombre con menú (descripción, desde cuándo, cambiar nombre, cerrar sesión).
+const ETIQUETA_ROL: Record<RolOperador, string> = {
+  admin: "Admin",
+  operador: "Operador",
+  analista: "Analista",
+}
+
+const DESCRIPCION_ROL: Record<RolOperador, string> = {
+  admin: "Administrador · control total, políticas, conectividad y operadores",
+  operador: "Operador SOC · aprobar, revertir, watchlist y gestión de casos",
+  analista: "Analista · solo lectura, investigación y Asistente IA",
+}
+
+// Quién eres, en la cabecera: nombre + rol con menú (descripción, desde cuándo, cerrar sesión).
 export function ChipSesion({ sesion, nombre, onCerrar, onCambiarNombre }: { sesion: Sesion; nombre: string; onCerrar: () => void; onCambiarNombre: () => void }) {
   const [abierto, setAbierto] = useState(false)
   const caja = useRef<HTMLDivElement>(null)
@@ -223,6 +239,7 @@ export function ChipSesion({ sesion, nombre, onCerrar, onCambiarNombre }: { sesi
     return () => { document.removeEventListener("mousedown", fuera); document.removeEventListener("keydown", esc) }
   }, [abierto])
   const etiqueta = nombre || "sin nombre"
+  const rol = sesion.rol ?? null
   return (
     <div ref={caja} className="relative">
       <button type="button" onClick={() => setAbierto((a) => !a)} aria-haspopup="menu" aria-expanded={abierto} aria-label={`Sesión de ${etiqueta}`}
@@ -230,13 +247,27 @@ export function ChipSesion({ sesion, nombre, onCerrar, onCambiarNombre }: { sesi
         <span className={cn("grid size-7 place-items-center rounded-full text-xs font-semibold",
           sesion.modo === "identificado" ? "bg-primary/20 text-primary" : "bg-aviso/15 text-aviso")}>{iniciales(etiqueta)}</span>
         <span className="hidden max-w-36 truncate sm:inline">{etiqueta}</span>
+        {rol && (
+          <span className={cn(
+            "hidden rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide sm:inline",
+            rol === "admin" ? "bg-primary/15 text-primary" : rol === "operador" ? "bg-ok/15 text-ok" : "bg-muted text-muted-foreground",
+          )}>{ETIQUETA_ROL[rol]}</span>
+        )}
         <ChevronDown className="size-3.5 text-muted-foreground" />
       </button>
       {abierto && (
-        <div role="menu" className="absolute right-0 top-full z-40 mt-2 w-64 overflow-hidden rounded-xl border border-border bg-card shadow-xl">
+        <div role="menu" className="absolute right-0 top-full z-40 mt-2 w-72 overflow-hidden rounded-xl border border-border bg-card shadow-xl">
           <div className="px-3.5 py-2.5">
-            <div className="truncate text-sm font-semibold">{etiqueta}</div>
-            <div className="text-xs text-muted-foreground">{DESCRIPCION[sesion.modo]}</div>
+            <div className="flex items-center gap-2">
+              <span className="truncate text-sm font-semibold">{etiqueta}</span>
+              {rol && (
+                <span className={cn(
+                  "rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
+                  rol === "admin" ? "bg-primary/15 text-primary" : rol === "operador" ? "bg-ok/15 text-ok" : "bg-muted text-muted-foreground",
+                )}>{ETIQUETA_ROL[rol]}</span>
+              )}
+            </div>
+            <div className="mt-0.5 text-xs text-muted-foreground">{rol ? DESCRIPCION_ROL[rol] : DESCRIPCION[sesion.modo]}</div>
           </div>
           <div className="border-t border-border px-3.5 py-2 text-xs text-muted-foreground">
             Sesión en esta pestaña desde las {new Date(sesion.desde).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" })}
@@ -254,6 +285,15 @@ export function BandaAbierta() {
     <div role="status" className="flex items-center gap-2 border-b border-aviso/40 bg-aviso/12 px-4 py-1.5 text-xs md:px-8 print:hidden">
       <b className="font-semibold text-aviso">Consola abierta.</b>
       <span>Este daemon no exige token: modo laboratorio. Cualquiera con acceso a este equipo puede usarla.</span>
+    </div>
+  )
+}
+
+export function BandaSoloLectura() {
+  return (
+    <div role="status" className="flex items-center gap-2 border-b border-border bg-muted/50 px-4 py-1.5 text-xs text-muted-foreground md:px-8 print:hidden">
+      <ShieldCheck className="size-3.5 shrink-0 text-primary" />
+      <span><b className="font-semibold text-foreground">Modo solo lectura (rol Analista).</b> Puedes investigar incidentes, verificar trazas y consultar el Asistente IA; las acciones de contención y configuración requieren rol Operador o Admin.</span>
     </div>
   )
 }

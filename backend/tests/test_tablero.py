@@ -665,13 +665,18 @@ class TestServidor(unittest.TestCase):
         # pantalla de acceso del visor: consola abierta, token por persona y token compartido
         _, puerto = self._servidor()
         st, c = self._get(puerto, "/api/sesion")
-        self.assertEqual((st, json.loads(c)), (200, {"requiere_token": False, "operador": None}))
+        self.assertEqual(st, 200)
+        d = json.loads(c)
+        self.assertEqual((d["requiere_token"], d["operador"]), (False, None))
         _, puerto = self._servidor(token="compartido", operadores={"tok-ana": "ana"})
         self.assertEqual(self._get(puerto, "/api/sesion")[0], 401)
         st, c = self._get_h(puerto, "/api/sesion", {"Authorization": "Bearer tok-ana"})
-        self.assertEqual((st, json.loads(c)), (200, {"requiere_token": True, "operador": "ana"}))
+        self.assertEqual(st, 200)
+        d = json.loads(c)
+        self.assertEqual((d["requiere_token"], d["operador"]), (True, "ana"))
         st, c = self._get_h(puerto, "/api/sesion", {"Authorization": "Bearer compartido"})
-        self.assertEqual(json.loads(c), {"requiere_token": True, "operador": None})
+        d = json.loads(c)
+        self.assertEqual((d["requiere_token"], d["operador"]), (True, None))
 
     def test_tokens_distintos_fallidos_bloquean_el_origen(self):
         srv, puerto = self._servidor(operadores={"tok-ana": "ana"})

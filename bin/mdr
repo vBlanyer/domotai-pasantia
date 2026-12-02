@@ -42,7 +42,8 @@ Uso: mdr <orden> [argumentos]
   migrar-traza <traza.jsonl> [--con-estado] [--db-url URL]
                                    Importa una traza JSONL (y opcionalmente estado operativo) a la BD.
   bd-estado [--db-url URL]         Comprueba la salud, migración y cadena SHA-256 de la BD (MDR_DB_URL).
-  operador-db alta|token|revocar   Gestiona operadores y tokens rotables en la BD.
+  operador-db lista|alta|token|revocar|rol|activar|desactivar
+                                   Gestiona operadores, roles RBAC y tokens rotables en la BD.
   ayuda                            Esta ayuda.
 EOF
 }

@@ -13,6 +13,7 @@ import os
 import secrets
 
 GENESIS = "0" * 64
+ROLES_VALIDOS = ("analista", "operador", "admin")
 DIR_MIGRACIONES = os.path.join(os.path.dirname(__file__), "migraciones")
 
 
@@ -48,8 +49,17 @@ def hash_token(token_plano):
 
 
 def generar_token():
-    """Genera un token criptográficamente seguro de 256 bits para un operador."""
-    return secrets.token_urlsafe(32)
+    """Genera un token criptográficamente seguro de 256 bits con prefijo reconocible `mdr_`."""
+    return "mdr_" + secrets.token_urlsafe(32)
+
+
+def estado_token(revocado_en, expira_en, ahora=None):
+    """Clasifica el ciclo de vida de un token de operador: 'revocado', 'expirado' o 'activo'."""
+    if revocado_en is not None:
+        return "revocado"
+    if expira_en is not None and str(expira_en) <= (ahora or ahora_iso()):
+        return "expirado"
+    return "activo"
 
 
 def normalizar_indicador(indicador):
@@ -302,6 +312,26 @@ class RepositorioDatos(ABC):
     @abstractmethod
     def revocar_token(self, token_id, ts=None):
         """Revoca un token por id. Devuelve True si estaba activo."""
+
+    @abstractmethod
+    def listar_operadores(self, incluir_inactivos=True):
+        """Lista operadores y sus tokens (sin hashes ni secretos)."""
+
+    @abstractmethod
+    def obtener_operador(self, operador_id=None, nombre=None):
+        """Devuelve un operador por id o nombre, o None."""
+
+    @abstractmethod
+    def actualizar_operador(self, operador_id, rol=None, activo=None, ts=None):
+        """Actualiza rol y/o estado activo de un operador (protege al último admin activo)."""
+
+    @abstractmethod
+    def revocar_tokens_operador(self, operador_id, ts=None):
+        """Revoca todos los tokens activos de un operador y devuelve cuántos revocó."""
+
+    @abstractmethod
+    def tiene_operadores_activos(self):
+        """Devuelve True si existe al menos un operador activo en la BD."""
 
     @abstractmethod
     def registrar_auditoria(self, categoria, dimension=None, clave=None, antes=None,

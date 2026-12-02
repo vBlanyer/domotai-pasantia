@@ -15,10 +15,12 @@ import threading
 from .base import (
     DIR_MIGRACIONES,
     GENESIS,
+    ROLES_VALIDOS,
     RepositorioDatos,
     ahora_iso,
     calcular_hash,
     calcular_hmac,
+    estado_token,
     extraer_campos_decision,
     generar_token,
     hash_token,
@@ -802,6 +804,11 @@ class RepositorioPostgreSQL(RepositorioDatos):
     # --- Dominio 4 ---
 
     def crear_operador(self, nombre, rol="analista", ts=None):
+        nombre = str(nombre or "").strip()
+        if not nombre:
+            raise ValueError("nombre de operador vacío")
+        if rol not in ROLES_VALIDOS:
+            raise ValueError(f"rol inválido: {rol}")
         ahora = ts or ahora_iso()
         with self._tx() as cur:
             cur.execute(
@@ -859,6 +866,111 @@ class RepositorioPostgreSQL(RepositorioDatos):
                 (ahora, int(token_id)),
             )
             return cur.rowcount > 0
+
+    def listar_operadores(self, incluir_inactivos=True):
+        ahora = ahora_iso()
+        with self._tx() as cur:
+            if incluir_inactivos:
+                cur.execute("SELECT id, nombre, rol, activo, creado_en FROM operadores ORDER BY id ASC")
+            else:
+                cur.execute("SELECT id, nombre, rol, activo, creado_en FROM operadores WHERE activo = TRUE ORDER BY id ASC")
+            ops = cur.fetchall()
+            cur.execute(
+                """SELECT id, operador_id, etiqueta, creado_en, expira_en, revocado_en, ultimo_uso
+                   FROM operador_tokens ORDER BY id DESC"""
+            )
+            toks = cur.fetchall()
+        por_op = {}
+        for t in toks:
+            rev = _iso(t["revocado_en"]) if t["revocado_en"] is not None else None
+            exp = _iso(t["expira_en"]) if t["expira_en"] is not None else None
+            por_op.setdefault(int(t["operador_id"]), []).append({
+                "id": int(t["id"]),
+                "etiqueta": t["etiqueta"],
+                "creado_en": _iso(t["creado_en"]),
+                "expira_en": exp,
+                "revocado_en": rev,
+                "ultimo_uso": _iso(t["ultimo_uso"]) if t["ultimo_uso"] is not None else None,
+                "estado": estado_token(rev, exp, ahora=ahora),
+            })
+        return [
+            {
+                "id": int(o["id"]),
+                "nombre": o["nombre"],
+                "rol": o["rol"],
+                "activo": bool(o["activo"]),
+                "creado_en": _iso(o["creado_en"]),
+                "tokens": por_op.get(int(o["id"]), []),
+            }
+            for o in ops
+        ]
+
+    def obtener_operador(self, operador_id=None, nombre=None):
+        with self._tx() as cur:
+            if operador_id is not None:
+                cur.execute("SELECT id, nombre, rol, activo, creado_en FROM operadores WHERE id = %s", (int(operador_id),))
+            elif nombre is not None:
+                cur.execute("SELECT id, nombre, rol, activo, creado_en FROM operadores WHERE nombre = %s", (str(nombre),))
+            else:
+                return None
+            o = cur.fetchone()
+            if not o:
+                return None
+            return {
+                "id": int(o["id"]),
+                "nombre": o["nombre"],
+                "rol": o["rol"],
+                "activo": bool(o["activo"]),
+                "creado_en": _iso(o["creado_en"]),
+            }
+
+    def actualizar_operador(self, operador_id, rol=None, activo=None, ts=None):
+        if rol is not None and rol not in ROLES_VALIDOS:
+            raise ValueError(f"rol inválido: {rol}")
+        ahora = ts or ahora_iso()
+        oid = int(operador_id)
+        with self._tx() as cur:
+            cur.execute("SELECT id, nombre, rol, activo, creado_en FROM operadores WHERE id = %s FOR UPDATE", (oid,))
+            actual = cur.fetchone()
+            if not actual:
+                return None
+            nuevo_rol = rol if rol is not None else actual["rol"]
+            nuevo_activo = bool(activo) if activo is not None else bool(actual["activo"])
+            # Protección anti-lockout: nunca dejar el sistema sin al menos un admin activo.
+            if actual["rol"] == "admin" and bool(actual["activo"]) and (nuevo_rol != "admin" or not nuevo_activo):
+                cur.execute("SELECT COUNT(*) AS n FROM operadores WHERE rol = 'admin' AND activo = TRUE AND id <> %s", (oid,))
+                if int(cur.fetchone()["n"]) == 0:
+                    raise ValueError("no se puede desactivar ni degradar al último administrador activo")
+            cur.execute(
+                "UPDATE operadores SET rol = %s, activo = %s WHERE id = %s",
+                (nuevo_rol, nuevo_activo, oid),
+            )
+            if not nuevo_activo:
+                cur.execute(
+                    "UPDATE operador_tokens SET revocado_en = %s::TIMESTAMPTZ WHERE operador_id = %s AND revocado_en IS NULL",
+                    (ahora, oid),
+                )
+            return {
+                "id": oid,
+                "nombre": actual["nombre"],
+                "rol": nuevo_rol,
+                "activo": nuevo_activo,
+                "creado_en": _iso(actual["creado_en"]),
+            }
+
+    def revocar_tokens_operador(self, operador_id, ts=None):
+        ahora = ts or ahora_iso()
+        with self._tx() as cur:
+            cur.execute(
+                "UPDATE operador_tokens SET revocado_en = %s::TIMESTAMPTZ WHERE operador_id = %s AND revocado_en IS NULL",
+                (ahora, int(operador_id)),
+            )
+            return cur.rowcount
+
+    def tiene_operadores_activos(self):
+        with self._tx() as cur:
+            cur.execute("SELECT 1 FROM operadores WHERE activo = TRUE LIMIT 1")
+            return cur.fetchone() is not None
 
     def registrar_auditoria(self, categoria, dimension=None, clave=None, antes=None,
                             despues=None, motivo=None, operador_id=None,

@@ -145,7 +145,13 @@ def _desactivada():
     return os.environ.get("TRIAJE_CONECTIVIDAD_DESACTIVADA") == "1"
 
 
-def _puede_editar(srv, operador):
+def _puede_editar(srv, operador, rol=None, solo_diagnostico=False):
+    if getattr(srv, "puente_db", None) is not None:
+        if not operador:
+            return False
+        if solo_diagnostico:
+            return rol in ("operador", "admin") or rol is None
+        return rol == "admin" or rol is None
     hay_mapa = bool(getattr(srv, "operadores", None))
     return bool(operador) and (hay_mapa or os.environ.get("TRIAJE_CONECTIVIDAD_ABIERTA") == "1")
 
@@ -159,14 +165,16 @@ def _motivo_no_editable(modo, alcanzable=True):
     return "el conector aún no tiene clave: genérala primero con «Generar la clave del conector»"
 
 
-def _permisos(srv, operador, modo, alcanzable=True):
+def _permisos(srv, operador, modo, alcanzable=True, rol=None, solo_diagnostico=False):
     if _desactivada():
         return False, DESACTIVADA
     if modo not in _MODOS_EDITABLES:
         return False, _motivo_no_editable(modo, alcanzable=alcanzable)
     if not srv.ruta_conectividad:
         return False, "el daemon no tiene fichero de ajustes del conector"
-    if not _puede_editar(srv, operador):
+    if not _puede_editar(srv, operador, rol=rol, solo_diagnostico=solo_diagnostico):
+        if getattr(srv, "puente_db", None) is not None and operador and rol != "admin":
+            return False, "editar la configuración de conectividad exige rol administrador"
         return False, "probar y cambiar exigen un operador identificado por su token"
     return True, None
 
@@ -294,7 +302,7 @@ def contexto_equipo(srv, ip, accion_id=None):
     return ctx
 
 
-def resumen(srv, operador):
+def resumen(srv, operador, rol=None):
     modo = srv.conectividad_modo()
     ajustes = cx.cargar(srv.ruta_conectividad) if srv.ruta_conectividad else {"usuario_defecto": None, "equipos": {}}
     clave, huellas = _clave_conector(srv, modo), {}        # la PÚBLICA: la privada no se lee nunca
@@ -318,16 +326,17 @@ def resumen(srv, operador):
                             srv.conectividad_pruebas.get(e["ip"])),
                         "operativo": srv.conectividad_operativo.get(e["ip"]),
                         "sin_acceso": fallos.sin_acceso(e["ip"])})
-    puede, motivo = _permisos(srv, operador, modo, alcanzable=alcanzable)
+    puede, motivo = _permisos(srv, operador, modo, alcanzable=alcanzable, rol=rol)
+    puede_probar, _ = _permisos(srv, operador, modo, alcanzable=alcanzable, rol=rol, solo_diagnostico=True)
     falta_clave = clave is None and alcanzable
     if falta_clave:
-        puede, motivo = False, "falta la clave del conector: genérala para empezar"
+        puede, puede_probar, motivo = False, False, "falta la clave del conector: genérala para empezar"
     cat = _catalogo(srv)
     perfil = srv.perfil or {}
     return {"modo": modo, "nodo_gestion": conector.nodo_gestion() if modo == "clave" else None,
             "editable": puede, "motivo_no_editable": motivo,
-            "permisos": {"probar": puede, "editar": puede, "motivo": motivo,
-                         "generar_clave": falta_clave and _puede_editar(srv, operador) and bool(srv.ruta_conectividad)},
+            "permisos": {"probar": puede_probar, "editar": puede, "motivo": motivo,
+                         "generar_clave": falta_clave and _puede_editar(srv, operador, rol=rol) and bool(srv.ruta_conectividad)},
             "falta_clave": falta_clave,
             "usuario_defecto": defecto, "usuario_entorno": conector.SSH_USUARIO,
             "ruta_clave": conector.SSH_CLAVE, "known_hosts": conector.SSH_KNOWN_HOSTS,
@@ -457,7 +466,7 @@ def _ahora():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def post(srv, ruta, cuerpo, operador):
+def post(srv, ruta, cuerpo, operador, rol=None):
     """(estado_http, cuerpo) para los POST de conectividad."""
     if _desactivada():
         return 403, {"error": DESACTIVADA}
@@ -465,11 +474,12 @@ def post(srv, ruta, cuerpo, operador):
         return 400, {"error": "cuerpo invalido"}
     modo = srv.conectividad_modo()
     if ruta == "/api/conectividad/clave-conector":
-        return _post_clave_conector(srv, modo, cuerpo, operador)
-    puede, motivo = _permisos(srv, operador, modo)
+        return _post_clave_conector(srv, modo, cuerpo, operador, rol=rol)
+    solo_diag = ruta in ("/api/conectividad/probar", "/api/conectividad/simular-politica")
+    puede, motivo = _permisos(srv, operador, modo, rol=rol, solo_diagnostico=solo_diag)
     if not puede:
         # FAIL-CLOSED: sin operador identificado ni opt-in no se abre ninguna conexión ni se cambia nada
-        codigo = 403 if motivo and "operador" in motivo else 409
+        codigo = 403 if motivo and ("operador" in motivo or "rol" in motivo) else 409
         return codigo, {"error": motivo}
     if ruta == "/api/conectividad/probar":
         e = _equipo(srv, cuerpo.get("equipo"))
@@ -576,12 +586,12 @@ def post(srv, ruta, cuerpo, operador):
 
 
 # --------------------------------------------------------- clave del conector, desde cero --
-def _post_clave_conector(srv, modo, cuerpo, operador):
+def _post_clave_conector(srv, modo, cuerpo, operador, rol=None):
     """Genera el par de claves del conector cuando NO hay ninguno (un despliegue nuevo, sin el script de
     aprovisionamiento). Si ya hay clave, se cambia con la rotación (que no deja a ningún equipo fuera).
     La privada se crea y se queda donde vive el conector; aquí solo vuelve la pública."""
-    if not _puede_editar(srv, operador):
-        return 403, {"error": "generar la clave exige un operador identificado por su token"}
+    if not _puede_editar(srv, operador, rol=rol):
+        return 403, {"error": "generar la clave exige un administrador identificado por su token"}
     destino = _destino_claves(modo)
     if not destino or not srv.ruta_conectividad:
         return 409, {"error": "el conector está en modo laboratorio (contraseña): no usa clave"}
