@@ -234,7 +234,7 @@ function Interfaz({ sesion, onCerrarSesion, onCambiarNombre }: { sesion: Sesion;
       {/* `dark`: la barra lateral es siempre oscura (paleta oscura de la consola, también en tema claro).
           `compacto`: plegada a 56 px (solo iconos, nombre en tooltip, grupos como separadores). */}
       <aside className={`${menu ? "flex" : "hidden"} dark fixed inset-y-0 left-0 z-40 w-56 shrink-0 flex-col bg-sidebar text-sidebar-foreground/80 md:static md:flex print:hidden ${compacto ? "md:w-14" : ""}`}>
-        <div className={`flex items-center gap-2.5 py-5 ${compacto ? "justify-center px-2" : "px-5"}`}>
+        <div className={`flex items-center gap-2.5 py-4 ${compacto ? "justify-center px-2" : "px-5"}`}>
           <div className="grid size-8 shrink-0 place-items-center rounded-md bg-sidebar-primary/20 text-sm font-bold text-sidebar-primary">M</div>
           {!compacto && (
             <div className="leading-tight">
@@ -243,10 +243,10 @@ function Interfaz({ sesion, onCerrarSesion, onCambiarNombre }: { sesion: Sesion;
             </div>
           )}
         </div>
-        <nav className={`mt-1 flex-1 pb-2 ${compacto ? "px-2" : "overflow-y-auto px-3"}`}>
+        <nav className={`mt-0.5 flex-1 pb-2 ${compacto ? "px-2" : "nav-scroll overflow-y-auto px-3"}`}>
           {NAV.map((g) => (
-            <div key={g.grupo ?? "inicio"} className={!g.grupo ? "" : compacto ? "mt-2 border-t border-sidebar-border pt-2" : "mt-4"}>
-              {g.grupo && !compacto && <div className="mb-1 px-3 text-[11px] font-medium text-muted-foreground">{g.grupo}</div>}
+            <div key={g.grupo ?? "inicio"} className={!g.grupo ? "" : compacto ? "mt-2 border-t border-sidebar-border pt-2" : "mt-2.5"}>
+              {g.grupo && !compacto && <div className="mb-0.5 px-3 text-[11px] font-medium text-muted-foreground">{g.grupo}</div>}
               {g.vistas.filter((n) => !n.soloAdmin || puedeGestionarOperadores).map((n) => {
                 const activo = vista === n.id
                 const Icono = n.icono
@@ -259,7 +259,7 @@ function Interfaz({ sesion, onCerrarSesion, onCambiarNombre }: { sesion: Sesion;
                     title={!compacto && n.id === "salud" && alertaSalud ? alertaSalud : undefined}
                     className={cn(
                       "relative mb-0.5 flex w-full items-center rounded-md text-sm transition-colors",
-                      compacto ? "menu-tip justify-center py-1.5" : "gap-2.5 px-3 py-1.5",
+                      compacto ? "menu-tip justify-center py-1.5" : "gap-2.5 px-3 py-1",
                       activo
                         ? "bg-sidebar-primary/12 font-medium text-sidebar-foreground before:absolute before:top-1.5 before:bottom-1.5 before:w-0.5 before:rounded before:bg-sidebar-primary before:content-['']"
                         : "text-sidebar-foreground/80 hover:bg-white/5 hover:text-sidebar-foreground",
