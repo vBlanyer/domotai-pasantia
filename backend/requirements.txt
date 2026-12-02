@@ -1,0 +1,3 @@
+# Dependencias Python del backend MDR (v2 con soporte PostgreSQL).
+PyYAML>=6.0
+psycopg[binary]>=3.1

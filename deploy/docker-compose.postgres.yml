@@ -1,0 +1,30 @@
+# PostgreSQL 16 para desarrollo, pruebas y despliegue single-tenant del MDR.
+# Uso:
+#   MDR_PG_PASS=cambia-esta-clave docker compose -f deploy/docker-compose.postgres.yml up -d
+# Conexion de la aplicacion (rol de minimo privilegio mdr_app):
+#   MDR_DB_URL="postgresql://mdr_app:${MDR_PG_PASS}@127.0.0.1:5432/mdr"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: mdr-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mdr
+      POSTGRES_USER: mdr_admin
+      POSTGRES_PASSWORD: ${MDR_PG_ADMIN_PASS:-mdr_admin_dev}
+      MDR_APP_PASS: ${MDR_PG_PASS:-mdr_app_dev}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - mdr_pg_data:/var/lib/postgresql/data
+      - ../backend/mdr/datos/migraciones/001_inicial_pg.sql:/docker-entrypoint-initdb.d/01-esquema.sql:ro
+      - ./postgres/02-roles.sh:/docker-entrypoint-initdb.d/02-roles.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mdr_admin -d mdr"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  mdr_pg_data:

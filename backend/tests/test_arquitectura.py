@@ -11,14 +11,15 @@ import re
 import unittest
 
 RAIZ = os.path.join(os.path.dirname(__file__), "..", "mdr")
-CAPAS = ("entrada", "motor", "accion", "explicacion", "servicio", "herramientas")
+CAPAS = ("datos", "entrada", "motor", "accion", "explicacion", "servicio", "herramientas")
 PERMITIDAS = {
+    "datos": set(),                                  # capa fundacional de persistencia
     "entrada": {"motor"},
     "motor": set(),                                  # el núcleo no mira hacia fuera
     "accion": {"motor"},
     "explicacion": {"motor", "accion"},
-    "servicio": {"entrada", "motor", "accion", "explicacion"},
-    "herramientas": {"entrada", "motor", "accion", "explicacion", "servicio"},
+    "servicio": {"datos", "entrada", "motor", "accion", "explicacion"},
+    "herramientas": {"datos", "entrada", "motor", "accion", "explicacion", "servicio"},
 }
 # Deuda consciente (candidatas a resolverse en v2); todo lo demás ascendente es un error.
 # Ambas son la MISMA cuestión: traza.py (el formato del registro auditable) es transversal

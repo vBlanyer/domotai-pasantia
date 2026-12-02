@@ -102,8 +102,8 @@ Así el sistema **dice la verdad** en el borde de su competencia en vez de inven
 
 ```
 .
-├── backend/            Producto: motor de triaje MDR en Python (backend/mdr/: entrada/ motor/
-│                       accion/ explicacion/ servicio/ herramientas/ + backend/tests/; stdlib + yaml)
+├── backend/            Producto: motor de triaje MDR en Python (backend/mdr/: datos/ entrada/ motor/
+│                       accion/ explicacion/ servicio/ herramientas/ + backend/tests/)
 ├── frontend/           Producto: consola web (React/TS/Vite) que sirve el daemon
 ├── bin/                Producto: la herramienta de administración `mdr` (configurar, estado, analista…)
 ├── deploy/             Producto: despliegue en producción (instalar.sh, empaquetar.sh, unidad systemd,

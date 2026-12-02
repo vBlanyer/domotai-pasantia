@@ -24,6 +24,7 @@ arquitectura del informe); los datos y la configuración viven en la raíz del p
 
 | Carpeta | Capa | Módulos |
 |---|---|---|
+| [`datos/`](datos/) | Persistencia (PostgreSQL 16+ / SQLite WAL) y spool resiliente | `base` · `postgres_repo` · `sqlite_repo` · `resiliencia` · `migraciones/` |
 | [`entrada/`](entrada/) | De la fuente al esquema común | `ingesta` · `adaptador_wazuh` · `receptor` |
 | [`motor/`](motor/) | El motor de decisión (sin red ni SSH; solo lee su configuración) | `analisis` · `politica` · `familias` · `correspondencia` · `actores` · `impacto` · `postura` · `rafaga` · `agrupacion` · `arbol` · `perfil` · `servicios` · `inventario` · `triaje` · `orden` |
 | [`accion/`](accion/) | Acción y verificación (tocar el mundo) | `catalogo` · `conector` · `verificacion` · `revertir` · `contenciones` |
