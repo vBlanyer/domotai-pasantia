@@ -635,6 +635,7 @@ tabla \ref{tab:contraste-claude} reúne el contraste con los modelos locales.
     Llama 3.1 8B, local con GPU & Menos de medio segundo; 106 de 106 ancladas & 0 de 3 ciclos completos; contiene el respaldo determinista \\
     Claude Haiku (sustituto) & 8--15\,s por llamada; 4 de 4 ancladas & Irregular: a veces no respeta el formato y cae al respaldo determinista \\
     Claude Sonnet (sustituto) & --- & 3 de 3: elige la mejor opción y conduce el lazo sin degradar \\
+    Pepo (\texttt{soresu-llm}, privado VPN) & 2,8\,s de media (4,2--5,3\,s con RAG); 14 de 16 ancladas en libre & 3 de 3 sin degradar (6,3\,s host; 13,0\,s 1 salto; 16,1\,s 2 saltos; 2,1--3,3\,s/paso) \\
     \bottomrule
   \end{tabular}
 \end{table}
@@ -646,21 +647,35 @@ cortafuegos caídos, escaló hasta el cortafuegos de borde. Con Haiku, el mismo 
 pero nunca peor que la regla: cuando el modelo no producía una acción válida, el agente degradaba a la
 escalada determinista y la amenaza quedaba contenida igual.
 
+Al final del trabajo se dispuso además de un servidor de inferencia privado de la empresa accesible
+por VPN (\textbf{Pepo}, sirviendo el modelo \texttt{soresu-llm} tras interfaz compatible OpenAI y
+con \texttt{temperature=0}), lo que permitió repetir exactamente los tres escenarios sobre
+infraestructura privada sin sacar datos a un tercero (RNF-01). \textbf{Pepo resolvió 3 de 3
+escenarios sin degradar al respaldo determinista}, con tiempos de 2,1 a 3,3\,s por paso del bucle:
+en el primer escenario (anfitrión alcanzable) contuvo en \texttt{web-banking} en 6,34\,s (3 pasos);
+en el segundo (\texttt{web-banking} caído, código 255) intentó saltar al borde, la barrera de orden
+de cadena lo corrigió hacia \texttt{fw-core}, y completó y verificó \texttt{BLOQUEAR\_IP\_FIREWALL}
+en 12,98\,s (5 pasos); y en el tercero (anfitrión y \texttt{fw-core} caídos) recorrió la cadena
+completa \texttt{web-banking} $\to$ \texttt{fw-core} $\to$ \texttt{fw-edge} y contuvo en el borde en
+16,14\,s (6 pasos). Bajo carga concurrente de tres alertas simultáneas (\texttt{LLM\_SLOTS=4}), las
+tres justificaciones estructuradas con RAG terminaron en paralelo en 7,28--7,29\,s cada una.
+
 La conclusión es que \textbf{la limitación observada era del modelo, no del diseño}. Las barreras
 estructurales del agente ---el esquema que cierra el catálogo y los dispositivos de la cadena, la
 obligación de contener en el equipo atacado antes que en el perímetro, el filtro del perfil en cada
 salto y la regla de que el resultado se lee de lo ejecutado y no de lo que el modelo afirma--- hacen
 que un modelo capaz elija la mejor opción y que uno pequeño no pueda elegir una mala. Además, el bucle
-del agente es una función determinista de sus entradas, comprobado con un generador fijo, así que con
-un modelo local a temperatura nula sería reproducible.
+del agente es una función determinista de sus entradas, comprobado con un generador fijo.
 
-Este contraste, sin embargo, no cambia ninguna cifra ni ninguna decisión de producción, por tres
-razones que se respetaron al hacerlo. Los enunciados salen de la máquina hacia un tercero, lo que
-choca con la privacidad exigida (RNF-01): por eso se usó solo con el laboratorio sintético y nunca
-con datos de un cliente. La herramienta no permite fijar la temperatura, así que no es reproducible
-(RNF-03). Y no es el modelo que se desplegaría. Por eso el camino por defecto sigue siendo la
-escalada determinista, y el agente queda como una envoltura segura de esa escalada para el día en
-que el cliente disponga de un modelo local de esa capacidad.
+Este contraste, sin embargo, no cambia la decisión principal de producción, por dos razones medidas
+sobre la propia infraestructura. Con Claude, los enunciados salen hacia un tercero (RNF-01) y no es
+posible fijar la temperatura (RNF-03). Con Pepo desaparece el problema de privacidad, pero al
+repetir tres veces consecutivas la misma alerta a temperatura cero se observó variabilidad en la
+prosa y en la consulta RAG causada por el \emph{batching} continuo del servidor GPU compartido,
+mientras que las salidas acotadas a esquema y compiladas de forma determinista (política declarativa
+del asistente de conectividad) resultaron 100\,\% idénticas en las tres corridas (14,66--14,78\,s).
+Por eso la escalada determinista sigue siendo el camino por defecto, y el agente queda validado como
+envoltura segura utilizable cuando la organización dispone de un servidor privado con esta capacidad.
 
 % ===========================================================================
 \section{La recuperación: un techo, su causa y su desplazamiento}
@@ -839,6 +854,7 @@ número de la regla de Wazuh que disparó la alerta.
     Foundation-Sec-8B (local)$^{*}$ & 0,31 & 0,81 & 0,88 & 0,56 & 16/16 & 0,31 \\
     Claude Haiku & 0,50 & 0,81 & 0,94 & 0,70 & 16/16 & 0,94 \\
     Claude Sonnet & 0,38 & 0,81 & 1,00 & 0,61 & 16/16 & 1,00 \\
+    Pepo (\texttt{soresu-llm})$^{\dagger}$ & \textbf{0,69} & \textbf{1,00} & \textbf{1,00} & \textbf{0,83} & 14/16 & 0,07 \\
     \bottomrule
   \end{tabular}
   \par\smallskip
@@ -846,7 +862,7 @@ número de la regla de Wazuh que disparó la alerta.
   recíproco medio. Del modelo: justificaciones que escribió el modelo y pasaron el anclaje (el resto
   cayó a la plantilla). Cita la regla: proporción de esas que mencionan el número de regla de la alerta.
   $^{*}$Con el plazo por llamada ampliado a 900\,s solo para el banco: con los 120\,s de producción,
-  sus 16 justificaciones habrían caído a la plantilla.}
+  sus 16 justificaciones habrían caído a la plantilla. $^{\dagger}$Servidor privado interno accesible por VPN (\texttt{temperature=0}).}
 \end{table}
 
 En la recuperación, ningún generador mejora con claridad la consulta fija. Con 16 alertas, cada
@@ -880,8 +896,21 @@ límites que acotan la lectura: no permite fijar la temperatura, así que no es 
 el modelo que se desplegaría. La falta de reproducibilidad se ve en los datos: una primera pasada
 de Haiku dio un rango recíproco medio de 0,73 y un 0,62 en la primera posición, frente a 0,70 y
 0,50 en la de la tabla. Los modelos locales sí son reproducibles. En el portátil, el banco completo
-tardó 21 minutos con el 1B, 18 con Qwen, 67 con Foundation-Sec y entre 6 y 7 con Claude. Los informes de cada ejecución
-están en \texttt{evaluacion/resultados/rag-agentico-modelos/}, con el procedimiento para añadir
+tardó 21 minutos con el 1B, 18 con Qwen, 67 con Foundation-Sec y entre 6 y 7 con Claude.
+
+La incorporación posterior del servidor privado de la empresa (\textbf{Pepo}, \texttt{soresu-llm})
+introdujo el hallazgo más llamativo de la tabla \ref{tab:modelos}: es el único generador que supera
+con claridad a la consulta fija en recuperación, elevando el acierto en primera posición de 0,50 a
+\textbf{0,69}, situando las dieciséis fichas esperadas entre las tres primeras (\textbf{1,00}) y
+llevando el rango recíproco medio a \textbf{0,83}, todo ello en \textbf{2,5 minutos} (152\,s para
+48 llamadas; media de 2,8\,s, máximo de 12,2\,s y cero llamadas por encima del plazo de 120\,s). En
+síntesis libre (\texttt{llm-6}), sin embargo, presenta el mismo sesgo que Qwen2.5~3B: ancla 14 de 16
+alertas (las otras dos degradan de forma segura a la plantilla) pero solo cita el identificador de
+regla en una de ellas (0,07), lo que refuerza el uso del modo estructurado (\texttt{llm-7e}) en
+producción. Los informes de cada ejecución ---incluida la campaña completa sobre Pepo, su guion
+\nolinkurl{evaluacion/evaluar_pepo.py} y el informe de la Fase~6
+(\nolinkurl{evaluacion-pepo-soresu-2026-12.md})---
+están en \nolinkurl{evaluacion/resultados/rag-agentico-modelos/}, con el procedimiento para añadir
 otros modelos.
 
 % ===========================================================================
@@ -1225,8 +1254,12 @@ no se comprobó.
       arrancar \\
     Instalación & El guion de instalación ejecutado sobre una raíz aislada & Instala, actualiza y
       desinstala \\
+    Conectividad v2 y política declarativa por prompt & Asistente por prompt sobre \texttt{soresu-llm}
+      y respaldo determinista, 10 backends, 6 transportes, catálogo cerrado de 20 acciones, TTL
+      automático, simulador en seco y maniobras auditadas & Verificado en vivo (Chrome MCP) y con
+      frenos duros (RF-15/18/19) \\
     Pruebas automatizadas & Integración continua en cada cambio (Python, visor e infraestructura) &
-      2261 casos; los tres trabajos en verde \\
+      2414 casos (1764 + 70 + 580); en verde \\
     \bottomrule
   \end{tabular}
 \end{table}

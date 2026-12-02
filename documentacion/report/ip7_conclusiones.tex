@@ -79,13 +79,17 @@ tiene que verificarse contra esa infraestructura, y así se hizo.
 
 Algo parecido ocurrió con el agente de mitigación. Con modelos locales de hasta ocho mil millones de
 parámetros no completó por sí solo ningún ciclo de razonamiento y acción, y la tentación habría sido
-concluir que el diseño no servía. Un contraste posterior, con un modelo de frontera servido por la
-misma interfaz y solo sobre el laboratorio sintético, mostró lo contrario: el mismo código eligió la
-mejor opción en los tres escenarios de escalada (sección \ref{sec:contraste-claude}). \textbf{La
-limitación era la capacidad del modelo, no la arquitectura}, y las barreras del diseño garantizan que
-un modelo pequeño nunca hace algo peor que la regla determinista. Como ese modelo no puede usarse con
-datos de un cliente ni es reproducible, la regla sigue siendo el camino por defecto; el agente queda
-listo para un modelo local capaz.
+concluir que el diseño no servía. Dos contrastes posteriores ---primero con un modelo de frontera
+servido en pruebas sobre el laboratorio sintético y después con el servidor privado de la propia
+empresa (\textbf{Pepo}, \texttt{soresu-llm} por VPN, sección \ref{sec:contraste-claude})---
+demostraron lo contrario: el mismo código eligió la mejor opción y completó \textbf{3 de 3 escenarios
+de escalada sin degradar} (en 6,3 a 16,1\,s con Pepo, dentro del perímetro privado y cumpliendo
+RNF-01), elevando además la recuperación agéntica a un rango recíproco medio de 0,83 en 2,5 minutos.
+\textbf{La limitación era la capacidad del modelo, no la arquitectura}, y las barreras del diseño
+garantizan que un modelo pequeño nunca hace algo peor que la regla determinista. Como el servidor GPU
+compartido aún introduce variabilidad en prosa a temperatura cero (RNF-03), la escalada determinista
+se mantiene como camino por defecto, mientras que el modo agente y el asistente declarativo de
+conectividad quedan validados sobre infraestructura privada real.
 
 El trabajo deja, con la misma honestidad con que reporta sus logros, tres límites identificados y no
 resueltos. El primero afecta a la propia señal que hizo posible el resultado principal: la
@@ -165,11 +169,12 @@ resto queda para quien continúe el trabajo, con el material preparado para hace
 \paragraph{Sobre el producto.}
 
 \begin{itemize}
-  \item \textbf{Repetir el contraste del agente con un modelo local capaz.} Con un modelo de frontera
-        servido en pruebas, el agente resolvió los tres escenarios de escalada sin degradar (sección
-        \ref{sec:contraste-claude}); falta comprobar si un modelo de pesos abiertos, en un equipo con
-        GPU del propio cliente y a temperatura nula, lo consigue también. Solo entonces tendría
-        sentido ofrecer el modo agente fuera del laboratorio.
+  \item \textbf{Evaluar reproducibilidad estricta en instancia dedicada del servidor privado.} El
+        contraste sobre el servidor privado de la empresa (\textbf{Pepo}, \texttt{soresu-llm}) ya
+        confirmó que el agente resuelve los tres escenarios de escalada sin degradar (sección
+        \ref{sec:contraste-claude}) y que la traducción declarativa de políticas es 100\,\%
+        reproducible; queda medir si aislar la caché y el \emph{batching} en una instancia dedicada
+        elimina también la variación en prosa libre a temperatura nula.
   \item \textbf{Llevar el almacenamiento a una base de datos antes del primer cliente de gran
         volumen.} La traza en fichero basta para el laboratorio, pero un banco genera millones de
         decisiones al año. El plan está escrito: PostgreSQL como proyección de la traza firmada, que

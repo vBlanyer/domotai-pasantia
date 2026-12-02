@@ -47,6 +47,7 @@ estructurados — un desajuste que es barato medir comparándolos contra un mode
   baseline, la curva del barrido, el análisis de errores y los umbrales calibrados devueltos a la Fase 5.
 - [guia-revision-independiente.md](guia-revision-independiente.md) — la guía para quien haga la
   revisión independiente: juzgar las justificaciones y decidir, a ciegas, las decisiones escaladas al humano.
+- [evaluacion-pepo-soresu-2026-12.md](evaluacion-pepo-soresu-2026-12.md) — evaluación comparativa sobre el servidor LLM privado de la empresa (**Pepo / `soresu-llm`**): banco oficial RAG de 16 alertas (MRR 0,83, Top 3 1,00 en 2,5 min), agente ReAct de escalación (3/3 sin degradar), reproducibilidad RNF-03, asistente declarativo por prompt v2 y concurrencia 4×.
 
 ---
 

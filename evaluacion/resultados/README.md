@@ -20,6 +20,7 @@ refleja la última corrida de ese directorio.
 | `revision-escalados.csv` | Hoja **ciega** (sin etiqueta verdadera) con una muestra estratificada de 24 de las 89 decisiones que piden validación humana (`python3 -m evaluacion.revision_escalados`): la pantalla que vería el analista y columnas para su decisión | Pendiente de rellenar (ver arriba) |
 | `revision-independiente.md` | Resumen de las dos hojas una vez rellenadas (`python3 -m evaluacion.puntuar_revision`): tasas por criterio y decisión del revisor frente a la verdad. Guía para el revisor: [guia-revision-independiente.md](../../documentacion/06-fase6-evaluacion-del-prototipo/guia-revision-independiente.md) | Se genera al puntuar |
 | `sin-rag/` · `con-rag/` | Contraste del **anclaje de la justificación** con y sin recuperación aumentada | **Históricos (02/09/2026)** — ver la nota de abajo |
+| `rag-agentico-modelos/` | Contraste de **6 modelos generadores** (1B, 3B, 8B local CPU; Claude Haiku/Sonnet; **Pepo `soresu-llm`** privado VPN) sobre las 16 alertas y 35 fichas con `bge-m3`, más la campaña de escalación ReAct y RNF-03 sobre Pepo (`2026-12-02-pepo-soresu-campana.json`) | **Vigente (02/12/2026)** — Pepo marca récord de recuperación (Hit@1 0,69 · Top 3 1,00 · MRR 0,83 en 2,5 min) y completa 3/3 escenarios del agente ReAct sin degradar. Ver [evaluacion-pepo-soresu-2026-12.md](../../documentacion/06-fase6-evaluacion-del-prototipo/evaluacion-pepo-soresu-2026-12.md) |
 
 ## Nota sobre `sin-rag/` y `con-rag/`
 

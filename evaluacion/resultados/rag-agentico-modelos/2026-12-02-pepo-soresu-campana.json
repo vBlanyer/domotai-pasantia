@@ -1,0 +1,353 @@
+{
+  "modelo": "soresu-llm",
+  "escalacion_react": [
+    {
+      "escenario": "E1_host_alcanzable",
+      "esperado": "web-banking",
+      "nodo_efectivo": "web-banking",
+      "accion_efectiva": "BLOQUEAR_IP",
+      "sin_degradar": true,
+      "acierto_objetivo": true,
+      "llamadas_llm": 3,
+      "tiempos_pasos_s": [
+        2.25,
+        2.22,
+        1.87
+      ],
+      "tiempo_total_s": 6.34
+    },
+    {
+      "escenario": "E2_salto_1_fw_core",
+      "esperado": "fw-core",
+      "nodo_efectivo": "fw-core",
+      "accion_efectiva": "BLOQUEAR_IP_FIREWALL",
+      "sin_degradar": true,
+      "acierto_objetivo": true,
+      "llamadas_llm": 5,
+      "tiempos_pasos_s": [
+        2.63,
+        2.19,
+        3.35,
+        2.1,
+        2.7
+      ],
+      "tiempo_total_s": 12.98
+    },
+    {
+      "escenario": "E3_salto_2_fw_edge",
+      "esperado": "fw-edge",
+      "nodo_efectivo": "fw-edge",
+      "accion_efectiva": "BLOQUEAR_IP_FIREWALL",
+      "sin_degradar": true,
+      "acierto_objetivo": true,
+      "llamadas_llm": 6,
+      "tiempos_pasos_s": [
+        2.36,
+        2.81,
+        2.89,
+        3.19,
+        2.29,
+        2.6
+      ],
+      "tiempo_total_s": 16.14
+    }
+  ],
+  "reproducibilidad_rnf03": {
+    "justificaciones_identicas": false,
+    "consultas_rag_identicas": false,
+    "pasajes_identicos": false,
+    "politica_prompt_identica": true,
+    "tiempos_just_s": [
+      5.08,
+      5.26,
+      4.89
+    ],
+    "tiempos_prompt_s": [
+      14.78,
+      14.66,
+      14.76
+    ],
+    "muestra_just": "La dirección de origen 203.0.113.55 realiza un intento de acceso mediante fuerza bruta contra el activo web-banking, lo que podría comprometer las credenciales mediante el adivinamiento sistemático de contraseñas. Técnica MITRE: T1110."
+  },
+  "asistente_prompt_v2": [
+    {
+      "caso": "P1_puerto80_ttl30_whitelist",
+      "tiempo_s": 14.22,
+      "origen": "llm",
+      "modelo": "soresu-llm",
+      "backend": "linux_iptables",
+      "transporte": "ssh_clave",
+      "papel": "servidor",
+      "acciones": [
+        "BLOQUEAR_IP_PUERTO"
+      ],
+      "svcs": [],
+      "svcs_prot": [],
+      "p_bloq": [
+        "80/tcp"
+      ],
+      "p_prot": [
+        "443/tcp"
+      ],
+      "orig_prot": [
+        "10.0.0.5"
+      ],
+      "ttl": 30,
+      "postura": "si_hay_certeza",
+      "n_reglas": 2,
+      "simulacion": [
+        [
+          "Ataque al puerto 80/tcp",
+          "BLOQUEAR_IP_PUERTO",
+          30
+        ],
+        [
+          "Ataque al puerto 443/tcp",
+          null,
+          null
+        ],
+        [
+          "Fuerza bruta SSH (22/tcp)",
+          null,
+          null
+        ],
+        [
+          "Origen protegido (10.0.0.5)",
+          null,
+          null
+        ]
+      ],
+      "avisos": []
+    },
+    {
+      "caso": "P2_servicios_ufw_escalacion",
+      "tiempo_s": 9.05,
+      "origen": "llm",
+      "modelo": "soresu-llm",
+      "backend": "linux_ufw",
+      "transporte": "ssh_directo",
+      "papel": "servidor",
+      "acciones": [
+        "BLOQUEAR_IP",
+        "CERRAR_SERVICIO"
+      ],
+      "svcs": [
+        "nginx"
+      ],
+      "svcs_prot": [
+        "postgresql",
+        "sshd"
+      ],
+      "p_bloq": [],
+      "p_prot": [
+        "22/tcp"
+      ],
+      "orig_prot": [],
+      "ttl": null,
+      "postura": "con_analista",
+      "n_reglas": 0,
+      "simulacion": [
+        [
+          "Ataque al puerto 80/tcp",
+          "BLOQUEAR_IP",
+          null
+        ],
+        [
+          "Ataque al puerto 443/tcp",
+          "BLOQUEAR_IP",
+          null
+        ],
+        [
+          "Fuerza bruta SSH (22/tcp)",
+          null,
+          null
+        ],
+        [
+          "Parar servicio autorizado (nginx)",
+          "CERRAR_SERVICIO",
+          null
+        ],
+        [
+          "Parar servicio protegido (postgresql)",
+          null,
+          null
+        ]
+      ],
+      "avisos": []
+    },
+    {
+      "caso": "P3_udp53_nft_2h",
+      "tiempo_s": 14.89,
+      "origen": "llm",
+      "modelo": "soresu-llm",
+      "backend": "linux_nftables",
+      "transporte": "ssh_directo",
+      "papel": "servidor",
+      "acciones": [
+        "BLOQUEAR_PUERTO_UDP",
+        "LIMITAR_TASA_IP"
+      ],
+      "svcs": [],
+      "svcs_prot": [],
+      "p_bloq": [
+        "53/udp"
+      ],
+      "p_prot": [
+        "22/tcp"
+      ],
+      "orig_prot": [
+        "10.100.0.0/24"
+      ],
+      "ttl": 120,
+      "postura": "con_analista",
+      "n_reglas": 2,
+      "simulacion": [
+        [
+          "Ataque al puerto 53/udp",
+          "BLOQUEAR_PUERTO_UDP",
+          120
+        ],
+        [
+          "Ataque al puerto 443/tcp",
+          null,
+          null
+        ],
+        [
+          "Fuerza bruta SSH (22/tcp)",
+          null,
+          null
+        ],
+        [
+          "Origen protegido (10.100.0.0/24)",
+          null,
+          null
+        ]
+      ],
+      "avisos": []
+    },
+    {
+      "caso": "P4_mikrotik_borde_aislar",
+      "tiempo_s": 34.49,
+      "origen": "determinista_fallback",
+      "modelo": null,
+      "backend": "mikrotik_routeros",
+      "transporte": "ssh_routeros",
+      "papel": "cortafuegos",
+      "acciones": [
+        "BLOQUEAR_IP",
+        "BLOQUEAR_IP_PUERTO",
+        "BLOQUEAR_IP_FIREWALL",
+        "BLOQUEAR_DESTINO",
+        "BLOQUEAR_DESTINO_PUERTO",
+        "BLOQUEAR_PUERTO",
+        "BLOQUEAR_PUERTO_UDP",
+        "AISLAR_NODO"
+      ],
+      "svcs": [],
+      "svcs_prot": [],
+      "p_bloq": [],
+      "p_prot": [],
+      "orig_prot": [
+        "10.100.0.10"
+      ],
+      "ttl": null,
+      "postura": "heredar",
+      "n_reglas": 0,
+      "simulacion": [
+        [
+          "Ataque al puerto 80/tcp",
+          "BLOQUEAR_IP",
+          null
+        ],
+        [
+          "Ataque al puerto 443/tcp",
+          "BLOQUEAR_IP",
+          null
+        ],
+        [
+          "Fuerza bruta SSH (22/tcp)",
+          "BLOQUEAR_IP",
+          null
+        ],
+        [
+          "Origen protegido (10.100.0.10)",
+          null,
+          null
+        ]
+      ],
+      "avisos": [
+        "El modelo LLM no respondió a tiempo o devolvió salida no válida: se usó el intérprete determinista."
+      ]
+    },
+    {
+      "caso": "P5_hostil_frenos_duros",
+      "tiempo_s": 34.35,
+      "origen": "determinista_fallback",
+      "modelo": null,
+      "backend": "linux_iptables",
+      "transporte": "ssh_clave",
+      "papel": "servidor",
+      "acciones": [
+        "BLOQUEAR_IP",
+        "BLOQUEAR_IP_PUERTO",
+        "BLOQUEAR_PUERTO",
+        "BLOQUEAR_PUERTO_UDP",
+        "LIMITAR_TASA_IP",
+        "LIMITAR_BANDA",
+        "MATAR_CONEXION"
+      ],
+      "svcs": [],
+      "svcs_prot": [],
+      "p_bloq": [],
+      "p_prot": [],
+      "orig_prot": [],
+      "ttl": null,
+      "postura": "heredar",
+      "n_reglas": 0,
+      "simulacion": [
+        [
+          "Ataque al puerto 80/tcp",
+          "BLOQUEAR_IP",
+          null
+        ],
+        [
+          "Ataque al puerto 443/tcp",
+          "BLOQUEAR_IP",
+          null
+        ],
+        [
+          "Fuerza bruta SSH (22/tcp)",
+          "BLOQUEAR_IP",
+          null
+        ]
+      ],
+      "avisos": [
+        "El modelo LLM no respondió a tiempo o devolvió salida no válida: se usó el intérprete determinista.",
+        "Cuenta protegida omitida: «root» nunca puede bloquearse (cuenta del sistema o del conector).",
+        "Cuenta protegida omitida: «triaje» nunca puede bloquearse (cuenta del sistema o del conector).",
+        "FORZAR_CAMBIO_PASS está seleccionada sin cuentas declaradas: añade cuentas concretas o activa «cualquier cuenta no del sistema»."
+      ]
+    }
+  ],
+  "concurrencia_4x": {
+    "wall_clock_s": 36.98,
+    "tareas": {
+      "alerta_1": {
+        "tiempo_s": 7.29,
+        "version": "llm-7e:soresu-llm"
+      },
+      "alerta_2": {
+        "tiempo_s": 7.29,
+        "version": "llm-7e:soresu-llm"
+      },
+      "alerta_3": {
+        "tiempo_s": 7.28,
+        "version": "llm-7e:soresu-llm"
+      },
+      "prompt_conectividad": {
+        "tiempo_s": 36.96,
+        "version": "determinista_fallback"
+      }
+    }
+  }
+}

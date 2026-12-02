@@ -13,6 +13,7 @@ columna «Fija» de cada fichero no usa generador y es la misma en todos.
 | `2026-11-16-foundation-sec-8b-instruct-q4_k_m.md` | Foundation-Sec-8B-Instruct (Q4_K_M de mradermacher, local) | `lab/scripts/llm-server.sh modelos/foundation-sec-8b-instruct-q4_k_m.gguf` y el banco con `--plazo 900` | 67 min |
 | `2026-11-16-claude-haiku.md` | Claude Haiku | `lab/scripts/llm_claude.py --modelo haiku` | 7 min |
 | `2026-11-16-claude-sonnet.md` | Claude Sonnet | `lab/scripts/llm_claude.py --modelo sonnet` | 6 min |
+| `2026-12-01-pepo-soresu-llm.md` | Pepo (`soresu-llm`, servidor privado VPN) | `LLM_BASE_URL=https://10.8.0.8/v1` (`LLM_MODELO=soresu-llm`, `temperature=0`) | 2,5 min (152 s · media 2,8 s) |
 
 Los ficheros `*-ronda1.md` son la primera pasada con Claude, anterior a que el banco separara las
 justificaciones del modelo de las de la plantilla (commit `fdf73c5`); se conservan porque muestran la
