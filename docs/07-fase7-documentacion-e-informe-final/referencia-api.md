@@ -1,35 +1,33 @@
-# Referencia de la API HTTP del daemon
+# Referencia de la API HTTP del daemon (MDR v2.0.0)
 
-La API que sirve el daemon en vivo (`prototipo/servicio/tablero.py`, lanzado por `stream.py --web`). La
-consume el **visor** (consola web) y puede consumirla cualquier cliente local. **No** es la interfaz
-de salida canónica hacia el cliente (esa es la **traza JSONL**, RF-13); es la interfaz de
-lectura/aprobación de la consola.
+La API que sirve el daemon en vivo (`backend/mdr/servicio/tablero.py`, lanzado por `mdr.servicio.stream --web`). La
+consume el **frontend** (`frontend/`, consola web) y puede consumirla cualquier cliente local. **No** es la interfaz
+de salida canónica hacia el cliente (esa es la **traza JSONL** + **PostgreSQL `traza_eventos`**, RF-13); es la interfaz de
+lectura/aprobación y administración de la consola.
 
 - **Dirección:** `http://127.0.0.1:<puerto>` (por defecto `8787`). **Liga solo a loopback**: no es
-  accesible desde la red. En producción los analistas llegan por **túnel SSH con el mismo puerto** y un
-  token por persona (ver el manual de producción, §9). Un proxy inverso que reescriba `Host` recibe
+  accesible desde la red. En producción los operadores llegan por **túnel SSH con el mismo puerto** y un
+  token personal en base de datos (ver el manual de producción, §9). Un proxy inverso que reescriba `Host` recibe
   `403` (la validación anti DNS-rebinding solo admite nombres de loopback).
 - **Formato:** JSON en cuerpo y respuesta. Los errores son `{"error": "<texto>"}` con el código HTTP.
-- Los esquemas autoritativos de respuesta viven, validados con Zod, en `visor/src/api.ts`; los
-  construye `prototipo/servicio/tablero.py`.
+- Los esquemas autoritativos de respuesta viven, validados con Zod, en `frontend/src/api.ts`; los
+  construye `backend/mdr/servicio/tablero.py`.
 
-## Modelo de seguridad
+## Modelo de seguridad y RBAC (v2.0.0)
 
 | Control | Qué hace | Si falla |
 |---------|----------|----------|
 | **Host** | La cabecera `Host` debe ser localhost (anti DNS-rebinding) | `403 host no permitido` |
-| **Token** (opcional, #6) | Si el daemon arrancó con `TRIAJE_CONSOLA_TOKEN` (o tokens de operador), `/api/*` exige `Authorization: Bearer <token>` | `401 no autorizado` |
+| **Token unificado en BD** (fail-closed) | Con `MDR_DB_URL` activa, `/api/*` exige **siempre** `Authorization: Bearer <token>` validado contra `operador_tokens` (hash SHA-256, activo y no expirado). Incluso con 0 operadores bloquea el acceso | `401 no autorizado` |
+| **RBAC** (`analista` / `operador` / `admin`) | Comprueba el rol verificado en BD por `(método, ruta)`. `analista`: solo lectura + `/api/asistente-ia/preguntar`; `operador`: operación SOC (aprobar, revertir, pausa, watchlist, casos, pruebas); `admin`: políticas, conectividad, asistente de red y `/api/operadores*` | `403 {"error": "permiso insuficiente ...", "rol_requerido", "tu_rol"}` |
 | **Límite de intentos** | Tras 5 tokens **distintos** fallidos en 60 s desde el mismo origen, 30 s sin evaluar ningún token suyo (ni el bueno). Repetir el mismo token caducado (el sondeo del visor) no cuenta; una petición sin cabecera tampoco | `429` con `Retry-After` y `{error, reintentar_en}` |
 | **Origin** (solo POST, anti-CSRF) | Un POST con `Origin` de un sitio ajeno se rechaza; sin `Origin` (curl) se permite | `403` |
 | **CORS** | Se refleja el `Origin` solo si es localhost (nunca `*`): una web de terceros no puede leer la API | — |
 | **Tope de cuerpo** (POST) | `Content-Length` acotado; uno negativo se rechaza | `413` |
 
-Los **estáticos** (el visor) no exigen token, para que la SPA cargue y pida el token al operador en
-su **pantalla de acceso** (no pinta ningún dato del cliente antes de autenticar). El
-**operador** de un POST sale del token cuando el daemon tiene mapa de operadores
-(`TRIAJE_CONSOLA_OPERADORES`): es autoritativo y el campo `operador` del cuerpo **se ignora** (no
-repudio). Solo sin mapa (token compartido o consola abierta) se toma el `operador` del cuerpo, sin
-verificar.
+Los **estáticos** (el frontend) no exigen token, para que la SPA cargue y pida el token al operador en
+su **pantalla de acceso** (no pinta ningún dato del cliente antes de autenticar). El **operador** y su **rol** salen
+siempre del token verificado en BD (el campo `operador` del cuerpo **se ignora**, garantizando no repudio real).
 
 ## Endpoints de lectura (GET)
 
@@ -37,7 +35,8 @@ verificar.
 |------|-----------|----------|
 | `GET /healthz` | — | Salud del **propio MDR**: `{ok, desde, alertas, lazo_quietud_s, ingesta_silencio_s, bd?}`. `ok=false` si el lazo lleva demasiado tiempo sin iterar (colgado). Con `MDR_DB_URL`, incluye el bloque `bd`. |
 | `GET /api/bd/estado` | — | Estado de la capa de base de datos (`mdr.datos`): `{activa, motor (postgresql/sqlite/null), ok, migracion, spool_pendientes}`. |
-| `GET /api/sesion` | — | Pantalla de acceso: `{requiere_token, operador}`. `operador` es el nombre que el mapa de operadores asocia al token presentado, o `null` (token compartido o consola abierta). Sin token válido, `401` como el resto de `/api/*`. |
+| `GET /api/sesion` | — | Pantalla de acceso: `{requiere_token, operador, rol, operador_id, gestion_operadores}`. `rol` ∈ `{analista, operador, admin}` y `gestion_operadores=true` solo para `admin` con BD activa. Sin token válido, `401`. |
+| `GET /api/operadores` | — | Lista operadores, roles, estado (`activo`) y sus tokens (`id`, `etiqueta`, `estado`, `ultimo_uso`, `expira_en`; nunca hashes ni secretos). **Solo `admin`** (`403` para otros roles). |
 | `GET /api/salud` | — | Salud de los **servicios del cliente** (por servicio + dependencias). |
 | `GET /api/red` | — | Mapa de la red con la actividad por equipo (`{nodos, zonas, enlaces}`). |
 | `GET /api/decisiones` | — | Las últimas 50 decisiones (resumen por fila). Cada fila incluye `enriquecimiento_origen` de la IP atacante: `{alcance (interno/externo/…), inventariado, clasificacion_ip (publica/privada/documentacion/loopback), tercero_confiable, legitimo, geolocalizable, geo, geo_base, asn}`. Reusa el actor del motor + `ipaddress`; `geo` y `asn` son **offline**: `geo = {pais, codigo, lat, lon, fuente}` sale de la base de `TRIAJE_GEOIP` (`fuente`: `dbip` o `csv`), y `geo_base` dice si hay base cargada (sin ella, `geo` es siempre `null`); `asn = {asn, org, fuente}` sale de la base de `TRIAJE_ASN`, solo para IP pública que esté en ella; si no, `null`. |
@@ -48,7 +47,7 @@ verificar.
 | `GET /api/rdns` | `ip` | **DNS inverso (PTR)** de una IP pública, bajo demanda: `{ip, rdns: str|null}`. **OPT-IN y apagado por defecto**: sin `TRIAJE_RDNS` activo devuelve siempre `rdns:null` sin tocar la red (una consulta DNS es egreso, contra RNF-01); solo IP pública (si no, `rdns:null`); `ip` no válida → `400`. Se pide desde el perfil del atacante, nunca en el sondeo. |
 | `GET /api/watchlist` | — | La **watchlist/IoC local**: `[{indicador, nota, operador, agregado_en}]` (IP o CIDR marcados por el analista). `[]` si no hay fichero. Anotación: NO toca el motor. |
 | `GET /api/consola` | `desde` (opc.) | El **feed vivo** del daemon (vista «Consola»): `{hasta, lineas: [{n, t, linea}]}` con las líneas de secuencia `n > desde` (incremental). Buffer circular acotado (últimas 1.000); las líneas van saneadas de caracteres de control. Incluye el **diario del operador**: `✓/✋/↻` veredictos humanos con su nombre, `⏻` kill switch (solo el cambio), `☰` ciclo de caso y `[inicio]` el contexto del arranque (perfil, ejecutor, ancla/firma de la traza). |
-| `GET /api/verificar` | — | Integridad de la cadena de hashes: `{ok, roto_en?, motivo?}`. |
+| `GET /api/verificar` | — | Integridad de la cadena de hashes (fichero y BD): `{ok, roto_en?, motivo?, n, bd_cadena?: {valida, total}}`. |
 | `GET /api/contenciones` | — | Las contenciones **activas** ahora mismo (array). |
 | `GET /api/pausa` | — | Estado del *kill switch*: `{pausada: bool}`. La pausa persiste en `pausa.json`, junto a la traza: sobrevive al reinicio. |
 | `GET /api/conectividad` | — | La vista Conectividad: modo del conector, clave **pública** del conector y su huella (la privada nunca se lee), equipos con su papel, puerto, usuario, huella del host fijada, última prueba y aviso operativo, permisos de la sesión (`permisos: {probar, editar, motivo, generar_clave}`), cambios recientes, zonas y estado de la rotación. Con `TRIAJE_CONECTIVIDAD_DESACTIVADA=1`, todo en solo lectura y sin leer claves del host. |
@@ -93,6 +92,10 @@ Requieren `Origin` localhost (si viene de navegador) y token si está configurad
 | `POST /api/conectividad/alta` | `{equipo, huella}` | Completa el alta: fija la clave del host confirmada y hace la prueba completa. |
 | `POST /api/conectividad/rotacion` | `{accion}` (`iniciar` · `preparar` · `retirar` · `finalizar` · `cancelar`) | Rotación de la clave del conector sin dejar a ningún equipo sin acceso. |
 | `POST /api/revertir` | `{indice, confirmar: true, operador?}` | **Revierte UNA sola contención** por su `indice` de traza (el botón por fila del panel). `{revertida: bool, detalle}`. Sin `confirmar: true` → `400`; `indice` no numérico → `400`; si el índice no es una contención activa (inexistente o ya revertida) → `409`. Serializado con el des-bloqueo en masa (mismo lock). |
+| `POST /api/operadores` | `{nombre, rol, etiqueta?, dias?, expira_en?}` | **Solo `admin`.** Crea un operador en BD y emite su primer token `mdr_…` (`201`, mostrado una sola vez). Audita en `auditoria_cambios`. |
+| `POST /api/operadores/token` | `{operador_id, etiqueta?, dias?, expira_en?}` | **Solo `admin`.** Emite un token adicional/rotado para un operador activo (`201`, sin corte). |
+| `POST /api/operadores/revocar` | `{token_id}` | **Solo `admin`.** Revoca un token al instante (`200`, siguiente petición del token recibe `401`). |
+| `POST /api/operadores/actualizar` | `{operador_id, rol?, activo?}` | **Solo `admin`.** Cambia el rol (`analista`/`operador`/`admin`) o activa/desactiva el operador (desactivar revoca todos sus tokens). Protegido contra degradar o desactivar al último `admin` activo (`400`). |
 
 ## Códigos de estado
 

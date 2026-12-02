@@ -1,6 +1,6 @@
 # Manual de usuario del MDR de triaje asistido
 
-**Edición 1.1 · diciembre de 2026 · para el MDR 1.8.** Sustituye a [`documentacion/material-superado/manual-del-analista.md`](../material-superado/manual-del-analista.md) e incorpora Conectividad v2 (política declarativa, 10 backends, 6 transportes, TTL y maniobras rápidas), los tres asistentes por prompt (Conectividad, Políticas y Asistente de red), el **Asistente IA de consulta** (solo lectura, exclusivo con LLM), el soporte para servidores LLM remotos compatibles con OpenAI (como Pepo) y la navegación interactiva desde Panel e Informe. La versión en PDF es [`manual-de-usuario.pdf`](manual-de-usuario.pdf).
+**Edición 2.0 · diciembre de 2026 · para el MDR v2.0.0.** Sustituye a [`docs/material-superado/manual-del-analista.md`](../material-superado/manual-del-analista.md) e incorpora la persistencia en **PostgreSQL 16+** (`backend/mdr/datos/`), la **autenticación unificada por token en base de datos con control de acceso por roles (RBAC)** y la vista **Operadores**, además de Conectividad v2 (política declarativa, 10 backends, 6 transportes, TTL y maniobras rápidas), los tres asistentes por prompt (Conectividad, Políticas y Asistente de red), el **Asistente IA de consulta** (solo lectura, exclusivo con LLM), el soporte para servidores LLM remotos compatibles con OpenAI (como Pepo) y la navegación interactiva desde Panel e Informe. La versión en PDF es [`manual-de-usuario.pdf`](manual-de-usuario.pdf).
 
 ## Índice
 
@@ -122,34 +122,29 @@ Cada alerta recorre siempre el mismo camino:
 
 ## 3. Roles y permisos
 
-La consola distingue tres papeles. No son cuentas distintas en un directorio: los decide cómo se
-arranca el MDR (ver la sección 5).
+A partir de **MDR v2.0.0**, la autenticación es unificada y **fail-closed**: con la base de datos activa (`MDR_DB_URL`), toda la API exige un **token personal de operador** (prefijo `mdr_`, almacenado únicamente como huella `SHA-256`) y aplica control de acceso basado en roles (**RBAC**) en tres niveles:
 
 | Rol | Quién es | Pensado para |
 |---|---|---|
-| Analista | Cualquiera que entra en la consola | Ver todo, aprobar, rechazar, reclasificar, pausar, revertir, llevar casos |
-| Operador identificado | Un analista con token personal | Lo anterior, firmado con su nombre verificado, y además editar Políticas y Conectividad |
-| Administración del MDR | Quien tiene acceso al equipo donde corre el MDR | Arrancarlo, configurar tokens y variables, mantener el perfil de la red |
+| `analista` (solo lectura) | Analista de investigación o auditoría | Consultar el tablero, investigar alertas, verificar trazas y preguntar al Asistente IA sin capacidad de alterar la red ni la configuración |
+| `operador` (SOC) | Analista operativo del turno SOC | Operar el día a día: aprobar/rechazar/reclasificar, revertir contenciones, pausar la automatización, llevar casos/Watchlist y ejecutar diagnósticos de conectividad |
+| `admin` (Administrador) | Responsable técnico del servicio MDR | Todo lo anterior, más editar Políticas de respuesta, gestionar Conectividad y Asistente de red, y administrar **Operadores y tokens** |
 
 ### Qué puede hacer cada rol
 
-| Tarea | Analista | Operador identificado | Administración |
+| Tarea | `analista` | `operador` | `admin` |
 |---|---|---|---|
-| Ver todas las vistas | Sí | Sí | Sí |
-| Aprobar, rechazar y reclasificar | Sí | Sí | Sí |
-| Pausar la automatización y revertir contenciones | Sí | Sí | Sí |
-| Llevar casos y la Watchlist | Sí | Sí | Sí |
-| Editar Políticas de respuesta | - | Sí | Sí |
-| Probar y cambiar en Conectividad, dar de alta equipos, rotar la clave | - | Sí | Sí |
-| Arrancar y detener el MDR, tokens y variables | - | - | Sí |
-| Cambiar el perfil de la red | - | - | Sí |
+| Ver todas las vistas de monitoreo e investigación y verificar trazas | Sí | Sí | Sí |
+| Consultar el **Asistente IA** (solo lectura) | Sí | Sí | Sí |
+| Aprobar, rechazar y reclasificar incidentes | - (`403`) | Sí | Sí |
+| Pausar la automatización y revertir contenciones | - (`403`) | Sí | Sí |
+| Llevar casos/notas y la Watchlist | - (`403`) | Sí | Sí |
+| Probar conectividad y simular políticas de equipo | - (`403`) | Sí | Sí |
+| Editar Políticas de respuesta (y aplicar lotes) | - (`403`) | - (`403`) | Sí |
+| Cambiar ajustes de Conectividad, alta de equipos, rotación de claves y Asistente de red | - (`403`) | - (`403`) | Sí |
+| Gestionar **Operadores y tokens** (`Configurar → Operadores` y `bin/mdr operador-db`) | - (`403`) | - (`403`) | Sí |
 
-> **Nota:** en el laboratorio, `TRIAJE_POLITICA_ABIERTA=1` y `TRIAJE_CONECTIVIDAD_ABIERTA=1` dejan
-> editar Políticas y Conectividad sin token personal. No se usan fuera del laboratorio.
-
-Cada acción que firma alguien queda con su nombre: en la traza (quién aprobó o rechazó), en las
-reversiones, en los casos y en la auditoría de Políticas y Conectividad. Con token personal el
-nombre lo pone el MDR; sin él, lo escribe el analista y no se verifica.
+Cada acción queda firmada con el **nombre verificado en base de datos** (no repudio real): en la traza encadenada, en las reversiones, en los casos y en la tabla inmutable `auditoria_cambios`. Cuando se entra con rol `analista`, la consola muestra una barra informativa de modo solo lectura; cualquier intento de escritura fuera del rol devuelve `403` sin cerrar la sesión.
 
 # Primeros pasos
 
@@ -257,37 +252,41 @@ siempre que la traza esté íntegra; si no lo está, quedan anotadas en Trazas c
 
 ## 5. Entrar y salir de la consola
 
-> **Quién puede:** cualquiera con acceso al equipo donde corre la consola y, si se exige, un token.
+> **Quién puede:** cualquier operador con un token personal activo en la base de datos (`operadores` / `operador_tokens`).
 
-### Los tres modos de acceso
+### Modelo unificado de acceso
 
-| Modo | Cómo se configura | Qué pide la consola |
-|---|---|---|
-| Abierta | Sin token: lo normal en el laboratorio | «¿Quién está al mando?» y un nombre. Arriba aparece la banda «Consola abierta» |
-| Compartida | `TRIAJE_CONSOLA_TOKEN=<token>` | El token común y después un nombre, que no se verifica |
-| Identificada | `TRIAJE_CONSOLA_OPERADORES='{"token":"nombre", …}'` | El «Token de operador». El nombre sale del token y firma cada acción |
+- **Autenticación obligatoria (fail-closed):** con `MDR_DB_URL` configurada, la consola **nunca** arranca abierta; sin token válido toda la API responde `401`.
+- **Identidad y rol verificados:** al validar el token en `GET /api/sesion`, la cabecera muestra tu nombre verificado junto a tu insignia de rol (`ADMIN`, `OPERADOR` o `ANALISTA`).
+- **Rotación y revocación en caliente:** los administradores pueden emitir un segundo token para rotar sin cortes, cambiar roles o revocar tokens al instante sin reiniciar el daemon desde **Configurar → Operadores** (solo visible para `admin`) o por CLI (`bin/mdr operador-db`). El sistema protege contra auto-bloqueo impidiendo degradar o desactivar al último `admin` activo.
 
 ### Pasos
 
 1. Abre **http://127.0.0.1:8787**. Aparece «Entrar a la consola».
-2. Escribe tu token en «Token de operador», o tu nombre si la consola lo pide.
-3. Deja marcada «Mantener la sesión en esta pestaña» si no quieres que se pida al recargar. El token
-   se guarda solo en esa pestaña, nunca en disco.
+2. Escribe o pega tu token personal (`mdr_…`) en «Token de operador».
+3. Deja marcada «Mantener la sesión en esta pestaña» si no quieres volver a introducirlo al recargar. El token vive únicamente en `sessionStorage` de esa pestaña, nunca en disco.
 4. Pulsa «Entrar». Mientras se comprueba, el botón dice «Comprobando…».
 
 ### Si algo falla
 
 | Mensaje | Qué hacer |
 |---|---|
-| «El daemon no reconoce ese token.» | Revisa el token, o pregunta con qué tokens se arrancó el MDR |
+| «El daemon no reconoce ese token.» | Revisa que esté completo o pide a un administrador que revise su estado en **Operadores** (puede haber caducado o sido revocado) |
 | «Demasiados intentos.» | Cinco tokens distintos fallidos en un minuto bloquean 30 s. Espera la cuenta atrás |
 | «No hay respuesta del servicio MDR…» | El MDR no está en marcha. La pantalla reintenta sola cada 5 s |
-| «Volver a entrar» (sobre la vista) | Tu token dejó de valer mientras trabajabas. Al entrar sigues donde estabas |
+| «Volver a entrar» (sobre la vista) | Tu token fue revocado o expiró mientras trabajabas. Al entrar con uno nuevo sigues en la misma vista |
 
 ### Salir
 
-En la cabecera, pulsa tu nombre y elige «Cerrar sesión». En consola abierta no hay sesión que
-cerrar: basta con cerrar la pestaña.
+En la cabecera, pulsa tu nombre + insignia de rol y elige «Cerrar sesión».
+
+### Gestión de operadores y tokens (`Configurar → Operadores`)
+
+Visible exclusivamente para el rol **`admin`**:
+
+- **Alta de operador:** define nombre, rol (`analista`, `operador` o `admin`), etiqueta y vigencia (30, 90, 365 días o sin caducidad). El token en claro se muestra **una sola vez** con botón «Copiar token».
+- **Rotación sin corte:** «+ Nuevo token» emite un token adicional para que el operador migre antes de revocar el anterior.
+- **Revocación y baja inmediata:** «Revocar» invalida un token al instante; «Desactivar» deshabilita al operador y revoca automáticamente todos sus tokens activos. Cada cambio queda auditado en `auditoria_cambios`.
 
 ## 6. Moverse por la consola
 

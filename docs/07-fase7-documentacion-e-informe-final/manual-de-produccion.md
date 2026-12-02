@@ -1,6 +1,6 @@
 # Manual de producción del MDR de triaje asistido
 
-**Edición 1.1 · diciembre de 2026 · para el MDR 1.8.** Cómo instalar el MDR en un equipo de la red del cliente, usar su consola (incluidos Conectividad v2, los asistentes por prompt y el **Asistente IA** de solo lectura con modelo LLM local o remoto) y mantenerlo. La versión en PDF es [`manual-de-produccion.pdf`](manual-de-produccion.pdf).
+**Edición 2.0 · diciembre de 2026 · para el MDR v2.0.0.** Cómo instalar el MDR en un equipo de la red del cliente, desplegar la base de datos **PostgreSQL 16+** (`backend/mdr/datos/`), gestionar operadores con **autenticación unificada por token y RBAC**, usar su consola (incluidos Conectividad v2, los tres asistentes por prompt, el **Asistente IA** de solo lectura con LLM local o remoto y la vista **Operadores**) y mantenerlo. La versión en PDF es [`manual-de-produccion.pdf`](manual-de-produccion.pdf).
 
 ## Índice
 
@@ -166,10 +166,10 @@ Una instalación atiende a **un cliente**: carga un solo perfil. Dos clientes so
 /opt/mdr/                          el programa: se sustituye entero al actualizar
 ├── VERSION
 ├── bin/mdr                        la herramienta mdr (también en /usr/bin/mdr)
-├── deploy/                        instalar.sh, la unidad del servicio y las plantillas
+├── backend/mdr/                   el motor, datos/ (PostgreSQL 16 / SQLite), servicio/, accion/, explicacion/
+├── deploy/                        instalar.sh, docker-compose.postgres.yml, unidad systemd y plantillas
 │                                  (perfil.ejemplo.yml, politica.ejemplo.yml, triaje.env.ejemplo)
-├── visor/dist/                    la consola web, ya construida
-└── …                              el motor, el catálogo cerrado de acciones y el corpus de las justificaciones
+└── frontend/dist/                 la consola web (mdr-frontend), ya construida
 /opt/mdr.anterior/                 la versión previa, tras actualizar: sirve para volver atrás
 
 /etc/mdr/                          lo que decide el cliente (root:triaje, 0750)
@@ -518,45 +518,68 @@ Dice cuántas alertas sabe tratar el MDR, por familia, y qué reglas del SIEM qu
 quedan sin cubrir el MDR no las contiene. Revisa también que los nombres de host de la muestra
 coinciden con los del perfil.
 
-## 9. Dar acceso a los analistas
+## 9. Base de datos PostgreSQL 16 y acceso unificado de operadores (RBAC)
 
-La consola pide un token a cada persona, y cada aprobación, reversión o cambio queda firmado con su
-nombre.
+A partir de **MDR v2.0.0**, el almacenamiento operativo y forense se respalda en **PostgreSQL 16+** mediante la capa `backend/mdr/datos/` (activada con `MDR_DB_URL`), con **autenticación unificada por token en base de datos** y control de acceso por roles (**RBAC**).
 
-> **Quién puede:** administración del MDR.
+> **Quién puede:** administración del MDR (CLI `bin/mdr`) y rol `admin` desde la vista web **Configurar → Operadores**.
 
-| Rol | Quién es | Qué puede hacer |
-|---|---|---|
-| Analista | Cualquiera con un token de la consola | Ver todo, aprobar, rechazar, reclasificar, pausar, revertir, llevar casos y la Watchlist, editar Políticas y Conectividad |
-| Administración del MDR | Quien administra el equipo MDR | Instalar y mantener el servicio, dar y quitar tokens, cambiar el perfil |
+### 9.1 Despliegue y arquitectura de PostgreSQL 16+
 
-### Dar de alta a un analista
+El esquema (`backend/mdr/datos/migraciones/001_inicial_pg.sql`, desplegable con `deploy/docker-compose.postgres.yml`) define **14 tablas operativas** (+ `esquema_migraciones`) con garantías de producción:
 
-Pídele su clave pública SSH (por ejemplo `ana.pub`) y:
+- **Integridad forense append-only:** `traza_eventos` y `auditoria_cambios` tienen *triggers* que bloquean `UPDATE`/`DELETE`, y el rol de aplicación `mdr_app` solo dispone de `SELECT, INSERT` sobre ellas (sin permiso `CREATE` en `public`).
+- **Particionado mensual automático:** `traza_eventos`, `decisiones` y `conectividad_pruebas` se particionan por rango de mes mediante la función `SECURITY DEFINER` con lista blanca `mdr_asegurar_particion_mensual`.
+- **Concurrencia y resiliencia:** `aprobaciones_pendientes` usa `SELECT ... FOR UPDATE` para impedir dobles aprobaciones; `SpoolResiliente` escribe localmente en `spool_datos.jsonl` si ocurre un microcorte de PostgreSQL y drena automáticamente al reconectar sin detener el triaje.
+- **Compatibilidad y migración:** el mismo contrato `RepositorioDatos` soporta `RepositorioSQLite` (modo WAL) para pruebas y despliegues mínimos.
 
+```bash
+# Levantar PostgreSQL 16 en loopback (puerto configurable vía MDR_PG_PORT)
+MDR_PG_PORT=5433 docker compose -f deploy/docker-compose.postgres.yml up -d
+export MDR_DB_URL="postgresql://mdr_app:mdr_app_dev@127.0.0.1:5433/mdr"
+
+# Importar una traza JSONL histórica (y su estado operativo) a PostgreSQL
+bin/mdr migrar-traza /var/lib/mdr/trazas-cliente.jsonl --con-estado
+
+# Verificar salud, versión de migración, spool e integridad SHA-256 de la BD
+bin/mdr bd-estado
 ```
-sudo mdr analista alta ana --clave-ssh ana.pub
-```
 
-La orden:
+### 9.2 Autenticación unificada por token y RBAC
 
-- genera su **token** y lo muestra **una sola vez**: entrégaselo por un canal seguro;
-- crea su cuenta en el equipo MDR, limitada al túnel de la consola: sin shell y sin poder abrir otra
-  cosa que el puerto de la consola (la primera vez, prepara el grupo `mdr-analistas` y su bloque de
-  `sshd`, que comprueba con `sshd -t` antes de aplicarlo);
-- reinicia el servicio para que el token valga.
+Con `MDR_DB_URL` configurada, la consola es **siempre fail-closed**: toda la API (`/api/*`) exige `Authorization: Bearer <token>` validado contra `operador_tokens` (incluso con 0 operadores activos devuelve `401`). Solo `/healthz` y los estáticos de login quedan fuera.
 
-Sin `--clave-ssh` solo da el token, para quien ya tenga otra forma de llegar al equipo.
-
-| Para… | Orden |
+| Rol | Permisos efectivos |
 |---|---|
-| Ver quién tiene token | `sudo mdr analista lista` |
-| Quitar el acceso a alguien | `sudo mdr analista baja ana` (retira su token y, si la creó el MDR, su cuenta). Al último analista solo se le da de baja con `--forzar`, porque la consola quedaría abierta |
-| Cambiarle el token | `baja` y de nuevo `alta … --clave-ssh <su-clave.pub>` (la `baja` también borra su cuenta) |
+| `analista` | Solo lectura: tablero, trazas, métricas, verificación de cadena (`/api/verificar`) y **Asistente IA**. Toda escritura responde `403` |
+| `operador` | Operación SOC: lo anterior + aprobar/rechazar/reclasificar, revertir contenciones, pausa, Watchlist, casos/notas y pruebas de conectividad (`/probar`, `/simular-politica`) |
+| `admin` | Control total: lo anterior + editar Políticas, configurar Conectividad/Asistente de red y administrar **Operadores y tokens** |
+
+### 9.3 Gestión de operadores por CLI y desde la consola
+
+Los tokens llevan prefijo `mdr_` (256 bits), se muestran **una sola vez** y en BD solo se almacena su hash `SHA-256`. Todas las operaciones surten efecto **en caliente sin reiniciar el servicio** y quedan registradas en `auditoria_cambios`.
+
+```bash
+# Bootstrap del primer administrador (vigencia 90 días)
+bin/mdr operador-db alta admin --rol admin --etiqueta principal --dias 90
+
+# Listar operadores, roles y estado de sus tokens
+bin/mdr operador-db lista
+
+# Rotación sin corte: emitir un segundo token y luego revocar el anterior
+bin/mdr operador-db token sofia.soc --etiqueta rotacion --dias 90
+bin/mdr operador-db revocar 2
+
+# Cambiar rol o desactivar (revoca todos los tokens al instante; protege al último admin activo)
+bin/mdr operador-db rol sofia.soc operador
+bin/mdr operador-db desactivar sofia.soc
+```
+
+Desde la web, cualquier usuario con rol **`admin`** dispone de la pestaña **Configurar → Operadores** para realizar exactamente las mismas operaciones (alta, copia única del token, rotación, revocación, cambio de rol y activar/desactivar). Para el acceso remoto por túnel SSH de los analistas en el equipo MDR, sigue disponible `sudo mdr analista alta <usuario> --clave-ssh <clave.pub>`.
 
 ### El túnel a la consola
 
-Cada analista abre, desde su puesto, un túnel **con el mismo puerto** a los dos lados:
+Cada operador abre, desde su puesto, un túnel **con el mismo puerto** a los dos lados:
 
 ```
 ssh -N -L 8787:127.0.0.1:8787 ana@equipo-mdr

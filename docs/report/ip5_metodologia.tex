@@ -745,17 +745,28 @@ cuando un equipo no responde. Se validaron al final en el laboratorio del banco,
 fallo en un equipo y lanzando un ataque real con los recortes apagados y encendidos: ninguna
 contención se perdió, y se entregan \textbf{encendidos} (sección \ref{sec:verif-produccion}).
 
-\subsection{Empaquetado, instalación y documentación}
+\subsection{Empaquetado, persistencia PostgreSQL 16, control de acceso y documentación (v2.0.0)}
 
-Por último, se resolvió cómo llega el sistema a un cliente. El proveedor genera un paquete por
-versión, sin pruebas ni datos del laboratorio; en el equipo del cliente, un único guion lo instala
-como servicio y una herramienta de administración, \texttt{mdr}, guía la configuración, da de alta a
-los analistas, escanea la postura de la red y diagnostica el estado de la instalación con el remedio
-de cada problema. La instalación se probó sobre una raíz de pruebas aislada. Para la nube, el
-despliegue se escribió además como infraestructura como código (OpenTofu \cite{opentofu}): el servicio y la consola
-en una subred privada, el modelo de lenguaje en una instancia con GPU opcional, acceso por túnel sin
-puerto público y la traza en disco cifrado; se valida de forma reproducible pero no se aplicó en una
-cuenta real. Una integración continua ejecuta en cada cambio las pruebas de Python, las del visor
-con su compilación y la validación de la infraestructura. El manual de producción que acompaña al
-paquete está escrito para quien compra el sistema, sin referencias al laboratorio; el de usuario
-describe la consola vista por vista.
+Por último, se consolidó el sistema en estructura de producto (\textbf{versión v2.0.0}): el código
+del servidor vive en \texttt{backend/mdr/}, la consola web en \texttt{frontend/}, la utilidad de
+administración en \texttt{bin/mdr} y la documentación unificada en \texttt{docs/}. Sobre esa base se
+incorporó la capa fundacional de persistencia \texttt{backend/mdr/datos/}, diseñada bajo el patrón
+repositorio con paridad entre \textbf{PostgreSQL~16+} (producción) y \textbf{SQLite~WAL} (pruebas y
+despliegues mínimos), sin introducir ciclos entre capas. El esquema PostgreSQL comprende 14 tablas
+operativas y forenses con particionado mensual automático (\texttt{traza\_eventos},
+\texttt{decisiones} y \texttt{conectividad\_pruebas}), \emph{triggers} \emph{append-only} sobre la
+traza y la auditoría, bloqueo transaccional \texttt{SELECT \dots\ FOR UPDATE} contra dobles
+aprobaciones, rol de mínimo privilegio \texttt{mdr\_app} (sin \texttt{CREATE} ni \texttt{UPDATE}/
+\texttt{DELETE} en tablas forenses) y un \emph{spool} local resiliente que absorbe microcortes de la
+base de datos sin detener el motor de triaje.
+
+Sobre el mismo motor de datos se unificó la autenticación de la consola en un único modelo
+\emph{fail-closed} por \emph{token} personal (\texttt{mdr\_\dots}, almacenado únicamente como huella
+SHA-256 en \texttt{operador\_tokens}) con control de acceso basado en roles (\textbf{RBAC}:
+\texttt{analista} de solo lectura, \texttt{operador} SOC y \texttt{admin}), protección
+\emph{anti-lockout} para impedir desactivar o degradar al último administrador activo, rotación y
+revocación en caliente sin reiniciar el servicio, y administración dual por CLI
+(\texttt{bin/mdr operador-db}) y por la vista web \textbf{Operadores} (exclusiva para
+\texttt{admin}). El empaquetado incluye despliegue reproducible por contenedor y servicio
+\texttt{systemd}, infraestructura como código en OpenTofu \cite{opentofu} y manuales de usuario y
+producción en versión \textbf{v2.0.0}.

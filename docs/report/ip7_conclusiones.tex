@@ -218,13 +218,16 @@ arquitectura.
 
 La segunda conclusión es que lo que un analista necesita para creer al sistema no es solo que
 acierte. Hace falta que nadie pueda reescribir una decisión ya tomada ---la traza encadenada,
-firmada y anclada en el propio SIEM---, que el sistema no pueda ejecutar en un equipo del cliente
-nada que no haya declarado poder ejecutar ---el conector restringido al catálogo---, que pueda
-pararse al instante y deshacer lo hecho, y que todo lo que una persona cambie desde la consola quede
-escrito con su nombre en la misma traza. Esas propiedades se verificaron (sección
-\ref{sec:verif-produccion}); lo que falta para un cliente concreto ---validar sus reglas, desplegar
-el auditor sobre su red, autorizar por escrito el alcance, custodiar los secretos--- es de la
-organización, y queda descrito con plantillas.
+firmada, anclada en el propio SIEM y persistida en tablas \emph{append-only} de PostgreSQL~16---,
+que el acceso esté unificado por \emph{token} personal con separación estricta de roles RBAC
+(\texttt{analista}, \texttt{operador} y \texttt{admin}), que el sistema no pueda ejecutar en un
+equipo del cliente nada que no haya declarado poder ejecutar ---el conector restringido al
+catálogo---, que pueda pararse al instante y deshacer lo hecho, y que todo lo que una persona
+cambie desde la consola quede escrito con su identidad verificada. Esas propiedades se verificaron
+de punta a punta en la versión \textbf{v2.0.0} tanto en modo estándar como en modo agente ReAct
+(sección \ref{sec:verif-produccion}); lo que falta para un cliente concreto ---validar sus reglas,
+desplegar el auditor sobre su red, autorizar por escrito el alcance, custodiar los secretos--- es de
+la organización, y queda descrito con plantillas.
 
 \subsection*{Trabajo futuro}
 

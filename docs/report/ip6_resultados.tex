@@ -1241,41 +1241,29 @@ no se comprobó.
 
 \begin{table}[H]
   \centering
-  \caption{Verificación de las piezas de la Fase 7}
+  \small
+  \renewcommand{\arraystretch}{0.95}
+  \caption{Verificación de las piezas de la Fase 7 y cierre v2.0.0}
   \label{tab:verif-produccion}
-  \begin{tabular}{@{}p{0.27\textwidth}p{0.42\textwidth}p{0.23\textwidth}@{}}
+  \begin{tabular}{@{}p{0.26\textwidth}p{0.44\textwidth}p{0.24\textwidth}@{}}
     \toprule
     \textbf{Pieza} & \textbf{Cómo se verificó} & \textbf{Resultado} \\
     \midrule
-    Diez familias de ataque & En vivo, con reglas reales de Wazuh y la acción ejecutada sobre el
-      laboratorio & Las diez detectan y contienen \\
-    Laboratorio bancario & Catorce nodos con dependencias; contención con cálculo de cascada &
-      Retiene lo que tumbaría un servicio \\
-    Capacidad del motor & Medida de punta a punta en un portátil sin GPU & $\approx 565$
-      decisiones/s \\
-    Reinicio del servicio & Parar y arrancar con contenciones vigentes & El estado se reconstruye
-      desde la traza \\
-    Integridad de la traza & Truncado, recreación y alteración reproducidos en vivo & Los tres
-      detectados y distinguidos \\
-    Prueba de penetración propia & Diecinueve hallazgos sobre el sistema en producción simulada &
-      16 corregidos, 3 aceptados \\
-    Recortes ante fallos de contención & En el banco, cada fallo provocado y un ataque real, con los
-      recortes apagados y encendidos & Ninguna contención perdida; se entregan encendidos \\
-    Política de la empresa & Traducción, validación, carga y consola, con pruebas automáticas y
-      una revisión final del código & La consola solo endurece; una política inválida impide
-      arrancar \\
-    Instalación & El guion de instalación ejecutado sobre una raíz aislada & Instala, actualiza y
-      desinstala \\
-    Conectividad v2 y asistentes por lenguaje natural & Asistentes por \emph{prompt} en
-      Conectividad, Políticas y Asistente de red sobre \texttt{soresu-llm} (\texttt{json\_object})
-      y respaldo determinista; catálogo de 20 acciones, 10 adaptadores, 6 transportes, TTL,
-      simulador en seco y maniobras auditadas & Verificado en vivo (5,2--10,9\,s en Pepo) y con
-      frenos duros (RF-15/18/19) \\
-    Asistente IA de consulta y navegación directa & Consultas de solo lectura ancladas en la traza
-      viva (HTTP 503 sin modelo activo) y salto directo desde gráficos, KPI y matriz ATT\&CK en
-      Panel e Informe & Verificado en vivo en Pepo (8,25\,s sobre traza del banco); sin escritura \\
-    Pruebas automatizadas & Integración continua en cada cambio (Python, visor e infraestructura) &
-      2441 casos (1782 + 70 + 589); en verde \\
+    Diez familias de ataque & En vivo, con reglas reales de Wazuh y acción ejecutada en laboratorio & Las diez detectan y contienen \\
+    Laboratorio bancario & Catorce nodos con dependencias y cálculo de cascada & Retiene lo que tumbaría un servicio \\
+    Capacidad del motor & Medida de punta a punta en portátil sin GPU & $\approx 565$ decisiones/s \\
+    Reinicio del servicio & Parar y arrancar con contenciones vigentes & Estado reconstruido desde traza \\
+    Integridad de la traza & Truncado, recreación y alteración reproducidos en vivo & Los tres detectados y distinguidos \\
+    Prueba de penetración & Diecinueve hallazgos sobre producción simulada & 16 corregidos, 3 aceptados \\
+    Recortes ante fallos & Cada fallo provocado en el banco con recortes apagados/encendidos & 0 pérdidas; se entregan encendidos \\
+    Política de la empresa & Traducción, validación, carga y consola & Solo endurece; inválida impide arrancar \\
+    Instalación & Guion de instalación sobre raíz aislada & Instala, actualiza y desinstala \\
+    Conectividad v2 y asistentes & Asistentes por \emph{prompt} en Conectividad, Políticas y Red sobre \texttt{soresu-llm} (\texttt{json\_object}); 20 acciones, 10 adaptadores, 6 transportes, TTL y maniobras & Verificado en vivo (5,2--10,9\,s en Pepo) con frenos duros \\
+    Asistente IA y navegación & Consultas de solo lectura en traza viva (HTTP~503 sin LLM) y pivote directo en Panel e Informe & Verificado en Pepo (8,25\,s); sin escritura \\
+    PostgreSQL~16 y cadena & \texttt{postgres:16-alpine}, 14 tablas, particionado mensual, \emph{triggers} \emph{append-only} y rol \texttt{mdr\_app} & Cadena SHA-256 válida (253 eventos, 0 en \emph{spool}) \\
+    Auth unificada y RBAC (v2.0.0) & \emph{Fail-closed} por \emph{token} en BD (\texttt{401}), roles \texttt{analista}/\texttt{operador}/\texttt{admin} (\texttt{403}), \emph{anti-lockout} y vista Operadores & Verificado en vivo y en pruebas \\
+    Ataques y modo agente & 12 escenarios en modo estándar + 3 en agente ReAct con Pepo (incl.\ escalada \texttt{E1} sin SSH) & 12/12 estándar y 3/3 agente mitigados; 0 fallos \\
+    Pruebas automatizadas & Integración continua (Python, frontend e infraestructura) & 2466 casos (1805 + 70 + 591); en verde \\
     \bottomrule
   \end{tabular}
 \end{table}
@@ -1309,6 +1297,24 @@ precedencia de políticas. En la misma sesión, el \textbf{Asistente IA de consu
 atacados, indicios de vulneración, contenciones fallidas y técnicas ATT\&CK--- y devolvió código
 HTTP~503 tanto en modo plantilla como al desconectar el modelo, confirmando su diseño estrictamente
 de solo lectura y exclusivo con modelo de lenguaje activo.
+
+En el cierre de la versión \textbf{v2.0.0} se ejecutó una validación integral de extremo a extremo
+sobre el laboratorio bancario con Wazuh, PostgreSQL~16, autenticación unificada por \emph{token} con
+RBAC y el modelo remoto \texttt{soresu-llm} (Pepo). En modo estándar (\texttt{--con-llm}), los doce
+escenarios contenibles o enrutables (\texttt{D1}, \texttt{A1}, \texttt{K1}, \texttt{RECON},
+\texttt{EXPLOIT}, \texttt{TELNET}, \texttt{DOS}, \texttt{INTRUSION}, \texttt{EXFIL}, \texttt{FIM},
+\texttt{MALWARE} y la escalada \texttt{E1}) se resolvieron sin ninguna contención fallida: en
+\texttt{E1}, al quedar inaccesible \texttt{web-banking} por SSH, el sistema escaló de forma
+determinista hacia \texttt{fw-core} y verificó la regla \texttt{BLOQUEAR\_IP\_FIREWALL}, mientras
+que \texttt{CUENTA} fue vetada deliberadamente por el principio de mínimo privilegio al no tener
+cuentas autorizadas en el inventario de \texttt{web-banking}. En modo agente ReAct
+(\texttt{--con-llm --agente}), los tres escenarios probados (\texttt{D1} directo, \texttt{E1} con
+escalada y \texttt{K1} con aprobación humana y aviso de cascada) finalizaron en estado
+\texttt{mitigado}; en \texttt{E1}, el guardia determinista de cadena topológica corrigió en vivo un
+intento del modelo de saltar directamente al borde y condujo la mitigación verificada en
+\texttt{fw-core}. Al concluir ambas campañas, la base de datos PostgreSQL~16 registró 253 eventos en
+\texttt{traza\_eventos} con cadena SHA-256 íntegra (\texttt{valida: true}) y cero escrituras
+pendientes en el \emph{spool}.
 
 % ===========================================================================
 \section{Limitaciones y análisis de errores}
