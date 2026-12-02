@@ -142,4 +142,39 @@ describe("Panel", () => {
     expect(screen.getByText("812")).toBeInTheDocument()
     expect(screen.getAllByText(/Sin conexión|se perdió la conexión/).length).toBeGreaterThan(0)
   })
+
+  it("los ítems de «Qué se está atacando», «Equipos más atacados», «Últimas decisiones» y KPIs redirigen con filtro", () => {
+    h.fuentes.set(getMetricasHoy, METRICAS)
+    h.fuentes.set(getMetricas, { ...METRICAS, suprimidas: 12 })
+    h.fuentes.set(getPendientes, [])
+    h.fuentes.set(getTrazasPanel, [
+      { tipo: "decision", id_decision: "d42", timestamp: hace(5), activo: "web-banking", clase: "vp_intento_acceso", contencion: "contenida" },
+      { tipo: "decision", id_decision: "d43", timestamp: hace(2), activo: "core-db", clase: "vp_reconocimiento", contencion: "contenida" },
+    ])
+    const onDec = vi.fn(), onRed = vi.fn(), onCont = vi.fn(), onInf = vi.fn()
+    render(<Dashboard conectado onVerDecisiones={onDec} onVerRed={onRed} onVerContenciones={onCont} onVerInforme={onInf} />)
+
+    // 1. Qué se está atacando -> Decisiones filtrada por clase
+    const clases = screen.getByRole("region", { name: "Qué se está atacando · 24 h" })
+    fireEvent.click(within(clases).getByRole("button", { name: /Intento de acceso/i }))
+    expect(onDec).toHaveBeenCalledWith("", "vp_intento_acceso")
+
+    // 2. Equipos más atacados -> Red seleccionando el equipo
+    const equipos = screen.getByRole("region", { name: "Equipos más atacados · 24 h" })
+    fireEvent.click(within(equipos).getByRole("button", { name: /web-banking/i }))
+    expect(onRed).toHaveBeenCalledWith("web-banking")
+
+    // 3. Últimas decisiones -> Decisiones con el id_decision
+    const ultimas = screen.getByRole("region", { name: "Últimas decisiones" })
+    fireEvent.click(within(ultimas).getByRole("button", { name: /core-db/i }))
+    expect(onDec).toHaveBeenCalledWith("d43")
+
+    // 4. KPIs superiores: Decisiones hoy, Contenidas en automático, Ruido evitado
+    fireEvent.click(screen.getByText("Decisiones hoy").closest("button")!)
+    expect(onDec).toHaveBeenCalledWith("")
+    fireEvent.click(screen.getByText("Contenidas en automático").closest("button")!)
+    expect(onCont).toHaveBeenCalled()
+    fireEvent.click(screen.getByText("Ruido evitado").closest("button")!)
+    expect(onInf).toHaveBeenCalled()
+  })
 })

@@ -21,7 +21,8 @@ import { cn } from "@/lib/utils"
 
 type Saltos = {
   onVerAprobaciones?: (id?: string) => void; onVerIncidente?: (clave: string, cidr: string) => void
-  onVerDecisiones?: (texto: string) => void; onVerSalud?: () => void; onVerInforme?: () => void; onVerRed?: () => void
+  onVerDecisiones?: (texto: string, clase?: string) => void; onVerSalud?: () => void; onVerInforme?: () => void
+  onVerRed?: (equipo?: string) => void; onVerContenciones?: () => void; onVerConectividad?: () => void
 }
 
 const PUNTO: Record<Tono, string> = { ok: "bg-ok", aviso: "bg-aviso", critico: "bg-critico", neutro: "bg-muted-foreground/50" }
@@ -133,7 +134,7 @@ function TeToca({ pend, ahora, incidentes, fallidas, sinAcceso, s }: {
             claseLetra={x.ataque ? "bg-critico/15 text-critico" : "bg-enrutado/15 text-enrutado"}
             l1={<span className={x.ataque ? "text-critico" : undefined}>{x.ataque && <b className="font-semibold">Posible ataque: </b>}El MDR no tiene acceso a <span className="font-mono text-[13px]">{x.nombre}</span> desde las {horaCorta(x.desde)}</span>}
             l2={`${x.fallos} ${x.fallos === 1 ? "fallo" : "fallos"} · las contenciones escalan directamente · se reprueba cada 60 s${x.ataque ? " · funcionaba: compruébalo antes de reaprovisionar" : ""}`}>
-            {null}
+            {s.onVerConectividad && <button type="button" onClick={s.onVerConectividad} className={cn(BOTON, "border-border bg-card hover:bg-muted")}>Conectividad</button>}
           </Tarea>
         ))}
         {sinDueno.map((e) => (
@@ -194,21 +195,39 @@ function Horas({ horas }: { horas: Hora[] }) {
   )
 }
 
-function Barras({ filas }: { filas: { nombre: ReactNode; clave: string; n: number; verde?: number }[] }) {
+function Barras({ filas, onElegir, tituloAccion }: {
+  filas: { nombre: ReactNode; clave: string; n: number; verde?: number }[]
+  onElegir?: (clave: string) => void
+  tituloAccion?: (clave: string) => string
+}) {
   const max = Math.max(1, ...filas.map((f) => f.n))
   return (
-    <div className="flex flex-col gap-2 px-4 pb-4 pt-1">
-      {filas.map((f) => (
-        <div key={f.clave} className="grid grid-cols-[minmax(0,9rem)_1fr_2.5rem] items-center gap-2 text-xs">
-          <span className="truncate">{f.nombre}</span>
-          <span className="flex h-2 overflow-hidden rounded-sm bg-muted">
-            {f.verde == null ? <i className="block h-full bg-primary" style={{ width: `${(f.n / max) * 100}%` }} /> : <>
-              <i className="block h-full bg-ok" style={{ width: `${(f.verde / max) * 100}%` }} />
-              <i className="block h-full bg-critico" style={{ width: `${((f.n - f.verde) / max) * 100}%` }} /></>}
-          </span>
-          <span className="text-right font-medium tabular-nums">{num(f.n)}</span>
-        </div>
-      ))}
+    <div className="flex flex-col gap-1 px-4 pb-4 pt-1">
+      {filas.map((f) => {
+        const contenido = (
+          <>
+            <span className="truncate">{f.nombre}</span>
+            <span className="flex h-2 overflow-hidden rounded-sm bg-muted">
+              {f.verde == null ? <i className="block h-full bg-primary" style={{ width: `${(f.n / max) * 100}%` }} /> : <>
+                <i className="block h-full bg-ok" style={{ width: `${(f.verde / max) * 100}%` }} />
+                <i className="block h-full bg-critico" style={{ width: `${((f.n - f.verde) / max) * 100}%` }} /></>}
+            </span>
+            <span className="flex items-center justify-end gap-1 font-medium tabular-nums">
+              {num(f.n)}
+              {onElegir && <span aria-hidden className="text-muted-foreground/60 group-hover:text-foreground">›</span>}
+            </span>
+          </>
+        )
+        const cls = "group grid w-full grid-cols-[minmax(0,9rem)_1fr_3rem] items-center gap-2 text-xs"
+        return onElegir ? (
+          <button key={f.clave} type="button" onClick={() => onElegir(f.clave)} title={tituloAccion?.(f.clave)}
+            className={cn(cls, "-mx-1.5 cursor-pointer rounded-md px-1.5 py-1 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring")}>
+            {contenido}
+          </button>
+        ) : (
+          <div key={f.clave} className={cn(cls, "py-0.5")}>{contenido}</div>
+        )
+      })}
       {!filas.length && <p className="py-6 text-center text-sm text-muted-foreground">Sin ataques en las últimas 24 h.</p>}
     </div>
   )
@@ -280,8 +299,10 @@ export function Dashboard({ conectado, ...s }: { conectado: boolean } & Saltos) 
 
       <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-border bg-border lg:grid-cols-5">
         <Cifra k="Decisiones hoy" v={mh ? num(mh.total) : "—"}
+          onClick={s.onVerDecisiones && (() => s.onVerDecisiones!(""))}
           sub={delta ? <span className={delta.sube ? "text-aviso" : "text-ok"}>{delta.texto}</span> : conTrazas ? `${num(llegadas)} llegaron en la última hora` : undefined} />
         <Cifra k="Contenidas en automático" v={mh ? `${Math.round(mh.pct_auto * 100)} %` : "—"}
+          onClick={s.onVerContenciones}
           sub={mh ? `falsos positivos ${(Math.round(mh.tasa_fp * 1000) / 10).toLocaleString("es")} %` : undefined} />
         <Cifra k="Esperan a un humano" v={cola ? num(cola.total) : "—"} tono={cola?.total ? "text-aviso" : undefined}
           onClick={s.onVerAprobaciones && (() => s.onVerAprobaciones!())}
@@ -290,7 +311,9 @@ export function Dashboard({ conectado, ...s }: { conectado: boolean } & Saltos) 
         <Cifra k="Incidentes abiertos" v={conTrazas ? num(abiertos.length) : "—"}
           onClick={s.onVerIncidente && abiertos[0] ? () => s.onVerIncidente!(abiertos[0].clave, abiertos[0].cidr) : undefined}
           sub={!conTrazas ? "no se pudo leer la traza" : abiertos.length ? <>{activos.length ? <span className="font-medium text-critico">{activos.length} activo{activos.length > 1 ? "s" : ""} ahora</span> : "ninguno activo"}{sinDueno.length ? ` · ${sinDueno.length} sin responsable` : ""}</> : "ninguno abierto"} />
-        <Cifra k="Ruido evitado" v={ms ? num(ms.suprimidas) : "—"} sub="alertas repetidas en esta sesión" className="col-span-2 lg:col-span-1" />
+        <Cifra k="Ruido evitado" v={ms ? num(ms.suprimidas) : "—"}
+          onClick={s.onVerInforme}
+          sub="alertas repetidas en esta sesión" className="col-span-2 lg:col-span-1" />
       </div>
 
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
@@ -332,10 +355,18 @@ export function Dashboard({ conectado, ...s }: { conectado: boolean } & Saltos) 
 
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
         <Bloque titulo="Qué se está atacando · 24 h" extra={<Enlace onClick={s.onVerInforme}>Informe</Enlace>}>
-          <Barras filas={atacado.clases.slice(0, 6).map((c) => ({ clave: c.clase, nombre: etiquetaClase(c.clase), n: c.n }))} />
+          <Barras
+            filas={atacado.clases.slice(0, 6).map((c) => ({ clave: c.clase, nombre: etiquetaClase(c.clase), n: c.n }))}
+            onElegir={s.onVerDecisiones ? (clase) => s.onVerDecisiones!("", clase) : undefined}
+            tituloAccion={(clase) => `Ver decisiones de ${etiquetaClase(clase)}`}
+          />
         </Bloque>
-        <Bloque titulo="Equipos más atacados · 24 h" extra={<Enlace onClick={s.onVerRed}>Red</Enlace>}>
-          <Barras filas={atacado.equipos.slice(0, 5).map((e) => ({ clave: e.equipo, nombre: <span className="font-mono">{e.equipo}</span>, n: e.n, verde: e.contenidas }))} />
+        <Bloque titulo="Equipos más atacados · 24 h" extra={<Enlace onClick={s.onVerRed ? () => s.onVerRed!() : undefined}>Red</Enlace>}>
+          <Barras
+            filas={atacado.equipos.slice(0, 5).map((e) => ({ clave: e.equipo, nombre: <span className="font-mono">{e.equipo}</span>, n: e.n, verde: e.contenidas }))}
+            onElegir={s.onVerRed ? (eq) => s.onVerRed!(eq) : undefined}
+            tituloAccion={(eq) => `Abrir ficha de ${eq} en Red`}
+          />
           {atacado.equipos.length > 0 && <div className="-mt-2 flex gap-3 px-4 pb-3 text-[11px] text-muted-foreground">
             <span><i className="mr-1 inline-block size-2 rounded-sm bg-ok" />contenido</span><span><i className="mr-1 inline-block size-2 rounded-sm bg-critico" />sin contener</span></div>}
         </Bloque>
@@ -343,14 +374,19 @@ export function Dashboard({ conectado, ...s }: { conectado: boolean } & Saltos) 
           <ul className="px-4 pb-2">
             {ultimas.map((d, i) => {
               const des = desenlaceDe(d)
+              const destino = d.id_decision ?? d.activo ?? ""
               return (
                 <li key={`${d.id_decision}-${i}`}>
-                  <button type="button" onClick={s.onVerDecisiones && d.id_decision ? () => s.onVerDecisiones!(d.id_decision!) : undefined}
-                    className="grid w-full grid-cols-[2.6rem_minmax(0,1fr)_auto] items-center gap-2 border-b border-border py-1.5 text-left text-[13px] last:border-0 hover:bg-muted/40">
+                  <button type="button" onClick={s.onVerDecisiones ? () => s.onVerDecisiones!(destino) : undefined}
+                    title={s.onVerDecisiones ? `Abrir detalle en Decisiones (${destino || "todas"})` : undefined}
+                    className="group -mx-1.5 grid w-[calc(100%+0.75rem)] cursor-pointer grid-cols-[2.6rem_minmax(0,1fr)_auto] items-center gap-2 rounded-md border-b border-border px-1.5 py-1.5 text-left text-[13px] transition-colors last:border-0 hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                     <span className="font-mono text-[11px] text-muted-foreground">{hora(d.timestamp)}</span>
                     <span className="truncate"><span className="font-mono text-xs">{d.activo ?? "—"}</span> · {d.clase ? etiquetaClase(d.clase) : "—"}
                       {d.veredicto_humano && <span className="text-muted-foreground"> · {d.veredicto_por ?? SIN_NOMBRE}</span>}</span>
-                    <span className={cn("rounded px-1.5 text-[11px] font-medium", PILDORA[des.tono])}>{des.texto}</span>
+                    <span className="flex items-center gap-1">
+                      <span className={cn("rounded px-1.5 text-[11px] font-medium", PILDORA[des.tono])}>{des.texto}</span>
+                      {s.onVerDecisiones && <span aria-hidden className="text-xs text-muted-foreground/60 group-hover:text-foreground">›</span>}
+                    </span>
                   </button>
                 </li>
               )

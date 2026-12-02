@@ -154,7 +154,9 @@ function Interfaz({ sesion, onCerrarSesion, onCambiarNombre }: { sesion: Sesion;
   const areaRef = useRef<HTMLElement>(null)
   useAjusteInspectores(areaRef)
   const [equipo, setEquipo] = useState<string | null>(null)
+  const [equipoRed, setEquipoRed] = useState<string | null>(null)
   const [textoDec, setTextoDec] = useState("")        // filtro de Decisiones sembrado al pivotar (p. ej. una IP)
+  const [claseDec, setClaseDec] = useState("")        // filtro de clase en Decisiones sembrado desde el Panel
   const [atacanteIp, setAtacanteIp] = useState<string | null>(null)   // perfil de atacante (drill-down)
   // A qué vista vuelve «← Volver» del perfil del atacante: la de la que se abrió (Red, Decisiones, Incidentes).
   // Antes volvía siempre a Red (24/11).
@@ -357,29 +359,31 @@ function Interfaz({ sesion, onCerrarSesion, onCambiarNombre }: { sesion: Sesion;
           {vista === "panel" && <Dashboard conectado={conectado}
             onVerAprobaciones={(id) => { setPaisAprob(""); setAprobSel(id ?? null); setVista("aprobaciones") }}
             onVerIncidente={(clave, cidr) => { setIncidenteSel({ clave, cidr }); setVista("incidentes") }}
-            onVerDecisiones={(texto) => { setEquipo(null); setTextoDec(texto); setVista("decisiones") }}
-            onVerSalud={() => setVista("salud")} onVerInforme={() => setVista("metricas")} onVerRed={() => setVista("red")} />}
+            onVerDecisiones={(texto, clase) => { setEquipo(null); setTextoDec(texto); setClaseDec(clase ?? ""); setVista("decisiones") }}
+            onVerSalud={() => setVista("salud")} onVerInforme={() => setVista("metricas")}
+            onVerRed={(eq) => { setEquipoRed(eq ?? null); setVista("red") }}
+            onVerContenciones={() => setVista("contenciones")} onVerConectividad={() => setVista("conectividad")} />}
           {vista === "metricas" && <Metricas />}
           {vista === "salud" && <Salud onVerConectividad={() => setVista("conectividad")} />}
-          {vista === "red" && <Red onVerDecisiones={(n, texto) => { setEquipo(n); setTextoDec(texto ?? ""); setVista("decisiones") }}
+          {vista === "red" && <Red equipoInicial={equipoRed} onVerDecisiones={(n, texto) => { setEquipo(n); setTextoDec(texto ?? ""); setClaseDec(""); setVista("decisiones") }}
             onVerAtacante={verAtacante}
             onVerAprobaciones={() => { setPaisAprob(""); setAprobSel(null); setVista("aprobaciones") }} onVerSalud={() => setVista("salud")} />}
           {vista === "ubicaciones" && <Ubicaciones
-            onVerPais={(pais) => { setEquipo(null); setTextoDec(pais); setVista("decisiones") }}
+            onVerPais={(pais) => { setEquipo(null); setTextoDec(pais); setClaseDec(""); setVista("decisiones") }}
             onVerAprobaciones={(pais) => { setPaisAprob(pais); setAprobSel(null); setVista("aprobaciones") }} />}
           {vista === "atacante" && atacanteIp && (
             <PerfilAtacante ip={atacanteIp} onVolver={() => setVista(volverAtacante)}
-              onVerDecisiones={(ip) => { setEquipo(null); setTextoDec(ip); setVista("decisiones") }} />
+              onVerDecisiones={(ip) => { setEquipo(null); setTextoDec(ip); setClaseDec(""); setVista("decisiones") }} />
           )}
           {vista === "decisiones" && (
-            <Decisiones equipo={equipo} textoInicial={textoDec} onQuitarEquipo={() => setEquipo(null)}
+            <Decisiones equipo={equipo} textoInicial={textoDec} claseInicial={claseDec} onQuitarEquipo={() => setEquipo(null)}
               onVerIncidente={(d) => { setIncidente(d); setVista("incidente") }}
               onVerTrazas={() => setVista("trazas")} onVerAtacante={verAtacante}
               onVerContenciones={() => setVista("contenciones")} />
           )}
           {vista === "aprobaciones" && <Aprobaciones paisInicial={paisAprob} idInicial={aprobSel} onQuitarPais={() => setPaisAprob("")} />}
           {vista === "consola" && <Consola />}
-          {vista === "trazas" && <Trazas onVerDecision={(id) => { setEquipo(null); setTextoDec(id); setVista("decisiones") }}
+          {vista === "trazas" && <Trazas onVerDecision={(id) => { setEquipo(null); setTextoDec(id); setClaseDec(""); setVista("decisiones") }}
             onVerIncidente={(clave, cidr) => { setIncidenteSel({ clave, cidr }); setVista("incidentes") }} />}
           {vista === "contenciones" && <Contenciones />}
           {vista === "watchlist" && <Watchlist />}
@@ -388,7 +392,7 @@ function Interfaz({ sesion, onCerrarSesion, onCambiarNombre }: { sesion: Sesion;
           {vista === "conectividad" && <Conectividad />}
           {vista === "incidentes" && <Incidentes claveInicial={incidenteSel?.clave ?? null}
             onSeleccionar={(clave) => setIncidenteSel((s) => (clave ? { clave, cidr: s?.cidr ?? "" } : null))}
-            onVerDecisiones={(prefijo) => { setEquipo(null); setTextoDec(prefijo); setVista("decisiones") }}
+            onVerDecisiones={(prefijo) => { setEquipo(null); setTextoDec(prefijo); setClaseDec(""); setVista("decisiones") }}
             onVerRed={() => setVista("red")} onVerAtacante={verAtacante}
             onVerContenciones={() => setVista("contenciones")} />}
           {vista === "incidente" && incidente && (

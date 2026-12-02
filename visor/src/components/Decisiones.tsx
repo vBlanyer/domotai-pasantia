@@ -292,17 +292,17 @@ function LineaDecision({ d, activa, vigilada, onAbrir }: { d: Decision; activa: 
   )
 }
 
-export function Decisiones({ equipo = null, textoInicial = "", onQuitarEquipo, onVerIncidente, onVerTrazas, onVerAtacante, onVerContenciones }: {
-  equipo?: string | null; textoInicial?: string; onQuitarEquipo?: () => void; onVerIncidente?: (d: Decision) => void
+export function Decisiones({ equipo = null, textoInicial = "", claseInicial = "", onQuitarEquipo, onVerIncidente, onVerTrazas, onVerAtacante, onVerContenciones }: {
+  equipo?: string | null; textoInicial?: string; claseInicial?: string; onQuitarEquipo?: () => void; onVerIncidente?: (d: Decision) => void
   onVerTrazas?: () => void; onVerAtacante?: (ip: string) => void; onVerContenciones?: () => void
 } = {}) {
   const r = useSondeo(getDecisiones)
   const wl = useSondeo(getWatchlist, 10000)        // orígenes en vigilancia («Revertir y vigilar»)
   const vigilados = Array.isArray(wl) ? (wl as Vigilancia[]) : []
   const [actual, setActual] = useState<string | null>(null)
-  const [filtro, setFiltro] = useState<Filtro>({ texto: textoInicial, clase: "" })
-  // Al pivotar desde otra vista (p. ej. clic en una IP atacante) se siembra el filtro de texto.
-  useEffect(() => setFiltro((f) => ({ ...f, texto: textoInicial })), [textoInicial])
+  const [filtro, setFiltro] = useState<Filtro>({ texto: textoInicial, clase: claseInicial })
+  // Al pivotar desde otra vista (p. ej. clic en una IP atacante o una clase en el Panel) se siembran los filtros.
+  useEffect(() => { setFiltro((f) => ({ ...f, texto: textoInicial, clase: claseInicial })); setActual(null) }, [textoInicial, claseInicial])
   const [desenlace, setDesenlace] = useState<FiltroDecision>("todas")
   const [pagina, setPagina] = useState(1)
   const [tam, setTam] = useState(TAM_PAGINA)

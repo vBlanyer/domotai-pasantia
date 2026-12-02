@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { getRed, getTrazas, getWatchlist, useSondeo, type Red as RedDatos, type WatchEntrada, type Decision } from "@/api"
 import { Cargando, SinConexion } from "@/components/bits"
 import { MapaRed, ESTADO_VISUAL } from "@/components/MapaRed"
@@ -23,8 +23,8 @@ function Kpi({ v, k, cls }: { v: ReactNode; k: string; cls?: string }) {
 }
 
 // El panel derecho cuando no hay equipo elegido: el resumen de la red, no un hueco.
-function ResumenRed({ red, nOrigenes, onVerAprobaciones, onVerSalud }: {
-  red: RedDatos; nOrigenes: number; onVerAprobaciones?: () => void; onVerSalud?: () => void
+function ResumenRed({ red, nOrigenes, onElegir, onVerAprobaciones, onVerSalud }: {
+  red: RedDatos; nOrigenes: number; onElegir?: (nombre: string) => void; onVerAprobaciones?: () => void; onVerSalud?: () => void
 }) {
   const internos = red.nodos.filter((n) => n.tipo !== "externo")
   const atacados = internos.filter((n) => n.actividad.estado === "atacado")
@@ -51,7 +51,9 @@ function ResumenRed({ red, nOrigenes, onVerAprobaciones, onVerSalud }: {
           <div className="mb-1.5 text-[11px] text-muted-foreground">Más atacados</div>
           <ul className="space-y-1.5">
             {masAtacados.map((n) => (
-              <li key={n.nombre} className="grid grid-cols-[96px_1fr_32px] items-center gap-2 text-xs">
+              <li key={n.nombre} onClick={() => onElegir?.(n.nombre)} tabIndex={0}
+                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onElegir?.(n.nombre) } }}
+                className="grid cursor-pointer grid-cols-[96px_1fr_32px] items-center gap-2 rounded px-1 py-0.5 text-xs transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <span className="truncate text-muted-foreground">{n.nombre}</span>
                 <span className="h-2 rounded-sm bg-muted"><span className="block h-full rounded-r-sm bg-critico" style={{ width: `${Math.round((n.actividad.objetivo / max) * 100)}%` }} /></span>
                 <span className="text-right font-medium tabular-nums">{n.actividad.objetivo}</span>
@@ -87,7 +89,8 @@ function ResumenRed({ red, nOrigenes, onVerAprobaciones, onVerSalud }: {
   )
 }
 
-export function Red({ onVerDecisiones, onVerAtacante, onVerAprobaciones, onVerSalud }: {
+export function Red({ equipoInicial = null, onVerDecisiones, onVerAtacante, onVerAprobaciones, onVerSalud }: {
+  equipoInicial?: string | null
   onVerDecisiones: (equipo: string | null, texto?: string) => void
   onVerAtacante?: (ip: string) => void
   onVerAprobaciones?: () => void
@@ -97,7 +100,8 @@ export function Red({ onVerDecisiones, onVerAtacante, onVerAprobaciones, onVerSa
   const trazas = useSondeo(getTrazas)
   const wl = useSondeo(getWatchlist)
   const watchlist: WatchEntrada[] = Array.isArray(wl) ? wl : []
-  const [sel, setSel] = useState<string | null>(null)
+  const [sel, setSel] = useState<string | null>(equipoInicial)
+  useEffect(() => { if (equipoInicial !== undefined) setSel(equipoInicial) }, [equipoInicial])
   const [capas, setCapas] = useState<Record<Capa, boolean>>({ ataques: true, cascada: true, dependencias: true })
   const [soloActividad, setSoloActividad] = useState(false)
   const [plegadas, setPlegadas] = useState<Set<string>>(new Set())
@@ -168,7 +172,7 @@ export function Red({ onVerDecisiones, onVerAtacante, onVerAprobaciones, onVerSa
                 onVerDecisiones={() => onVerDecisiones(nodo.nombre)}
                 onVerOrigen={(texto) => onVerDecisiones(null, texto)}
                 onVerAtacante={onVerAtacante} />
-            : <ResumenRed red={red} nOrigenes={origenes.total} onVerAprobaciones={onVerAprobaciones} onVerSalud={onVerSalud} />}
+            : <ResumenRed red={red} nOrigenes={origenes.total} onElegir={setSel} onVerAprobaciones={onVerAprobaciones} onVerSalud={onVerSalud} />}
         </div>
       </div>
     </div>
