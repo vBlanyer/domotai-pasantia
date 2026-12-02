@@ -1,13 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react"
 
-const h = vi.hoisted(() => ({ pol: {} as unknown, act: vi.fn(), explicar: vi.fn(), propuesta: vi.fn() }))
+const h = vi.hoisted(() => ({
+  pol: {} as unknown, act: vi.fn(), explicar: vi.fn(), propuesta: vi.fn(),
+  interpretar: vi.fn(), aplicarLote: vi.fn(),
+}))
 vi.mock("@/api", async (orig) => ({
   ...(await orig<typeof import("@/api")>()),
   useSondeo: () => h.pol,
   actualizarPolitica: (...a: unknown[]) => h.act(...a),
   getPoliticaExplicar: () => h.explicar(),
   getPoliticaPropuesta: () => h.propuesta(),
+  interpretarPromptPolitica: (...a: unknown[]) => h.interpretar(...a),
+  aplicarLotePolitica: (...a: unknown[]) => h.aplicarLote(...a),
 }))
 import { Politicas } from "./Politicas"
 
@@ -239,6 +244,36 @@ describe("Politicas con politica.yml", () => {
     fireEvent.click(screen.getByRole("button", { name: /Exportar propuesta/ }))
     await waitFor(() => expect(h.propuesta).toHaveBeenCalled())
     await waitFor(() => expect(crear).toHaveBeenCalled())
+  })
+
+  it("asistente por prompt: interpreta, muestra cambios y aplica lote en vivo", async () => {
+    h.interpretar.mockResolvedValue({
+      status: 200,
+      datos: {
+        cambios_en_vivo: [{ dimension: "zona", clave: "dmz", antes: "automatica_si_confianza", automatizacion: "humano_siempre", motivo: "endurecer dmz" }],
+        descartados: [],
+        ajustes_politica_base: {},
+        propuesta_politica_yaml: "politica:\n  version: 2\n",
+        propuesta_version: 2,
+        advertencias: [],
+        resumen: "1 cambio aplicable en vivo.",
+        prompt_hash: "sha256:abc",
+        origen: "llm",
+        modelo: "soresu-llm",
+      },
+    })
+    h.aplicarLote.mockResolvedValue({ status: 200, datos: { ok: true, aplicados: 1 } })
+    render(<Politicas />)
+    fireEvent.click(screen.getByRole("button", { name: "Con prompt" }))
+    fireEvent.change(screen.getByLabelText("Describe los cambios de política de respuesta"), {
+      target: { value: "Pon la zona dmz con analista" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Interpretar y proponer" }))
+    expect(await screen.findByText("1 cambio aplicable en vivo.")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: /Aplicar 1 cambio/ }))
+    await waitFor(() => expect(h.aplicarLote).toHaveBeenCalledWith([
+      { dimension: "zona", clave: "dmz", automatizacion: "humano_siempre" },
+    ]))
   })
 })
 

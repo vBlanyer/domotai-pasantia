@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react"
 import {
   useSondeo, getPolitica, actualizarPolitica, getPoliticaExplicar, getPoliticaPropuesta,
+  interpretarPromptPolitica, aplicarLotePolitica,
   type PoliticaEstado, type PoliticaFamilia, type ZonaPolitica, type DispositivoPolitica, type CambioPolitica,
-  type DiferenciaPolitica,
+  type DiferenciaPolitica, type PropuestaPromptPolitica,
 } from "@/api"
 import { Cargando, SinConexion, Vacio } from "@/components/bits"
 import { etiquetaClase, pasosRunbook } from "@/datos"
@@ -206,6 +207,148 @@ function Detalle({ sel }: { sel: Sel }) {
   )
 }
 
+const EJEMPLOS_PROMPT_POLITICA: [string, string][] = [
+  ["Core con analista", "En la zona Core todo requiere aprobación de un analista."],
+  ["Endurecer equipos clave", "Pon web-banking y core-db siempre con analista; el resto de DMZ automático si hay certeza."],
+  ["Fuerza bruta con analista", "Exige analista para fuerza bruta y acceso consumado; mantén reconocimiento en automático."],
+  ["Gobernanza (politica.yml)", "Sube la certeza mínima a 0.95 y pon la zona Core con analista."],
+]
+
+function AsistentePromptPolitica({ onAplicarLote, onDescargarYaml, onCerrar }: {
+  onAplicarLote: (cambios: PropuestaPromptPolitica["cambios_en_vivo"]) => Promise<void>
+  onDescargarYaml: (version: number, yaml: string) => void
+  onCerrar: () => void
+}) {
+  const [texto, setTexto] = useState("")
+  const [usarLlm, setUsarLlm] = useState(true)
+  const [cargando, setCargando] = useState(false)
+  const [aplicando, setAplicando] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [prop, setProp] = useState<PropuestaPromptPolitica | null>(null)
+
+  async function interpretar() {
+    if (!texto.trim()) return
+    setCargando(true); setError(null)
+    const r = await interpretarPromptPolitica(texto.trim(), usarLlm)
+    setCargando(false)
+    if (r.status !== 200) {
+      setError(String(r.datos.error ?? "No se pudo interpretar la instrucción."))
+      return
+    }
+    setProp(r.datos as unknown as PropuestaPromptPolitica)
+  }
+
+  async function aplicar() {
+    if (!prop || !prop.cambios_en_vivo.length) return
+    setAplicando(true); setError(null)
+    try {
+      await onAplicarLote(prop.cambios_en_vivo)
+      setProp(null); setTexto("")
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "No se pudieron aplicar los cambios.")
+    } finally {
+      setAplicando(false)
+    }
+  }
+
+  const hayBase = prop ? Object.keys(prop.ajustes_politica_base || {}).length > 0 : false
+
+  return (
+    <section aria-label="Asistente por prompt de políticas" className="rounded-lg border border-border bg-card p-4 shadow-sm space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-sm font-semibold">Asistente por prompt · Políticas de respuesta</h2>
+          <p className="text-xs text-muted-foreground">Describe reglas por zona, tipo de ataque o equipo. Los endurecimientos se aplican en vivo (`politica-operativa.yml`); cambios de gobernanza generan propuesta `politica.yml`.</p>
+        </div>
+        <button type="button" className="pol-btn" onClick={onCerrar}>Ocultar asistente</button>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        <span className="text-muted-foreground">Ejemplos:</span>
+        {EJEMPLOS_PROMPT_POLITICA.map(([etq, ej]) => (
+          <button key={etq} type="button" onClick={() => setTexto(ej)}
+            className="cursor-pointer rounded-md border border-border bg-muted/50 px-2 py-1 text-xs hover:bg-muted">
+            {etq}
+          </button>
+        ))}
+      </div>
+      <div className="space-y-2">
+        <label htmlFor="pol-prompt-txt" className="sr-only">Describe los cambios de política de respuesta</label>
+        <textarea
+          id="pol-prompt-txt"
+          rows={3}
+          value={texto}
+          onChange={(e) => setTexto(e.target.value)}
+          placeholder="Ej.: En la zona Core todo requiere analista; en DMZ automatiza reconocimiento pero pon web-banking con analista."
+          className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm outline-none focus:border-ring"
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            <input type="checkbox" checked={usarLlm} onChange={(e) => setUsarLlm(e.target.checked)} />
+            Usar modelo LLM (prioritario; si no responde, pasa al modo determinista)
+          </label>
+          <button type="button" className="pol-btn pol-btn-p" disabled={cargando || !texto.trim()} onClick={() => { void interpretar() }}>
+            {cargando ? "Interpretando…" : "Interpretar y proponer"}
+          </button>
+        </div>
+      </div>
+      {error && <p role="alert" className="pol-alert">{error}</p>}
+      {prop && (
+        <div className="space-y-3 rounded-md border border-border bg-muted/30 p-3 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium">{prop.resumen}</span>
+            <span className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground">
+              {prop.origen === "llm" ? (prop.modelo ?? "LLM") : prop.origen === "determinista_fallback" ? "Respaldo determinista" : "Determinista"}
+            </span>
+          </div>
+          {prop.advertencias.length > 0 && (
+            <ul role="status" className="space-y-1 rounded border border-aviso/40 bg-aviso/10 px-3 py-2 text-xs text-aviso">
+              {prop.advertencias.map((a, i) => <li key={i}>• {a}</li>)}
+            </ul>
+          )}
+          {prop.cambios_en_vivo.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-xs font-medium text-muted-foreground">Cambios aplicables en vivo ({prop.cambios_en_vivo.length})</div>
+              <ul className="space-y-1 text-xs">
+                {prop.cambios_en_vivo.map((c) => (
+                  <li key={`${c.dimension}:${c.clave}`} className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-card px-2.5 py-1.5">
+                    <span>
+                      <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">{c.dimension}</span>{" "}
+                      <b>{c.clave}</b>
+                      {c.motivo && <span className="text-muted-foreground"> — {c.motivo}</span>}
+                    </span>
+                    <span className="font-mono">
+                      {VALOR_LEGIBLE[c.antes ?? ""] ?? c.antes ?? "por defecto"} → <b>{VALOR_LEGIBLE[c.automatizacion ?? ""] ?? (c.automatizacion === null ? "heredar" : c.automatizacion)}</b>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {hayBase && (
+            <div className="space-y-1">
+              <div className="text-xs font-medium text-muted-foreground">Cambios para nueva versión de politica.yml (v{prop.propuesta_version})</div>
+              <pre className="max-h-48 overflow-auto rounded border border-border bg-background p-2 font-mono text-xs">{prop.propuesta_politica_yaml}</pre>
+            </div>
+          )}
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" className="pol-btn" onClick={() => setProp(null)}>Descartar</button>
+            {hayBase && (
+              <button type="button" className="pol-btn" onClick={() => onDescargarYaml(prop.propuesta_version, prop.propuesta_politica_yaml)}>
+                Descargar politica-v{prop.propuesta_version}.yml
+              </button>
+            )}
+            {prop.cambios_en_vivo.length > 0 && (
+              <button type="button" className="pol-btn pol-btn-p" disabled={aplicando} onClick={() => { void aplicar() }}>
+                {aplicando ? "Aplicando…" : `Aplicar ${prop.cambios_en_vivo.length} cambio(s) en vivo`}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}
+
 // Vista «Políticas»: editor del playbook, con el tema de consola del mockup (Politicas.css, scopeado a
 // .pol). Dos pestañas (por familia / por zona y dispositivo). Los cambios van a POST /api/politica
 // (fail-closed; exige token de operador) y las acciones destructivas quedan bloqueadas por el freno
@@ -215,6 +358,7 @@ export function Politicas() {
   const [pestana, setPestana] = useState<Pestana>("resumen")
   const [sel, setSel] = useState<Sel | null>(null)
   const [aviso, setAviso] = useState<string | null>(null)
+  const [verPrompt, setVerPrompt] = useState(false)
   // Valor elegido localmente hasta que el sondeo lo confirme (clave dimension:clave).
   const [local, setLocal] = useState<Record<string, Valor>>({})
 
@@ -313,9 +457,33 @@ export function Politicas() {
             : <><b>Sin politica.yml</b><span>: las reglas vienen del perfil. <span className="mono">mdr migrar-politica</span> las pasa a un fichero propio.</span></>}
         </div>
         <div className="pol-banner-btns">
+          <button type="button" className="pol-btn" onClick={() => setVerPrompt((v) => !v)}>
+            {verPrompt ? "Cerrar prompt" : "Con prompt"}
+          </button>
           <button type="button" className="pol-btn pol-btn-p" onClick={exportar}>Exportar propuesta v{siguiente}</button>
         </div>
       </section>
+
+      {verPrompt && (
+        <AsistentePromptPolitica
+          onCerrar={() => setVerPrompt(false)}
+          onDescargarYaml={(ver, yamlTxt) => descargar(`politica-v${ver}.yml`, yamlTxt)}
+          onAplicarLote={async (cambios) => {
+            setAviso(null)
+            const r = await aplicarLotePolitica(cambios.map((c) => ({
+              dimension: c.dimension, clave: c.clave, automatizacion: c.automatizacion,
+            })))
+            if (r.status !== 200) {
+              throw new Error(String(r.datos.error ?? "No se pudieron aplicar los cambios."))
+            }
+            setLocal((l) => {
+              const sig = { ...l }
+              for (const c of cambios) sig[`${c.dimension}:${c.clave}`] = c.automatizacion
+              return sig
+            })
+          }}
+        />
+      )}
 
       {difs.length > 0 && (
         <section aria-label="Cambios de consola pendientes" className="pol-drift">

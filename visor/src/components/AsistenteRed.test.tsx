@@ -1,13 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { render, screen, fireEvent, waitFor } from "@testing-library/react"
 
-const h = vi.hoisted(() => ({ est: {} as unknown, escanear: vi.fn(), guardar: vi.fn(), propuesta: vi.fn() }))
+const h = vi.hoisted(() => ({
+  est: {} as unknown, escanear: vi.fn(), guardar: vi.fn(), propuesta: vi.fn(),
+  interpretarPerfil: vi.fn(), guardarDesdePerfil: vi.fn(),
+}))
 vi.mock("@/api", async (orig) => ({
   ...(await orig<typeof import("@/api")>()),
   useSondeo: () => h.est,
   escanearRed: (...a: unknown[]) => h.escanear(...a),
   guardarBorrador: (...a: unknown[]) => h.guardar(...a),
   getPropuestaRed: () => h.propuesta(),
+  interpretarPromptPerfil: (...a: unknown[]) => h.interpretarPerfil(...a),
+  guardarBorradorDesdePerfil: (...a: unknown[]) => h.guardarDesdePerfil(...a),
 }))
 vi.mock("@/components/MapaRed", () => ({ MapaRed: () => <div data-testid="mapa">mapa</div> }))
 import { AsistenteRed } from "./AsistenteRed"
@@ -317,5 +322,34 @@ describe("AsistenteRed · revisión del 23/11", () => {
     h.est = { ...ESTADO, escaneando: true }
     render(<AsistenteRed />)
     expect(screen.getByText(/escaneo en marcha/)).toHaveTextContent(/conserva/)
+  })
+
+  it("asistente por prompt de perfil: interpreta y aplica cambios al borrador", async () => {
+    h.interpretarPerfil.mockResolvedValue({
+      status: 200,
+      datos: {
+        cambios: { "10.20.0.10": { criticidad: "critica", zona: "Core" } },
+        resumen_cambios: [{ ip: "10.20.0.10", nombre: "srv-app01", campo: "criticidad", antes: "media", despues: "critica" }],
+        rechazados: [],
+        validacion: { errores: [], avisos: [] },
+        perfil_yaml: "version: v0\n",
+        advertencias: [],
+        resumen: "1 cambio sobre srv-app01.",
+        prompt_hash: "sha256:def",
+        origen: "llm",
+        modelo: "soresu-llm",
+        desde_perfil_activo: false,
+      },
+    })
+    h.guardar.mockResolvedValue({ borrador: BORRADOR, rechazados: [] })
+    render(<AsistenteRed />)
+    fireEvent.click(screen.getByRole("button", { name: "Con prompt" }))
+    fireEvent.change(screen.getByLabelText("Describe cambios para el perfil de red"), {
+      target: { value: "Pon srv-app01 crítico en zona Core" },
+    })
+    fireEvent.click(screen.getByRole("button", { name: "Interpretar y proponer" }))
+    expect(await screen.findByText("1 cambio sobre srv-app01.")).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Aplicar al borrador" }))
+    await waitFor(() => expect(h.guardar).toHaveBeenCalledWith({ "10.20.0.10": { criticidad: "critica", zona: "Core" } }))
   })
 })

@@ -779,6 +779,55 @@ export type PropuestaPrompt = {
 }
 export const interpretarPromptConectividad = (equipo: string | null, prompt: string, usar_llm = true) =>
   postConectividad("/api/conectividad/interpretar-prompt", { ...(equipo ? { equipo } : {}), prompt, usar_llm })
+
+export type CambioPoliticaPropuesto = {
+  dimension: "familia" | "zona" | "activo"
+  clave: string
+  antes?: string | null
+  automatizacion: "automatica_si_confianza" | "humano_siempre" | null
+  motivo?: string
+}
+export type PropuestaPromptPolitica = {
+  cambios_en_vivo: CambioPoliticaPropuesto[]
+  descartados: { dimension: string; clave: string; automatizacion?: string | null; motivo: string }[]
+  ajustes_politica_base: Record<string, unknown>
+  propuesta_politica_yaml: string
+  propuesta_version: number
+  advertencias: string[]
+  resumen: string
+  prompt_hash: string
+  origen: string
+  modelo?: string | null
+}
+export const interpretarPromptPolitica = (prompt: string, usar_llm = true) =>
+  postConectividad("/api/politica/interpretar-prompt", { prompt, usar_llm })
+export const aplicarLotePolitica = (cambios: { dimension: "familia" | "zona" | "activo"; clave: string; automatizacion: "automatica_si_confianza" | "humano_siempre" | null }[]) =>
+  postConectividad("/api/politica/aplicar-lote", { cambios })
+
+export type CambioPerfilResumen = {
+  ip: string
+  nombre: string
+  campo: string
+  antes: unknown
+  despues: unknown
+}
+export type PropuestaPromptPerfil = {
+  cambios: Record<string, Record<string, unknown>>
+  resumen_cambios: CambioPerfilResumen[]
+  rechazados: { ip: string; campo?: string; error: string }[]
+  validacion: { errores: string[]; avisos: string[] }
+  perfil_yaml: string
+  advertencias: string[]
+  resumen: string
+  prompt_hash: string
+  origen: string
+  modelo?: string | null
+  desde_perfil_activo: boolean
+}
+export const interpretarPromptPerfil = (prompt: string, usar_llm = true) =>
+  postConectividad("/api/asistente/interpretar-prompt", { prompt, usar_llm })
+export const guardarBorradorDesdePerfil = (cambios: Record<string, Record<string, unknown>>) =>
+  postConectividad("/api/asistente/borrador-desde-perfil", { cambios })
 export const simularPoliticaEquipo = (equipo: string, candidata: Partial<DatosInventario>, escenarios?: Record<string, unknown>[]) =>
   postConectividad("/api/conectividad/simular-politica", { equipo, candidata, ...(escenarios ? { escenarios } : {}) })
 export type OperacionManiobra =

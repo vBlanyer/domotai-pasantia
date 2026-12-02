@@ -227,6 +227,47 @@ def post(srv, ruta, cuerpo, operador):
                                              **({"rechazados": len(rechazados)} if rechazados else {})})
         # Lo que no valía vuelve campo a campo: la consola lo marca en la tabla sin perder lo demás.
         return 200, {"borrador": nuevo, "rechazados": rechazados}
+    if ruta == "/api/asistente/interpretar-prompt":
+        from prototipo.explicacion import traductor_perfil as tpf
+        prompt = cuerpo.get("prompt")
+        if not isinstance(prompt, str) or not prompt.strip():
+            return 400, {"error": "describe qué zonas, criticidades o dependencias quieres definir en el perfil"}
+        usar_llm = cuerpo.get("usar_llm", True) is not False
+        try:
+            borrador = _borrador(srv)
+        except IlegibleError:
+            borrador = None
+        try:
+            res = tpf.interpretar_y_compilar(
+                prompt,
+                borrador=borrador,
+                perfil_activo=_base(srv),
+                catalogo=getattr(srv, "catalogo", None),
+                usar_llm=usar_llm,
+                generador=getattr(srv, "generador_prompt", None),
+            )
+        except ValueError as e:
+            return 400, {"error": str(e)}
+        return 200, res
+    if ruta == "/api/asistente/borrador-desde-perfil":
+        from prototipo.explicacion import traductor_perfil as tpf
+        with srv._asistente_lock:
+            try:
+                borrador = _borrador(srv)
+            except IlegibleError:
+                borrador = None
+            if borrador is None:
+                borrador = tpf.borrador_desde_perfil(_base(srv))
+                if not (borrador.get("equipos") or {}):
+                    return 404, {"error": "no hay equipos en el perfil activo"}
+            try:
+                nuevo, rechazados = ar.aplicar_cambios_parcial(borrador, cuerpo.get("cambios") or {})
+            except ValueError as e:
+                return 400, {"error": str(e)}
+            _guardar(srv.ruta_asistente_borrador, nuevo)
+        _auditar(srv, operador, "borrador_prompt", {"equipos": sorted((cuerpo.get("cambios") or {}).keys()),
+                                                    **({"rechazados": len(rechazados)} if rechazados else {})})
+        return 200, {"borrador": nuevo, "rechazados": rechazados}
     return 404, {"error": "no encontrado"}
 
 
@@ -237,16 +278,17 @@ def propuesta(srv, estado_red, registros=()):
         borrador, d = _borrador(srv), _leer_desc(srv)
     except IlegibleError as e:
         return 409, {"error": str(e)}
-    if borrador is None or d is None:
+    if borrador is None:
         return 404, {"error": "aún no hay escaneo"}
     try:
         perfil = ar.perfil_desde_borrador(borrador)
     except ValueError as e:
         return 409, {"error": f"el descubrimiento no sirve para proponer un perfil: {e}"}
     hoy = _ahora()[:10]
+    postura_obj = ar.postura_desde(d, borrador) if d is not None else {"nodos": {}}
     return 200, {"perfil_yaml": "# Propuesto por el asistente de red. Revísalo con: mdr validar-perfil perfil.yml\n"
                                 + yaml.safe_dump(perfil, allow_unicode=True, sort_keys=False),
-                 "postura_json": json.dumps(ar.postura_desde(d, borrador), ensure_ascii=False, indent=2),
+                 "postura_json": json.dumps(postura_obj, ensure_ascii=False, indent=2),
                  "politica_yaml": yaml.safe_dump(ar.politica_desde(borrador, hoy), allow_unicode=True, sort_keys=False),
                  "validacion": ar.validar(borrador, getattr(srv, "catalogo", None) or {},
                                           vistos=ar.nombres_vistos(registros)),

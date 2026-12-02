@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
   useSondeo, getAsistente, escanearRed, guardarBorrador, getPropuestaRed,
+  interpretarPromptPerfil, guardarBorradorDesdePerfil,
   type AsistenteEstado, type BorradorRed, type EquipoBorrador, type PropuestaRed, type FalloCon, type Fallo,
-  type CampoRechazado,
+  type CampoRechazado, type PropuestaPromptPerfil,
 } from "@/api"
 import { MapaRed } from "@/components/MapaRed"
 import "./AsistenteRed.css"
@@ -365,6 +366,162 @@ function Exportar({ propuesta, falloPropuesta, instalacion }: {
   )
 }
 
+const EJEMPLOS_PROMPT_PERFIL: [string, string][] = [
+  ["Core crítico", "Pon core-db y hsm con criticidad crítica en la zona Core."],
+  ["Dependencias", "web-banking y api-movil dependen de middleware; middleware depende de core-db y hsm."],
+  ["DMZ alta + no tocar", "Pon web-banking en zona DMZ con criticidad alta y marca atm como no tocar."],
+  ["Equipo frágil", "Marca taquilla como equipo frágil en zona SOC con criticidad media."],
+]
+
+function formatoValorPerfil(v: unknown): string {
+  if (Array.isArray(v)) return v.length ? v.join(", ") : "—"
+  if (typeof v === "boolean") return v ? "sí" : "no"
+  if (v == null || v === "") return "—"
+  return String(v)
+}
+
+function AsistentePromptPerfil({ hayBorrador, onAplicar, onCerrar }: {
+  hayBorrador: boolean
+  onAplicar: (cambios: Record<string, Record<string, unknown>>, desdePerfil: boolean) => Promise<void>
+  onCerrar: () => void
+}) {
+  const [texto, setTexto] = useState("")
+  const [usarLlm, setUsarLlm] = useState(true)
+  const [cargando, setCargando] = useState(false)
+  const [aplicando, setAplicando] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [prop, setProp] = useState<PropuestaPromptPerfil | null>(null)
+
+  async function interpretar() {
+    if (!texto.trim()) return
+    setCargando(true); setError(null)
+    const r = await interpretarPromptPerfil(texto.trim(), usarLlm)
+    setCargando(false)
+    if (r.status !== 200) {
+      setError(String(r.datos.error ?? "No se pudo interpretar la instrucción."))
+      return
+    }
+    setProp(r.datos as unknown as PropuestaPromptPerfil)
+  }
+
+  async function aplicar() {
+    if (!prop || !Object.keys(prop.cambios).length) return
+    setAplicando(true); setError(null)
+    try {
+      await onAplicar(prop.cambios, prop.desde_perfil_activo || !hayBorrador)
+      setProp(null); setTexto("")
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "No se pudieron aplicar los cambios al borrador.")
+    } finally {
+      setAplicando(false)
+    }
+  }
+
+  return (
+    <section aria-label="Asistente por prompt de perfil de red" className="asr-tarjeta space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="m-0">Asistente por prompt · Perfil de red (perfil.yml)</h2>
+          <p className="asr-ayuda">
+            Describe zonas, criticidades, dependencias en cascada o equipos «no tocar». {hayBorrador
+              ? "Trabaja sobre el borrador actual sin escribir el perfil vivo."
+              : "Aunque no haya escaneo previo, puede partir de tu perfil.yml activo para proponer un borrador revisable."}
+          </p>
+        </div>
+        <button type="button" className="asr-sec" onClick={onCerrar}>Ocultar asistente</button>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        <span className="text-muted-foreground">Ejemplos:</span>
+        {EJEMPLOS_PROMPT_PERFIL.map(([etq, ej]) => (
+          <button key={etq} type="button" onClick={() => setTexto(ej)}
+            className="cursor-pointer rounded-md border border-border bg-muted/50 px-2 py-1 text-xs hover:bg-muted">
+            {etq}
+          </button>
+        ))}
+      </div>
+      <div className="space-y-2">
+        <label htmlFor="asr-prompt-txt" className="asr-oculto">Describe cambios para el perfil de red</label>
+        <textarea
+          id="asr-prompt-txt"
+          rows={3}
+          value={texto}
+          onChange={(e) => setTexto(e.target.value)}
+          placeholder="Ej.: Pon core-db y hsm con criticidad crítica en zona Core; web-banking depende de middleware."
+          className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm outline-none focus:border-ring"
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            <input type="checkbox" checked={usarLlm} onChange={(e) => setUsarLlm(e.target.checked)} />
+            Usar modelo LLM (prioritario; si no responde, pasa al modo determinista)
+          </label>
+          <button type="button" className="asr-primario" disabled={cargando || !texto.trim()} onClick={() => { void interpretar() }}>
+            {cargando ? "Interpretando…" : "Interpretar y proponer"}
+          </button>
+        </div>
+      </div>
+      {error && <p role="alert" className="asr-error">{error}</p>}
+      {prop && (
+        <div className="space-y-3 rounded-md border border-border bg-muted/30 p-3 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium">{prop.resumen}</span>
+            <div className="flex items-center gap-1.5">
+              {prop.desde_perfil_activo && (
+                <span className="rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground">perfil.yml activo</span>
+              )}
+              <span className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground">
+                {prop.origen === "llm" ? (prop.modelo ?? "LLM") : prop.origen === "determinista_fallback" ? "Respaldo determinista" : "Determinista"}
+              </span>
+            </div>
+          </div>
+          {prop.advertencias.length > 0 && (
+            <ul role="status" className="space-y-1 rounded border border-aviso/40 bg-aviso/10 px-3 py-2 text-xs text-aviso">
+              {prop.advertencias.map((a, i) => <li key={i}>• {a}</li>)}
+            </ul>
+          )}
+          {prop.resumen_cambios.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-xs font-medium text-muted-foreground">Cambios propuestos ({prop.resumen_cambios.length})</div>
+              <ul className="space-y-1 text-xs">
+                {prop.resumen_cambios.map((c, idx) => (
+                  <li key={`${c.ip}:${c.campo}:${idx}`} className="flex flex-wrap items-center justify-between gap-2 rounded border border-border bg-card px-2.5 py-1.5">
+                    <span><b>{c.nombre}</b> <span className="asr-mono text-muted-foreground">({c.ip})</span> · <span className="font-mono">{c.campo}</span></span>
+                    <span className="font-mono">{formatoValorPerfil(c.antes)} → <b>{formatoValorPerfil(c.despues)}</b></span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="text-xs">
+            {prop.validacion.errores.length === 0
+              ? <span className="asr-ok">Validación: sin errores · {prop.validacion.avisos.length} aviso(s)</span>
+              : <span className="asr-error">Validación: {prop.validacion.errores.length} error(es) ({prop.validacion.errores.join(" · ")})</span>}
+          </div>
+          {prop.perfil_yaml && (
+            <details className="text-xs">
+              <summary className="cursor-pointer font-medium text-muted-foreground">Vista previa de perfil.yml propuesto</summary>
+              <pre className="asr-pre mt-2 max-h-52 overflow-auto">{prop.perfil_yaml}</pre>
+            </details>
+          )}
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" className="asr-sec" onClick={() => setProp(null)}>Descartar</button>
+            {prop.perfil_yaml && (
+              <button type="button" className="asr-sec" disabled={prop.validacion.errores.length > 0}
+                onClick={() => descargar("perfil.yml", prop.perfil_yaml, "application/x-yaml")}>
+                Descargar perfil.yml
+              </button>
+            )}
+            {Object.keys(prop.cambios).length > 0 && (
+              <button type="button" className="asr-primario" disabled={aplicando} onClick={() => { void aplicar() }}>
+                {aplicando ? "Aplicando…" : "Aplicar al borrador"}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}
+
 export function AsistenteRed() {
   const t = useSondeo(getAsistente, 3000)
   // El fallo del último escaneo viaja como `error_escaneo`: aquí `error` es solo el del sondeo.
@@ -377,6 +534,7 @@ export function AsistenteRed() {
   const [fallo, setFallo] = useState<string | null>(null)
   const [rechazos, setRechazos] = useState<Rechazos>({})
   const [guardados, setGuardados] = useState(0)
+  const [verPrompt, setVerPrompt] = useState(false)
   const pendiente = useRef<Record<string, Partial<EquipoBorrador>>>({})
   const reloj = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -444,9 +602,38 @@ export function AsistenteRed() {
   return (
     <div className="asr">
       {/* el título ya está en la barra superior, como en las demás vistas */}
-      <header className="asr-cab">
+      <header className="asr-cab flex flex-wrap items-center justify-between gap-2">
         <p>Describe una red nueva a partir de un escaneo. Propone el perfil para que lo revises; no lo aplica.</p>
+        <button type="button" className="asr-sec" onClick={() => setVerPrompt((v) => !v)}>
+          {verPrompt ? "Cerrar prompt" : "Con prompt"}
+        </button>
       </header>
+      {verPrompt && (
+        <AsistentePromptPerfil
+          hayBorrador={!!borrador}
+          onCerrar={() => setVerPrompt(false)}
+          onAplicar={async (cambios, desdePerfil) => {
+            if (desdePerfil) {
+              const r = await guardarBorradorDesdePerfil(cambios)
+              if (r.status !== 200) throw new Error(String(r.datos.error ?? "No se pudo guardar el borrador."))
+              const b = r.datos.borrador as BorradorRed
+              const rech = (r.datos.rechazados as CampoRechazado[] | undefined) ?? []
+              setLocal(conRechazos(b, cambios as Record<string, Partial<EquipoBorrador>>, rech))
+              setRechazos((prev) => juntarRechazos(prev, cambios as Record<string, Partial<EquipoBorrador>>, rech))
+              setFallo(rech.length ? `No se guardó: ${rech.map((x) => x.error).join(" · ")}` : null)
+              setGuardados((n) => n + 1)
+              setPaso(2)
+              return
+            }
+            const { borrador: guardado, rechazados: rech } = await guardarBorrador(cambios as Record<string, Partial<EquipoBorrador>>)
+            setLocal(conRechazos(guardado, cambios as Record<string, Partial<EquipoBorrador>>, rech))
+            setRechazos((prev) => juntarRechazos(prev, cambios as Record<string, Partial<EquipoBorrador>>, rech))
+            setFallo(rech.length ? `No se guardó: ${rech.map((x) => x.error).join(" · ")}` : null)
+            setGuardados((n) => n + 1)
+            setPaso(2)
+          }}
+        />
+      )}
       <div role="tablist" aria-label="Pasos del asistente" className="asr-pasos">
         {pasos.map(([n, nombre]) => (
           <button key={n} type="button" role="tab" aria-selected={actual === n} className={actual === n ? "on" : ""}

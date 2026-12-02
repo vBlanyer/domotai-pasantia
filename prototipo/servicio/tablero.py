@@ -1322,6 +1322,88 @@ class _Manejador(BaseHTTPRequestHandler):
                 ps.registrar_auditoria(s.ruta_auditoria, operador, dim, clave, antes, valor)
         return self._responder({"ok": True, "dimension": dim, "clave": clave, "automatizacion": valor})
 
+    def _post_politica_interpretar_prompt(self, s, cuerpo, operador):
+        """POST /api/politica/interpretar-prompt: traduce lenguaje natural a cambios de política
+        (overlay operativo en vivo + propuesta descargable de politica.yml) sin escribir nada."""
+        from prototipo.explicacion import traductor_politica_respuesta as tpr
+        from prototipo.servicio import politica_store as ps
+        hay_mapa = bool(getattr(s, "operadores", None))
+        if not operador or not (hay_mapa or os.environ.get("TRIAJE_POLITICA_ABIERTA") == "1"):
+            return self._responder({"error": "operador no identificado"}, 403)
+        prompt = cuerpo.get("prompt")
+        if not isinstance(prompt, str) or not prompt.strip():
+            return self._responder({"error": "describe qué reglas quieres cambiar por zona, tipo de ataque o equipo"}, 400)
+        usar_llm = cuerpo.get("usar_llm", True) is not False
+        base = getattr(s, "_perfil_base", None) or {}
+        overlay = ps.cargar_overlay(s.ruta_overlay) if getattr(s, "ruta_overlay", None) else {}
+        try:
+            res = tpr.interpretar_y_compilar(
+                prompt, base, s.perfil, s.catalogo,
+                resumen_familias=politica_resumen(s.catalogo, base),
+                politica_info=getattr(s, "politica_info", None),
+                overlay_actual=overlay,
+                usar_llm=usar_llm,
+                generador=getattr(s, "generador_prompt", None),
+            )
+        except ValueError as ex:
+            return self._responder({"error": str(ex)}, 400)
+        return self._responder(res, 200)
+
+    def _post_politica_aplicar_lote(self, s, cuerpo, operador):
+        """POST /api/politica/aplicar-lote: aplica atómicamente una lista de cambios validados
+        al overlay operativo (politica-operativa.yml), con los mismos frenos duros que POST /api/politica."""
+        from prototipo.motor import perfil as perfilm
+        from prototipo.servicio import politica_store as ps
+        if not getattr(s, "ruta_overlay", None):
+            return self._responder({"error": "edición de políticas no configurada"}, 503)
+        hay_mapa = bool(getattr(s, "operadores", None))
+        if not operador or not (hay_mapa or os.environ.get("TRIAJE_POLITICA_ABIERTA") == "1"):
+            return self._responder({"error": "operador no identificado"}, 403)
+        cambios = cuerpo.get("cambios")
+        if not isinstance(cambios, list) or not cambios:
+            return self._responder({"error": "se requiere una lista no vacía de cambios"}, 400)
+        base = s._perfil_base
+        conocidas = {
+            "familia": set(familias.registro()),
+            "zona": set(((base.get("red") or {}).get("zonas") or {})),
+            "activo": set(base.get("activos") or {}),
+        }
+        res_fams = {f["familia"]: f for f in politica_resumen(s.catalogo, base)}
+        validados = []
+        for item in cambios[:40]:
+            if not isinstance(item, dict):
+                return self._responder({"error": "cambio inválido en el lote"}, 400)
+            dim, clave, valor = item.get("dimension"), item.get("clave"), item.get("automatizacion")
+            if dim not in ps.DIMENSIONES or not isinstance(clave, str) or clave not in conocidas[dim]:
+                return self._responder({"error": f"dimensión/clave inválida: {dim}:{clave}"}, 400)
+            if valor not in ("automatica_si_confianza", "humano_siempre", None):
+                return self._responder({"error": f"automatización inválida para {clave}"}, 400)
+            if dim == "familia" and valor == "automatica_si_confianza":
+                fila = res_fams.get(clave)
+                if fila and (fila["automatizacion"] == "nunca_automatica" or fila.get("accion") is None):
+                    return self._responder({"error": f"familia «{clave}» no admite automatización"}, 400)
+            if perfilm.cambio_afloja(base, ps.DIMENSIONES[dim], clave, valor):
+                return self._responder({"error": f"«{clave}» exige analista en politica.yml: la consola solo endurece"}, 400)
+            validados.append((dim, clave, valor))
+        with s._politica_lock:
+            overlay_ant = ps.cargar_overlay(s.ruta_overlay)
+            overlay = overlay_ant
+            previos = []
+            for dim, clave, valor in validados:
+                antes = ((overlay.get(ps.DIMENSIONES[dim]) or {}).get(clave) or {}).get("automatizacion")
+                previos.append((dim, clave, antes, valor))
+                overlay = ps.aplicar_cambio(overlay, dim, clave, valor)
+            candidato = perfilm.fusionar_politicas(base, overlay)
+            nuevos = [a for a in perfilm.validar(candidato) if a not in perfilm.validar(base)]
+            if nuevos:
+                return self._responder({"error": "política inválida", "avisos": nuevos}, 400)
+            ps.guardar_overlay(s.ruta_overlay, overlay)
+            s.perfil = candidato
+            if getattr(s, "ruta_auditoria", None):
+                for dim, clave, antes, valor in previos:
+                    ps.registrar_auditoria(s.ruta_auditoria, operador, dim, clave, antes, valor)
+        return self._responder({"ok": True, "aplicados": len(validados)})
+
     def do_POST(self):
         # Guardia de seguridad ANTES de resolver nada (el POST ejecuta una contención real): Host del
         # propio tablero (anti-rebinding) y Origin de confianza (anti-CSRF entre-sitios).
@@ -1335,7 +1417,9 @@ class _Manejador(BaseHTTPRequestHandler):
             s = self.server
             ruta = self.path.split("?", 1)[0]
             if ruta not in ("/api/aprobar", "/api/pausa", "/api/revertir-todo", "/api/revertir", "/api/caso", "/api/watchlist", "/api/politica",
+                            "/api/politica/interpretar-prompt", "/api/politica/aplicar-lote",
                             "/api/asistente/escanear", "/api/asistente/borrador",
+                            "/api/asistente/interpretar-prompt", "/api/asistente/borrador-desde-perfil",
                             "/api/conectividad", "/api/conectividad/probar", "/api/conectividad/leer-clave-host",
                             "/api/conectividad/clave-host", "/api/conectividad/inventario",
                             "/api/conectividad/inventario/quitar", "/api/conectividad/alta", "/api/conectividad/rotacion",
@@ -1360,6 +1444,10 @@ class _Manejador(BaseHTTPRequestHandler):
                                          self.headers.get("Authorization"), cuerpo)
             if ruta == "/api/politica":   # edita la postura de automatización (overlay operativo, fail-closed)
                 return self._post_politica(s, cuerpo, operador)
+            if ruta == "/api/politica/interpretar-prompt":
+                return self._post_politica_interpretar_prompt(s, cuerpo, operador)
+            if ruta == "/api/politica/aplicar-lote":
+                return self._post_politica_aplicar_lote(s, cuerpo, operador)
             if ruta.startswith("/api/asistente/"):   # asistente de red: escanear y borrador (fail-closed, auditado)
                 from prototipo.servicio import asistente_web
                 codigo, resp = asistente_web.post(s, ruta, cuerpo, operador)
