@@ -358,6 +358,29 @@ class TestTraductorPolitica(unittest.TestCase):
         escenarios = {s["escenario"]: s["accion_final"] for s in res_guard["simulacion"]}
         self.assertEqual(escenarios.get("Ataque al puerto 53/udp"), "BLOQUEAR_IP_PUERTO")
         self.assertEqual(escenarios.get("Parar servicio autorizado (nginx)"), "CERRAR_SERVICIO")
+
+        # 5. "Bloquea solo el servicios postgresql" en determinista + normalización de protocolo "any" -> "cualquiera"
+        res_pg = tp.interpretar_y_compilar(
+            "Bloquea solo el servicios postgresql si se recibe un ataque",
+            self.cat, usar_llm=False,
+        )
+        self.assertIn("postgresql", res_pg["propuesta"]["servicios_permitidos"])
+        self.assertIn("CERRAR_SERVICIO", res_pg["propuesta"]["acciones_efectivas"])
+
+        res_any = tp.validar_y_compilar({
+            "backend": "linux_iptables", "transporte": "ssh_clave", "papel": "servidor",
+            "acciones_permitidas": ["OBS_CONEXIONES", "LIMITAR_TASA_IP"],
+            "servicios_permitidos": [], "servicios_protegidos": [],
+            "cuentas_permitidas": [], "cuentas_cualquiera": False,
+            "puertos_bloqueables": ["8080/tcp"], "puertos_protegidos": ["5432/tcp"],
+            "origenes_protegidos": ["10.100.0.10"], "ttl_defecto_min": None,
+            "reglas_triaje": [{"nombre": "Limitar 8080", "puertos": [8080], "todos_los_puertos": False,
+                               "protocolo": "any", "accion": "LIMITAR_TASA_IP", "postura": "con_analista", "ttl_min": None}],
+            "automatizacion_equipo": "con_analista", "resumen": "Prueba protocolo any",
+        }, self.cat)
+        self.assertEqual(len(res_any["propuesta"]["reglas_triaje"]), 1)
+        self.assertEqual(res_any["propuesta"]["reglas_triaje"][0]["cuando"]["protocolo"], "cualquiera")
+        self.assertEqual(res_any["advertencias"], [])
         self.assertIsNone(escenarios.get("Parar servicio protegido (postgresql)"))
 
 

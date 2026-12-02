@@ -380,7 +380,7 @@ def _invocar_http(peticion, timeout, _abrir, ctx_tls):
 
 def generador_servidor(prompt, url=None, n_tokens=260, temperatura=0, esquema=None,
                        rol=None, timeout=240, _abrir=urllib.request.urlopen, prioridad=False,
-                       api_key=None, modelo=None):
+                       api_key=None, modelo=None, preferir_json_object=False):
     """Ejecutor del LLM contra un servidor compatible OpenAI (`llama-server` local o gateway
     remoto como Pepo / LiteLLM / vLLM).
 
@@ -426,17 +426,36 @@ def generador_servidor(prompt, url=None, n_tokens=260, temperatura=0, esquema=No
     if restante is None:
         return ""
     try:
-        intentos = [cuerpo]
-        if es_remoto and esquema is not None:
+        if es_remoto and esquema is not None and preferir_json_object:
+            # Gateways remotos (p. ej. vLLM/xgrammar con Gemma-4) pueden entrar en bucle de
+            # espacios con `json_schema` anidado; `json_object` + claves en el prompt evita ese
+            # fallo y reduce la latencia ~4x manteniendo la validación dura en Python.
             sin_schema_estricto = dict(cuerpo, response_format={"type": "json_object"})
             sin_rf = {k: v for k, v in cuerpo.items() if k != "response_format"}
-            intentos.extend([sin_schema_estricto, sin_rf])
+            intentos = [sin_schema_estricto, sin_rf]
+        else:
+            intentos = [cuerpo]
+            if es_remoto and esquema is not None:
+                sin_schema_estricto = dict(cuerpo, response_format={"type": "json_object"})
+                sin_rf = {k: v for k, v in cuerpo.items() if k != "response_format"}
+                intentos.extend([sin_schema_estricto, sin_rf])
         datos = None
         for idx, payload in enumerate(intentos):
             peticion = urllib.request.Request(endpoint, json.dumps(payload).encode("utf-8"), cabeceras)
             try:
                 with _invocar_http(peticion, restante, _abrir, ctx_tls) as respuesta:
-                    datos = json.load(respuesta)
+                    cand = json.load(respuesta)
+                if (
+                    es_remoto
+                    and esquema is not None
+                    and idx + 1 < len(intentos)
+                    and isinstance(cand, dict)
+                    and (cand.get("choices") or [{}])[0].get("finish_reason") == "length"
+                ):
+                    # Respuesta truncada por límite de tokens (p. ej. bucle de espacios en json_schema):
+                    # reintenta con el siguiente modo más liviano.
+                    continue
+                datos = cand
                 break
             except urllib.error.HTTPError as exc:
                 if exc.code in (400, 422) and idx + 1 < len(intentos):

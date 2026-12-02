@@ -314,6 +314,41 @@ class TestGeneradorServidor(unittest.TestCase):
         self.assertEqual(llamadas[0]["type"], "json_schema")
         self.assertEqual(llamadas[1], {"type": "json_object"})
 
+    def test_endpoint_remoto_preferir_json_object_y_reintento_si_truncado_por_length(self):
+        # 1. preferir_json_object=True usa json_object directamente en remoto (evita bucle xgrammar/vLLM)
+        llamadas = []
+
+        def _abrir_ok(peticion, timeout=None):
+            cuerpo = json.loads(peticion.data.decode("utf-8"))
+            llamadas.append(cuerpo.get("response_format"))
+            return _respuesta('{"ok": true}')
+
+        esquema = {"type": "object", "properties": {"ok": {"type": "boolean"}}}
+        env = {"LLM_BASE_URL": "https://pepo.interno.local/v1", "LLM_API_KEY": "sk-test", "LLM_MODELO": "soresu-llm"}
+        with mock.patch.dict(os.environ, env, clear=False):
+            out = jl.generador_servidor(
+                "dame json", esquema=esquema, preferir_json_object=True, _abrir=_abrir_ok
+            )
+        self.assertEqual(out, '{"ok": true}')
+        self.assertEqual(llamadas, [{"type": "json_object"}])
+
+        # 2. Si json_schema se trunca por finish_reason=length en remoto, reintenta con json_object
+        llamadas2 = []
+
+        def _abrir_truncado_luego_ok(peticion, timeout=None):
+            cuerpo = json.loads(peticion.data.decode("utf-8"))
+            llamadas2.append(cuerpo.get("response_format"))
+            if len(llamadas2) == 1:
+                bruto = json.dumps({"choices": [{"finish_reason": "length", "message": {"content": '{"incompleto": 1'}}]}).encode()
+                return io.BytesIO(bruto)
+            return _respuesta('{"ok": true}')
+
+        with mock.patch.dict(os.environ, env, clear=False):
+            out2 = jl.generador_servidor("dame json", esquema=esquema, _abrir=_abrir_truncado_luego_ok)
+        self.assertEqual(out2, '{"ok": true}')
+        self.assertEqual(llamadas2[0]["type"], "json_schema")
+        self.assertEqual(llamadas2[1], {"type": "json_object"})
+
     def test_contexto_tls_inseguro_por_entorno(self):
         with mock.patch.dict(os.environ, {"LLM_TLS_INSEGURO": "1"}, clear=False):
             ctx = jl._contexto_tls()
