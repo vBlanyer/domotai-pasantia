@@ -228,7 +228,7 @@ def post(srv, ruta, cuerpo, operador):
         # Lo que no valía vuelve campo a campo: la consola lo marca en la tabla sin perder lo demás.
         return 200, {"borrador": nuevo, "rechazados": rechazados}
     if ruta == "/api/asistente/interpretar-prompt":
-        from prototipo.explicacion import traductor_perfil as tpf
+        from prototipo.servicio import traductor_perfil as tpf
         prompt = cuerpo.get("prompt")
         if not isinstance(prompt, str) or not prompt.strip():
             return 400, {"error": "describe qué zonas, criticidades o dependencias quieres definir en el perfil"}
@@ -250,7 +250,7 @@ def post(srv, ruta, cuerpo, operador):
             return 400, {"error": str(e)}
         return 200, res
     if ruta == "/api/asistente/borrador-desde-perfil":
-        from prototipo.explicacion import traductor_perfil as tpf
+        from prototipo.servicio import traductor_perfil as tpf
         with srv._asistente_lock:
             try:
                 borrador = _borrador(srv)

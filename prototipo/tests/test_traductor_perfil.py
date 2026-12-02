@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 from prototipo.accion import catalogo as catm
-from prototipo.explicacion import traductor_perfil as tpf
+from prototipo.servicio import traductor_perfil as tpf
 from prototipo.servicio import asistente_web, tablero
 
 

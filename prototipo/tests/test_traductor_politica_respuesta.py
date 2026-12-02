@@ -6,7 +6,7 @@ import unittest
 import urllib.request
 
 from prototipo.accion import catalogo as catm
-from prototipo.explicacion import traductor_politica_respuesta as tpr
+from prototipo.servicio import traductor_politica_respuesta as tpr
 from prototipo.servicio import politica_store as ps, tablero
 
 

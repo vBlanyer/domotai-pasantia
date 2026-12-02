@@ -7,7 +7,7 @@ import urllib.error
 import urllib.request
 
 from prototipo.accion import catalogo as catm
-from prototipo.explicacion import asistente_ia
+from prototipo.servicio import asistente_ia
 from prototipo.servicio import tablero
 
 

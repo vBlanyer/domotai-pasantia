@@ -1270,7 +1270,7 @@ class _Manejador(BaseHTTPRequestHandler):
             if ruta == "/api/politica/propuesta":  # versión siguiente con los cambios de consola; NO escribe nada
                 return self._responder(politica_propuesta(s))
             if ruta == "/api/asistente-ia/estado":  # estado del modelo LLM y conteo de telemetría (solo lectura)
-                from prototipo.explicacion import asistente_ia
+                from prototipo.servicio import asistente_ia
                 q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
                 forzar = (q.get("comprobar") or [""])[0] in ("1", "true", "si")
                 est_llm = asistente_ia.estado_llm(s, forzar=forzar)
@@ -1332,7 +1332,7 @@ class _Manejador(BaseHTTPRequestHandler):
     def _post_politica_interpretar_prompt(self, s, cuerpo, operador):
         """POST /api/politica/interpretar-prompt: traduce lenguaje natural a cambios de política
         (overlay operativo en vivo + propuesta descargable de politica.yml) sin escribir nada."""
-        from prototipo.explicacion import traductor_politica_respuesta as tpr
+        from prototipo.servicio import traductor_politica_respuesta as tpr
         from prototipo.servicio import politica_store as ps
         hay_mapa = bool(getattr(s, "operadores", None))
         if not operador or not (hay_mapa or os.environ.get("TRIAJE_POLITICA_ABIERTA") == "1"):
@@ -1457,7 +1457,7 @@ class _Manejador(BaseHTTPRequestHandler):
             if ruta == "/api/politica/aplicar-lote":
                 return self._post_politica_aplicar_lote(s, cuerpo, operador)
             if ruta == "/api/asistente-ia/preguntar":  # consulta IA de solo lectura (sin plantilla)
-                from prototipo.explicacion import asistente_ia
+                from prototipo.servicio import asistente_ia
                 codigo, resp = asistente_ia.preguntar(
                     s, cuerpo.get("pregunta"), historial=cuerpo.get("historial"),
                 )
