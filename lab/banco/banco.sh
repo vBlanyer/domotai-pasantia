@@ -266,7 +266,7 @@ case "${1:-up}" in
       echo "== Aprovisionando minimo privilegio (conector desde mdr-siem) =="
     fi
     FALLOS=""
-    for par in $(red nodos) fw-core:10.0.0.1 fw-edge:10.0.0.254; do
+    for par in $(red nodos) fw-core:10.0.0.1 fw-core:10.100.0.1 fw-edge:10.0.0.254; do
       n=${par%%:*}; ip=${par##*:}
       echo "-- $n ($ip) --"
       sh "$RAIZ/lab/scripts/aprovisionar-minimo-privilegio.sh" "$P-$n" "$ip" "$n" || FALLOS="$FALLOS $n"
