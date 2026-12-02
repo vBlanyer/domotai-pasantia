@@ -184,7 +184,7 @@ export function AsistenteIA() {
   }
 
   return (
-    <div className="mx-auto flex h-full max-w-5xl flex-col gap-4">
+    <div className="mx-auto max-w-5xl space-y-4 pb-6">
       {/* Cabecera de estado IA + alcance solo lectura */}
       <section aria-label="Estado del Asistente IA" className="rounded-xl border border-border bg-card p-4 shadow-sm">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -298,94 +298,96 @@ export function AsistenteIA() {
         </div>
       </section>
 
-      {/* Conversación */}
-      <section aria-label="Conversación del Asistente IA" className="flex min-h-[260px] flex-1 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-4 shadow-sm">
-        {mensajes.length === 0 ? (
-          <div className="m-auto max-w-md space-y-2 text-center text-sm text-muted-foreground">
-            <Sparkles className="mx-auto size-6 text-primary/70" aria-hidden />
-            <p className="font-medium text-foreground">
-              {activo ? "¿Qué quieres investigar sobre los eventos del MDR?" : "Conecta un modelo IA para empezar a consultar"}
-            </p>
-            <p className="text-xs">
-              Puedes preguntar por ataques recibidos, equipos más atacados, posibles equipos vulnerados, contenciones fallidas, atacantes por IP/país, MITRE ATT&CK o estado de la red.
-            </p>
-          </div>
-        ) : (
-          mensajes.map((m) => (
-            <div
-              key={m.id}
-              className={`flex flex-col ${m.rol === "usuario" ? "items-end" : "items-start"}`}
-            >
-              <div className={`max-w-[88%] rounded-xl px-3.5 py-2.5 ${
-                m.rol === "usuario"
-                  ? "bg-primary text-primary-foreground text-sm"
-                  : "border border-border bg-muted/35 text-foreground"
-              }`}>
-                {m.rol === "usuario" ? (
-                  <p className="whitespace-pre-wrap">{m.texto}</p>
-                ) : (
-                  <RespuestaFormateada texto={m.texto} />
+      {/* Conversación + entrada integradas en una tarjeta consistente con el resto de vistas */}
+      <section aria-label="Conversación del Asistente IA" className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+        <div className="flex h-[46vh] min-h-[260px] max-h-[520px] flex-col gap-3 overflow-y-auto p-4">
+          {mensajes.length === 0 ? (
+            <div className="m-auto max-w-md space-y-2 text-center text-sm text-muted-foreground">
+              <Sparkles className="mx-auto size-6 text-primary/70" aria-hidden />
+              <p className="font-medium text-foreground">
+                {activo ? "¿Qué quieres investigar sobre los eventos del MDR?" : "Conecta un modelo IA para empezar a consultar"}
+              </p>
+              <p className="text-xs">
+                Puedes preguntar por ataques recibidos, equipos más atacados, posibles equipos vulnerados, contenciones fallidas, atacantes por IP/país, MITRE ATT&CK o estado de la red.
+              </p>
+            </div>
+          ) : (
+            mensajes.map((m) => (
+              <div
+                key={m.id}
+                className={`flex flex-col ${m.rol === "usuario" ? "items-end" : "items-start"}`}
+              >
+                <div className={`max-w-[88%] rounded-xl px-3.5 py-2.5 ${
+                  m.rol === "usuario"
+                    ? "bg-primary text-primary-foreground text-sm"
+                    : "border border-border bg-muted/35 text-foreground"
+                }`}>
+                  {m.rol === "usuario" ? (
+                    <p className="whitespace-pre-wrap">{m.texto}</p>
+                  ) : (
+                    <RespuestaFormateada texto={m.texto} />
+                  )}
+                </div>
+                {m.rol === "asistente" && (m.modelo || m.latencia_s != null) && (
+                  <span className="mt-1 px-1 font-mono text-[11px] text-muted-foreground">
+                    {[m.modelo, m.latencia_s != null ? `${m.latencia_s} s` : null, "solo lectura"].filter(Boolean).join(" · ")}
+                  </span>
                 )}
               </div>
-              {m.rol === "asistente" && (m.modelo || m.latencia_s != null) && (
-                <span className="mt-1 px-1 font-mono text-[11px] text-muted-foreground">
-                  {[m.modelo, m.latencia_s != null ? `${m.latencia_s} s` : null, "solo lectura"].filter(Boolean).join(" · ")}
-                </span>
-              )}
+            ))
+          )}
+          {enviando && (
+            <div role="status" className="inline-flex items-center gap-2 self-start rounded-xl border border-border bg-muted/40 px-3.5 py-2 text-xs text-muted-foreground">
+              <RefreshCw className="size-3.5 animate-spin" aria-hidden />
+              Consultando telemetría del MDR con {estado.modelo ?? "el modelo IA"}…
             </div>
-          ))
-        )}
-        {enviando && (
-          <div role="status" className="inline-flex items-center gap-2 self-start rounded-xl border border-border bg-muted/40 px-3.5 py-2 text-xs text-muted-foreground">
-            <RefreshCw className="size-3.5 animate-spin" aria-hidden />
-            Consultando telemetría del MDR con {estado.modelo ?? "el modelo IA"}…
-          </div>
-        )}
-        {errorChat && (
-          <p role="alert" className="rounded-md border border-critico/40 bg-critico/10 px-3 py-2 text-xs text-critico">
-            {errorChat}
-          </p>
-        )}
-        <div ref={finRef} />
-      </section>
+          )}
+          {errorChat && (
+            <p role="alert" className="rounded-md border border-critico/40 bg-critico/10 px-3 py-2 text-xs text-critico">
+              {errorChat}
+            </p>
+          )}
+          <div ref={finRef} />
+        </div>
 
-      {/* Entrada de pregunta */}
-      <div className="rounded-xl border border-border bg-card p-3 shadow-sm">
-        <label htmlFor="asistente-ia-input" className="sr-only">Escribe tu pregunta para el Asistente IA</label>
-        <div className="flex items-end gap-2">
-          <textarea
-            id="asistente-ia-input"
-            rows={2}
-            maxLength={1500}
-            disabled={!activo || enviando}
-            value={pregunta}
-            onChange={(e) => setPregunta(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault()
-                if (activo && !enviando && pregunta.trim()) void enviar()
-              }
-            }}
-            placeholder={activo
-              ? "Pregunta sobre ataques, equipos más atacados, posibles equipos vulnerados, IPs o estado del MDR… (Enter para enviar)"
-              : "Asistente deshabilitado: se requiere conexión activa a un modelo IA."}
-            className="flex-1 resize-none rounded-md border border-border bg-background px-3 py-2 text-sm outline-none focus:border-ring disabled:cursor-not-allowed disabled:opacity-60"
-          />
-          <button
-            type="button"
-            disabled={!activo || enviando || !pregunta.trim()}
-            onClick={() => { void enviar() }}
-            className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <Send className="size-4" aria-hidden />
-            Preguntar
-          </button>
+        {/* Entrada de pregunta */}
+        <div className="border-t border-border bg-muted/20 p-3">
+          <label htmlFor="asistente-ia-input" className="sr-only">Escribe tu pregunta para el Asistente IA</label>
+          <div className="flex items-end gap-2">
+            <textarea
+              id="asistente-ia-input"
+              rows={2}
+              maxLength={1500}
+              disabled={!activo || enviando}
+              value={pregunta}
+              onChange={(e) => setPregunta(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  if (activo && !enviando && pregunta.trim()) void enviar()
+                }
+              }}
+              placeholder={activo
+                ? "Pregunta sobre ataques, equipos más atacados, posibles equipos vulnerados, IPs o estado del MDR… (Enter para enviar)"
+                : "Asistente deshabilitado: se requiere conexión activa a un modelo IA."}
+              className="flex-1 resize-none rounded-md border border-border bg-background px-3 py-2 text-sm outline-none focus:border-ring disabled:cursor-not-allowed disabled:opacity-60"
+            />
+            <button
+              type="button"
+              disabled={!activo || enviando || !pregunta.trim()}
+              onClick={() => { void enviar() }}
+              className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Send className="size-4" aria-hidden />
+              Preguntar
+            </button>
+          </div>
+          <div className="mt-1.5 flex items-center justify-between text-[11px] text-muted-foreground">
+            <span>Solo consulta sobre datos reales del MDR · No modifica configuraciones ni ejecuta acciones.</span>
+            <span className="hidden sm:inline">Enter enviar · Shift+Enter nueva línea</span>
+          </div>
         </div>
-        <div className="mt-1.5 flex items-center justify-between text-[11px] text-muted-foreground">
-          <span>Solo consulta sobre datos reales del MDR · No modifica configuraciones ni ejecuta acciones.</span>
-          <span className="hidden sm:inline">Enter enviar · Shift+Enter nueva línea</span>
-        </div>
-      </div>
+      </section>
     </div>
   )
 }
