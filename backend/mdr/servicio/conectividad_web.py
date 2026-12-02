@@ -410,6 +410,8 @@ def _probar_api_https(srv, e, operador=None):
             cx.guardar_pruebas(srv.ruta_pruebas, srv.conectividad_pruebas)
         except OSError:
             pass
+    if getattr(srv, "puente_db", None) is not None:
+        srv.puente_db.sincronizar_prueba_conectividad(e["nombre"], r, operador=operador)
     return r
 
 
@@ -435,6 +437,8 @@ def _probar(srv, modo, e, usuario, puerto, operador=None):
             cx.guardar_pruebas(srv.ruta_pruebas, srv.conectividad_pruebas)
         except OSError:
             pass                    # la prueba vale aunque no se pueda guardar en disco
+    if getattr(srv, "puente_db", None) is not None:
+        srv.puente_db.sincronizar_prueba_conectividad(e["nombre"], r, operador=operador)
     return r
 
 
@@ -987,6 +991,8 @@ def _post_inventario(srv, cuerpo, operador):
         inv.guardar(srv.ruta_inventario, inventario)
         _auditar(srv, operador, "inventario", nombre, previo, nuevo)
         _olvidar_prueba(srv, (existente or {}).get("ip") or nuevo.get("ip"))
+    if getattr(srv, "puente_db", None) is not None:
+        srv.puente_db.sincronizar_equipo(nombre, nuevo, operador=operador)
     _reaplicar_perfil(srv)
     pol_aplicada, pol_aviso = (None, None)
     if cuerpo.get("aplicar_politica") is True and cuerpo.get("automatizacion_equipo"):

@@ -39,6 +39,10 @@ Uso: mdr <orden> [argumentos]
   verificar-traza [traza.jsonl]    Comprueba que la traza no se ha alterado (por defecto, TRIAJE_SALIDA).
   podar-trazas <directorio> --max N | --max-dias D [--excepto <traza>] [--aplicar]
                                    Borra las trazas antiguas (sin --aplicar, solo dice qué borraría).
+  migrar-traza <traza.jsonl> [--con-estado] [--db-url URL]
+                                   Importa una traza JSONL (y opcionalmente estado operativo) a la BD.
+  bd-estado [--db-url URL]         Comprueba la salud, migración y cadena SHA-256 de la BD (MDR_DB_URL).
+  operador-db alta|token|revocar   Gestiona operadores y tokens rotables en la BD.
   ayuda                            Esta ayuda.
 EOF
 }
@@ -93,6 +97,12 @@ sys.exit(1 if avisos else 0)' "$perfil" ;;
     exec python3 -m mdr.servicio.traza --verificar "$traza" ;;
   podar-trazas)
     exec python3 -m mdr.servicio.retener_trazas "$@" ;;
+  migrar-traza)
+    exec python3 -m mdr.herramientas.migrar_db migrar-traza "$@" ;;
+  bd-estado)
+    exec python3 -m mdr.herramientas.migrar_db bd-estado "$@" ;;
+  operador-db)
+    exec python3 -m mdr.herramientas.migrar_db operador-db "$@" ;;
   ayuda|-h|--help)
     ayuda ;;
   *)

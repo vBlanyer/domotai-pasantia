@@ -218,6 +218,104 @@ class PuenteDatos:
             paso_esperado=paso_esperado,
         )
 
+    # --- Fase 3: operadores/tokens, política operativa, inventario y pruebas de conectividad ---
+
+    def validar_token(self, token_plano):
+        if not token_plano:
+            return None
+        try:
+            return self.repo.validar_token(token_plano)
+        except Exception as e:
+            print(f"[aviso] datos: no se pudo validar token en BD: {type(e).__name__}: {e}", file=sys.stderr)
+            return None
+
+    def tiene_operadores_db(self):
+        try:
+            est = self.repo.obtener_estado("auth_db_habilitada")
+            if isinstance(est, dict) and est.get("activa"):
+                return True
+            # También detecta automáticamente si hay operadores creados en la BD
+            if hasattr(self.repo, "_conn") and self.repo.motor == "sqlite":
+                f = self.repo._conn.execute("SELECT 1 FROM operadores WHERE activo = 1 LIMIT 1").fetchone()
+                return f is not None
+            if hasattr(self.repo, "_tx") and self.repo.motor == "postgresql":
+                with self.repo._tx() as cur:
+                    cur.execute("SELECT 1 FROM operadores WHERE activo = TRUE LIMIT 1")
+                    return cur.fetchone() is not None
+        except Exception:
+            return False
+        return False
+
+    def sincronizar_politica_operativa(self, dimension, clave, antes, despues, operador=None):
+        ts = datos.ahora_iso()
+        try:
+            self.repo.guardar_politica_operativa(dimension, clave, despues, operador=operador, ts=ts)
+            self.repo.registrar_auditoria(
+                categoria="politica",
+                dimension=dimension,
+                clave=clave,
+                antes=antes,
+                despues=despues,
+                operador_nombre=operador,
+                ts=ts,
+            )
+        except Exception as e:
+            print(f"[aviso] datos: no se pudo sincronizar politica_operativa: {type(e).__name__}: {e}", file=sys.stderr)
+
+    def sincronizar_equipo(self, nombre, eq, operador=None):
+        ts = datos.ahora_iso()
+        d = dict(eq or {})
+        estado_raw = d.get("estado")
+        estado_alta = "verificado" if estado_raw == "activo" else (
+            estado_raw if estado_raw in ("pendiente", "verificado", "bloqueada") else "verificado"
+        )
+        campos_pol = {
+            k: d[k] for k in (
+                "acciones", "puertos_bloqueables", "puertos_protegidos",
+                "servicios", "servicios_protegidos", "origenes_protegidos",
+                "cuentas", "reglas_triaje", "prompt_hash",
+            ) if k in d
+        }
+        try:
+            self.repo.guardar_equipo(
+                nombre,
+                {
+                    "ip": d.get("ip"),
+                    "zona": d.get("zona"),
+                    "papel": d.get("papel"),
+                    "backend": d.get("backend"),
+                    "transporte": d.get("transporte"),
+                    "puerto_ssh": d.get("puerto") or d.get("puerto_ssh") or 22,
+                    "usuario_ssh": d.get("usuario") or d.get("usuario_ssh"),
+                    "huella_host": d.get("huella_host"),
+                    "estado_alta": estado_alta,
+                    "ttl_defecto_min": d.get("ttl_defecto_min"),
+                    "politica_equipo": campos_pol,
+                    "activo": True,
+                },
+                operador=operador,
+                ts=ts,
+            )
+        except Exception as e:
+            print(f"[aviso] datos: no se pudo sincronizar equipo {nombre}: {type(e).__name__}: {e}", file=sys.stderr)
+
+    def sincronizar_prueba_conectividad(self, equipo_nombre, prueba, operador=None):
+        p = dict(prueba or {})
+        ok = bool(p.get("ok") or p.get("estado") == "verificada")
+        fallo = None if ok else (p.get("fallo_clase") or p.get("estado"))
+        try:
+            self.repo.registrar_prueba_conectividad(
+                equipo_nombre=equipo_nombre,
+                ok=ok,
+                fallo_clase=fallo,
+                latencia_ms=p.get("latencia_ms"),
+                detalle=p,
+                operador_nombre=operador or p.get("por"),
+                ts=p.get("en") or datos.ahora_iso(),
+            )
+        except Exception as e:
+            print(f"[aviso] datos: no se pudo registrar prueba de {equipo_nombre}: {type(e).__name__}: {e}", file=sys.stderr)
+
 
 def abrir_desde_entorno(ruta_traza=None, url=None, clave_hmac=None):
     """Abre `PuenteDatos` si hay `url` o `MDR_DB_URL`; devuelve `None` en modo solo-fichero."""

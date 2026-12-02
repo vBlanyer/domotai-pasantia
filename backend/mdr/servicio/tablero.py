@@ -1073,17 +1073,35 @@ class _Manejador(BaseHTTPRequestHandler):
         # propio tablero (localhost), la petición viene de un dominio ajeno que resuelve a nuestra IP.
         return _host_de(self.headers.get("Host")) in _HOSTS_OK
 
+    def _operador_bd(self):
+        puente = getattr(self.server, "puente_db", None)
+        if puente is None:
+            return None
+        presentado = _token_de(self.headers.get("Authorization"))
+        return puente.validar_token(presentado) if presentado else None
+
     def _auth_ok(self):
-        # Auth opcional (#6): válido = el token compartido Y cualquiera del mapa de operadores (#8),
-        # para que un token por persona autentique y además atribuya. Sin ninguno, consola abierta.
+        # Auth opcional (#6): válido = el token compartido, cualquiera del mapa de operadores (#8),
+        # o un token activo en `operador_tokens` de la BD (Fase 3). Sin ninguno, consola abierta.
         s = self.server
+        if not self._requiere_token():
+            return True
         ops = getattr(s, "operadores", None)
-        claves = list(ops.keys()) if isinstance(ops, dict) else []
-        return autorizado([getattr(s, "token", None), *claves], self.headers.get("Authorization"))
+        claves = [k for k in (ops.keys() if isinstance(ops, dict) else []) if k]
+        tok_est = getattr(s, "token", None)
+        candidatos = ([tok_est] if tok_est else []) + claves
+        if candidatos and autorizado(candidatos, self.headers.get("Authorization")):
+            return True
+        return self._operador_bd() is not None
 
     def _requiere_token(self):
         s = self.server
-        return bool(getattr(s, "token", None) or getattr(s, "operadores", None))
+        puente = getattr(s, "puente_db", None)
+        return bool(
+            getattr(s, "token", None)
+            or getattr(s, "operadores", None)
+            or (puente is not None and puente.tiene_operadores_db())
+        )
 
     def _rechazo_auth(self):
         """None si la petición pasa la auth; si no, responde 401 (o 429 durante un bloqueo por intentos)
@@ -1184,9 +1202,10 @@ class _Manejador(BaseHTTPRequestHandler):
         ruta = self.path.split("?", 1)[0]
         try:
             if ruta == "/api/sesion":   # pantalla de acceso: si se exige token y quién firma con el presentado
-                return self._responder({"requiere_token": self._requiere_token(),
-                                        "operador": operador_de(getattr(s, "operadores", None),
-                                                                self.headers.get("Authorization"))})
+                op_bd = self._operador_bd()
+                op_nombre = (op_bd["nombre"] if op_bd else
+                             operador_de(getattr(s, "operadores", None), self.headers.get("Authorization")))
+                return self._responder({"requiere_token": self._requiere_token(), "operador": op_nombre})
             if ruta == "/api/pausa":   # estado del kill switch (#8)
                 return self._responder({"pausada": s.estado.pausada()})
             if ruta == "/healthz":    # salud del PROPIO daemon (#5), distinto de /api/salud (servicios del cliente)
@@ -1307,7 +1326,7 @@ class _Manejador(BaseHTTPRequestHandler):
         from mdr.servicio import politica_store as ps
         if not getattr(s, "ruta_overlay", None):
             return self._responder({"error": "edición de políticas no configurada"}, 503)
-        hay_mapa = bool(getattr(s, "operadores", None))
+        hay_mapa = bool(getattr(s, "operadores", None)) or (self._operador_bd() is not None)
         if not operador or not (hay_mapa or os.environ.get("TRIAJE_POLITICA_ABIERTA") == "1"):
             return self._responder({"error": "operador no identificado"}, 403)
         if not isinstance(cuerpo, dict):
@@ -1342,6 +1361,8 @@ class _Manejador(BaseHTTPRequestHandler):
             s.perfil = candidato
             if getattr(s, "ruta_auditoria", None):
                 ps.registrar_auditoria(s.ruta_auditoria, operador, dim, clave, antes, valor)
+            if getattr(s, "puente_db", None) is not None:
+                s.puente_db.sincronizar_politica_operativa(dim, clave, antes, valor, operador=operador)
         return self._responder({"ok": True, "dimension": dim, "clave": clave, "automatizacion": valor})
 
     def _post_politica_interpretar_prompt(self, s, cuerpo, operador):
@@ -1349,7 +1370,7 @@ class _Manejador(BaseHTTPRequestHandler):
         (overlay operativo en vivo + propuesta descargable de politica.yml) sin escribir nada."""
         from mdr.servicio import traductor_politica_respuesta as tpr
         from mdr.servicio import politica_store as ps
-        hay_mapa = bool(getattr(s, "operadores", None))
+        hay_mapa = bool(getattr(s, "operadores", None)) or (self._operador_bd() is not None)
         if not operador or not (hay_mapa or os.environ.get("TRIAJE_POLITICA_ABIERTA") == "1"):
             return self._responder({"error": "operador no identificado"}, 403)
         prompt = cuerpo.get("prompt")
@@ -1378,7 +1399,7 @@ class _Manejador(BaseHTTPRequestHandler):
         from mdr.servicio import politica_store as ps
         if not getattr(s, "ruta_overlay", None):
             return self._responder({"error": "edición de políticas no configurada"}, 503)
-        hay_mapa = bool(getattr(s, "operadores", None))
+        hay_mapa = bool(getattr(s, "operadores", None)) or (self._operador_bd() is not None)
         if not operador or not (hay_mapa or os.environ.get("TRIAJE_POLITICA_ABIERTA") == "1"):
             return self._responder({"error": "operador no identificado"}, 403)
         cambios = cuerpo.get("cambios")
@@ -1424,6 +1445,9 @@ class _Manejador(BaseHTTPRequestHandler):
             if getattr(s, "ruta_auditoria", None):
                 for dim, clave, antes, valor in previos:
                     ps.registrar_auditoria(s.ruta_auditoria, operador, dim, clave, antes, valor)
+            if getattr(s, "puente_db", None) is not None:
+                for dim, clave, antes, valor in previos:
+                    s.puente_db.sincronizar_politica_operativa(dim, clave, antes, valor, operador=operador)
         return self._responder({"ok": True, "aplicados": len(validados)})
 
     def do_POST(self):
@@ -1463,8 +1487,10 @@ class _Manejador(BaseHTTPRequestHandler):
                 return self._responder({"error": "el cuerpo no es JSON válido"}, 400)
             if not isinstance(cuerpo, dict):      # #22: una lista o un número daban 500 en vez de 400
                 return self._responder({"error": "el cuerpo debe ser un objeto JSON"}, 400)
-            operador = resolver_operador(getattr(s, "operadores", None),
-                                         self.headers.get("Authorization"), cuerpo)
+            op_bd = self._operador_bd()
+            operador = (op_bd["nombre"] if op_bd else
+                        resolver_operador(getattr(s, "operadores", None),
+                                          self.headers.get("Authorization"), cuerpo))
             if ruta == "/api/politica":   # edita la postura de automatización (overlay operativo, fail-closed)
                 return self._post_politica(s, cuerpo, operador)
             if ruta == "/api/politica/interpretar-prompt":
