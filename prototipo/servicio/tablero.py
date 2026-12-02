@@ -1269,6 +1269,13 @@ class _Manejador(BaseHTTPRequestHandler):
                 return self._responder({"frases": pe.explicar(s.perfil, s.catalogo)})
             if ruta == "/api/politica/propuesta":  # versión siguiente con los cambios de consola; NO escribe nada
                 return self._responder(politica_propuesta(s))
+            if ruta == "/api/asistente-ia/estado":  # estado del modelo LLM y conteo de telemetría (solo lectura)
+                from prototipo.explicacion import asistente_ia
+                q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                forzar = (q.get("comprobar") or [""])[0] in ("1", "true", "si")
+                est_llm = asistente_ia.estado_llm(s, forzar=forzar)
+                _, resumen_datos = asistente_ia.recopilar_contexto(s)
+                return self._responder({**est_llm, "resumen_datos": resumen_datos})
             if ruta.startswith("/api/"):
                 return self._responder({"error": "no encontrado"}, 404)
             return self._servir_archivo(ruta)          # el build de React (index.html + assets/)
@@ -1420,6 +1427,7 @@ class _Manejador(BaseHTTPRequestHandler):
                             "/api/politica/interpretar-prompt", "/api/politica/aplicar-lote",
                             "/api/asistente/escanear", "/api/asistente/borrador",
                             "/api/asistente/interpretar-prompt", "/api/asistente/borrador-desde-perfil",
+                            "/api/asistente-ia/preguntar",
                             "/api/conectividad", "/api/conectividad/probar", "/api/conectividad/leer-clave-host",
                             "/api/conectividad/clave-host", "/api/conectividad/inventario",
                             "/api/conectividad/inventario/quitar", "/api/conectividad/alta", "/api/conectividad/rotacion",
@@ -1448,6 +1456,12 @@ class _Manejador(BaseHTTPRequestHandler):
                 return self._post_politica_interpretar_prompt(s, cuerpo, operador)
             if ruta == "/api/politica/aplicar-lote":
                 return self._post_politica_aplicar_lote(s, cuerpo, operador)
+            if ruta == "/api/asistente-ia/preguntar":  # consulta IA de solo lectura (sin plantilla)
+                from prototipo.explicacion import asistente_ia
+                codigo, resp = asistente_ia.preguntar(
+                    s, cuerpo.get("pregunta"), historial=cuerpo.get("historial"),
+                )
+                return self._responder(resp, codigo)
             if ruta.startswith("/api/asistente/"):   # asistente de red: escanear y borrador (fail-closed, auditado)
                 from prototipo.servicio import asistente_web
                 codigo, resp = asistente_web.post(s, ruta, cuerpo, operador)

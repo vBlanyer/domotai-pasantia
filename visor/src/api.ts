@@ -828,6 +828,35 @@ export const interpretarPromptPerfil = (prompt: string, usar_llm = true) =>
   postConectividad("/api/asistente/interpretar-prompt", { prompt, usar_llm })
 export const guardarBorradorDesdePerfil = (cambios: Record<string, Record<string, unknown>>) =>
   postConectividad("/api/asistente/borrador-desde-perfil", { cambios })
+
+export const ResumenDatosIASchema = z.object({
+  decisiones: z.number(),
+  contenciones_activas: z.number(),
+  pendientes: z.number(),
+  equipos_compromiso: z.number(),
+  contenciones_fallidas: z.number(),
+  servicios_caidos: z.number(),
+})
+export const EstadoAsistenteIASchema = z.object({
+  disponible: z.boolean(),
+  modelo: z.string().nullable().optional(),
+  modo: z.string().nullable().optional(),
+  motivo: z.string().nullable().optional(),
+  resumen_datos: ResumenDatosIASchema.optional(),
+})
+export type EstadoAsistenteIA = z.infer<typeof EstadoAsistenteIASchema>
+export type TurnoIA = { rol: "usuario" | "asistente"; texto: string }
+export type RespuestaIA = {
+  respuesta: string
+  modelo?: string | null
+  modo?: string | null
+  latencia_s?: number
+  resumen_datos?: z.infer<typeof ResumenDatosIASchema>
+}
+export const getEstadoAsistenteIA = (comprobar = false) =>
+  pedir(comprobar ? "/api/asistente-ia/estado?comprobar=1" : "/api/asistente-ia/estado", EstadoAsistenteIASchema)
+export const preguntarAsistenteIA = (pregunta: string, historial: TurnoIA[] = []) =>
+  postConectividad("/api/asistente-ia/preguntar", { pregunta, historial })
 export const simularPoliticaEquipo = (equipo: string, candidata: Partial<DatosInventario>, escenarios?: Record<string, unknown>[]) =>
   postConectividad("/api/conectividad/simular-politica", { equipo, candidata, ...(escenarios ? { escenarios } : {}) })
 export type OperacionManiobra =

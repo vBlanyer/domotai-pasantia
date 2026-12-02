@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef, useCallback, type ComponentType }
 import {
   Moon, Sun, Menu, Bell, BellOff, Pause, PanelLeftClose, PanelLeftOpen,
   LayoutDashboard, SquareTerminal, ListChecks, Shield, List, TriangleAlert, Network, MapPin, Eye, ScrollText,
-  ChartBar, SlidersHorizontal, Activity, KeyRound, Radar,
+  ChartBar, SlidersHorizontal, Activity, KeyRound, Radar, Sparkles,
 } from "lucide-react"
 import {
   useSondeo, getSalud, getPendientes, getPausa, getContenciones, getTrazas, getConectividad, tokenActual, listaConocida, comprobarSesion,
@@ -28,6 +28,7 @@ import { Contenciones } from "@/components/Contenciones"
 import { Politicas } from "@/components/Politicas"
 import { Conectividad } from "@/components/Conectividad"
 import { AsistenteRed } from "@/components/AsistenteRed"
+import { AsistenteIA } from "@/components/AsistenteIA"
 import { Incidentes } from "@/components/Incidentes"
 import { VistaIncidente } from "@/components/VistaIncidente"
 import { Punto } from "@/components/bits"
@@ -109,6 +110,7 @@ const NAV: { grupo: string | null; vistas: Entrada[] }[] = [
     { id: "ubicaciones", nombre: "Ubicaciones", icono: MapPin },
     { id: "watchlist", nombre: "Watchlist", icono: Eye },
     { id: "trazas", nombre: "Trazas", icono: ScrollText },
+    { id: "asistente-ia", nombre: "Asistente IA", icono: Sparkles },
   ] },
   { grupo: "Informar", vistas: [
     { id: "metricas", nombre: "Informe", icono: ChartBar },
@@ -393,6 +395,7 @@ function Interfaz({ sesion, onCerrarSesion, onCambiarNombre }: { sesion: Sesion;
             onVerIncidente={(clave, cidr) => { setIncidenteSel({ clave, cidr }); setVista("incidentes") }} />}
           {vista === "contenciones" && <Contenciones />}
           {vista === "watchlist" && <Watchlist />}
+          {vista === "asistente-ia" && <AsistenteIA />}
           {vista === "politicas" && <Politicas />}
           {vista === "asistente" && <AsistenteRed />}
           {vista === "conectividad" && <Conectividad />}
