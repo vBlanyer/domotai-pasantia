@@ -15,7 +15,7 @@ services:
       POSTGRES_PASSWORD: ${MDR_PG_ADMIN_PASS:-mdr_admin_dev}
       MDR_APP_PASS: ${MDR_PG_PASS:-mdr_app_dev}
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${MDR_PG_PORT:-5432}:5432"
     volumes:
       - mdr_pg_data:/var/lib/postgresql/data
       - ../backend/mdr/datos/migraciones/001_inicial_pg.sql:/docker-entrypoint-initdb.d/01-esquema.sql:ro

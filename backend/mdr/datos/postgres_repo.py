@@ -100,6 +100,16 @@ class RepositorioPostgreSQL(RepositorioDatos):
                 raise
 
     def _aplicar_migraciones(self):
+        # Si el esquema ya está en v1+ (p. ej. aplicado por mdr_admin al inicializar el contenedor),
+        # no se ejecutan DDL: permite que el rol sin privilegios `mdr_app` opere sin permiso CREATE.
+        try:
+            with self._tx() as cur:
+                cur.execute("SELECT COALESCE(MAX(version), 0) AS v FROM esquema_migraciones")
+                fila = cur.fetchone()
+                if fila and int(fila["v"]) >= 1:
+                    return
+        except Exception:
+            pass
         sql_path = os.path.join(DIR_MIGRACIONES, "001_inicial_pg.sql")
         with open(sql_path, encoding="utf-8") as f:
             sql = f.read()
