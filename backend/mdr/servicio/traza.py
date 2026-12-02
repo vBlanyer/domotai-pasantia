@@ -225,12 +225,13 @@ class Cadena:
     revertir—: cada escritura toma un flock y, si el fichero crecio desde la ultima escritura propia,
     relee el ultimo hash y el recuento antes de encadenar. Sin esto, el daemon encadenaba sobre el
     hash que guardaba en memoria y la reversion escrita entre medias rompia la cadena."""
-    def __init__(self, fichero, hash_previo=GENESIS, n=0, nombre="", ancla=None, linaje=None, ruta=None):
+    def __init__(self, fichero, hash_previo=GENESIS, n=0, nombre="", ancla=None, linaje=None, ruta=None, puente_db=None):
         self.fichero, self.ultimo, self.n, self.nombre = fichero, hash_previo, n, nombre
         self.ancla = ancla if ancla is not None else ANCLA_DESTINO
         self.linaje, self.anclados = linaje, 0
         self.ruta = ruta
         self._tamano = _tamano(ruta)
+        self.puente_db = puente_db
     def _resincronizar(self):
         if self.ruta is None or _tamano(self.ruta) == self._tamano:
             return
@@ -258,6 +259,8 @@ class Cadena:
             self.linaje = reg["hash"][:16]        # fichero nuevo: el primer registro fija el linaje
         if self.ancla and anclar(self.nombre, self.linaje, self.n, self.ultimo, self.ancla):
             self.anclados += 1
+        if self.puente_db is not None:
+            self.puente_db.registrar_registro_traza(reg)
         return reg
 
 def _main(argv):

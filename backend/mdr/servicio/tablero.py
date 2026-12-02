@@ -1190,8 +1190,15 @@ class _Manejador(BaseHTTPRequestHandler):
             if ruta == "/api/pausa":   # estado del kill switch (#8)
                 return self._responder({"pausada": s.estado.pausada()})
             if ruta == "/healthz":    # salud del PROPIO daemon (#5), distinto de /api/salud (servicios del cliente)
-                return self._responder(s.latido.estado() if s.latido
-                                       else {"ok": True, "alertas": 0, "lazo_quietud_s": 0.0, "ingesta_silencio_s": None})
+                res_hz = (s.latido.estado() if s.latido
+                          else {"ok": True, "alertas": 0, "lazo_quietud_s": 0.0, "ingesta_silencio_s": None})
+                if getattr(s, "puente_db", None) is not None:
+                    res_hz = {**res_hz, "bd": s.puente_db.estado_salud()}
+                return self._responder(res_hz)
+            if ruta == "/api/bd/estado":
+                if getattr(s, "puente_db", None) is not None:
+                    return self._responder(s.puente_db.estado_salud())
+                return self._responder({"activa": False, "motor": None, "ok": True, "migracion": 0, "spool_pendientes": 0})
             if ruta == "/api/conectividad":   # conectividad del conector con cada equipo (sin claves privadas)
                 from mdr.servicio import conectividad_web
                 ops = getattr(s, "operadores", None)
@@ -1238,6 +1245,8 @@ class _Manejador(BaseHTTPRequestHandler):
                 hasta, lineas = s.estado.consola(desde=_entero(self.path, "desde") or 0)
                 return self._responder({"hasta": hasta, "lineas": lineas})
             if ruta == "/api/watchlist":  # watchlist/IoC local (anotación del analista; no toca el motor)
+                if getattr(s, "puente_db", None) is not None:
+                    return self._responder(s.puente_db.watchlist_listar())
                 from mdr.servicio import watchlist
                 return self._responder(watchlist.cargar(s.watchlist_ruta) if s.watchlist_ruta else [])
             if ruta == "/api/rdns":       # DNS inverso (opt-in TRIAJE_RDNS; apagado por defecto = sin egreso)
@@ -1247,13 +1256,19 @@ class _Manejador(BaseHTTPRequestHandler):
                     return self._responder({"error": "ip no válida"}, 400)
                 return self._responder({"ip": ip, "rdns": actores.rdns(ip)})
             if ruta.startswith("/api/caso/"):
-                # Ciclo de caso plegado sobre el fichero COMPLETO (como /api/metricas): el caso no
-                # «rejuvenece» cuando sus actualizaciones salen de la ventana de /api/trazas.
+                # Ciclo de caso plegado sobre el fichero COMPLETO (o consultado directo en BD si hay MDR_DB_URL).
                 idd = urllib.parse.unquote(ruta[len("/api/caso/"):])
+                if getattr(s, "puente_db", None) is not None:
+                    c_bd = s.puente_db.obtener_caso(idd)
+                    if c_bd and (c_bd.get("actualizado_en") or c_bd.get("notas")):
+                        return self._responder(c_bd)
                 c = casos.estado_de_casos(_registros_cacheados(s.ruta_traza)).get(idd)
                 return self._responder(c or {"estado": "nuevo", "asignado": None, "notas": []})
             if ruta == "/api/verificar":
-                return self._responder(verificar_traza(s.ruta_traza))
+                res_ver = verificar_traza(s.ruta_traza)
+                if getattr(s, "puente_db", None) is not None:
+                    res_ver = {**res_ver, "bd_cadena": s.puente_db.verificar_cadena()}
+                return self._responder(res_ver)
             if ruta == "/api/contenciones":
                 from mdr.accion import contenciones
                 return self._responder(contenciones.activas(_registros_cacheados(s.ruta_traza), s.catalogo))
@@ -1471,8 +1486,10 @@ class _Manejador(BaseHTTPRequestHandler):
                 codigo, resp = conectividad_web.post(s, ruta, cuerpo, operador)
                 return self._responder(resp, codigo)
             if ruta == "/api/pausa":      # kill switch (#8): fija la pausa global de la automatización
-                return self._responder({"pausada": s.estado.pausar(bool(cuerpo.get("pausar")),
-                                                                   operador=operador)})
+                pausada = s.estado.pausar(bool(cuerpo.get("pausar")), operador=operador)
+                if getattr(s, "puente_db", None) is not None:
+                    s.puente_db.sincronizar_pausa(pausada, operador=operador)
+                return self._responder({"pausada": pausada})
             if ruta == "/api/revertir-todo":   # des-bloqueo en masa (#8)
                 # B2: levanta TODOS los bloqueos del atacante — exige el gesto explícito
                 # (`confirmar`) y solo UNO a la vez (dos concurrentes duplicaban los iptables -D).
@@ -1524,17 +1541,24 @@ class _Manejador(BaseHTTPRequestHandler):
                 return self._responder(res)
             if ruta == "/api/watchlist":   # alta/baja en la watchlist/IoC local (anotación, no toca el motor)
                 from mdr.servicio import watchlist
-                if not s.watchlist_ruta:
+                puente = getattr(s, "puente_db", None)
+                if not s.watchlist_ruta and puente is None:
                     return self._responder({"error": "watchlist no disponible en este modo"}, 409)
                 quitar = cuerpo.get("quitar") if isinstance(cuerpo, dict) else None
                 try:
+                    ts_ahora = datetime.now(timezone.utc).isoformat(timespec="seconds")
                     if quitar:
-                        lista = watchlist.quitar(s.watchlist_ruta, str(quitar))
+                        if s.watchlist_ruta:
+                            lista = watchlist.quitar(s.watchlist_ruta, str(quitar))
+                        if puente is not None:
+                            lista = puente.watchlist_quitar(str(quitar))
                     else:
                         ind = str(cuerpo.get("indicador") or "")
-                        lista = watchlist.agregar(s.watchlist_ruta, ind,
-                                                  nota=str(cuerpo.get("nota") or ""), operador=operador,
-                                                  ts=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+                        nota = str(cuerpo.get("nota") or "")
+                        if s.watchlist_ruta:
+                            lista = watchlist.agregar(s.watchlist_ruta, ind, nota=nota, operador=operador, ts=ts_ahora)
+                        if puente is not None:
+                            lista = puente.watchlist_agregar(ind, nota=nota, operador=operador, ts=ts_ahora)
                         s.estado.olvidar_origen(ind)
                 except ValueError as e:
                     return self._responder({"error": str(e)}, 400)   # indicador no válido
@@ -1807,7 +1831,8 @@ def crear_servidor(estado, ruta_traza, salud=None, dependencias=None, estaticos=
                    async_web=False, perfil=None, catalogo=None, latido=None, ejecutor=None,
                    token=None, operadores=None, watchlist_ruta=None,
                    ruta_overlay=None, ruta_auditoria=None,
-                   ruta_conectividad=None, ruta_auditoria_conectividad=None):
+                   ruta_conectividad=None, ruta_auditoria_conectividad=None,
+                   puente_db=None):
     """ThreadingHTTPServer ligado SOLO a 127.0.0.1. `salud` es {} o {ruta} o {contenedor,
     fichero_en_contenedor}. `async_web` activa la cola de aprobación no bloqueante. `token` (opcional,
     #6): si se da, toda la API exige 'Authorization: Bearer <token>'; `operadores` (token->nombre, #8)
@@ -1840,4 +1865,5 @@ def crear_servidor(estado, ruta_traza, salud=None, dependencias=None, estaticos=
     srv.operadores = operadores or {}    # token->operador para el no repudio (#8)
     srv.intentos = Intentos()            # límite de tokens fallidos por origen (pantalla de acceso)
     srv.watchlist_ruta = watchlist_ruta  # watchlist/IoC local (anotación del analista; None = sin fichero)
+    srv.puente_db = puente_db            # capa opcional mdr.datos (PostgreSQL / SQLite vía MDR_DB_URL)
     return srv

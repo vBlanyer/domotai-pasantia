@@ -898,7 +898,7 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
              hash_previo=traza.GENESIS, n_previos=0, nombre_traza="", linaje=None, estado_web=None,
              resumen=None, ruta_traza=None, lector_incidente=None, silencio_s=120, memoria=None,
              latido=None, actividad=None, perfil_fn=None, al_arrancar=(), numerador=None, restaurar=(),
-             reloj_comprobacion=time.monotonic, estado_tablero=None):
+             reloj_comprobacion=time.monotonic, estado_tablero=None, puente_db=None):
     """Consume `fuente_lineas` (iterable de str crudas o None en reposo) y triaja cada incidente.
 
     `salida_traza` es un objeto fichero; los registros se escriben encadenados por hash (RF-09)
@@ -923,7 +923,7 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
     # Con `ruta_traza`, la cadena bloquea y relee el fichero en cada escritura: la CLI de revertir
     # puede anotar una reversión en él con el daemon en marcha sin romper la cadena.
     cadena = (traza.Cadena(salida_traza, hash_previo, n=n_previos, nombre=nombre_traza, linaje=linaje,
-                           ruta=ruta_traza)
+                           ruta=ruta_traza, puente_db=puente_db)
               if salida_traza is not None else None)
     # La traza puede escribirse desde dos hilos (el lazo y el servidor web al resolver una decisión
     # en cola): un lock serializa la cadena de hashes.
@@ -1567,13 +1567,17 @@ def lineas_geoip():
     return lineas
 
 
-def construir_web(cfg, perfil, catalogo=None, ejecutor=None):
+def construir_web(cfg, perfil, catalogo=None, ejecutor=None, puente_db=None):
     """Arma el tablero para --web: EstadoTablero, el servidor (ligado a 127.0.0.1, SIN arrancar el
     hilo), y los `escribir`/`leer` web que se inyectan en ejecutar. Las dependencias salen del perfil.
     El `catalogo` sirve para reconstruir las contenciones activas de la traza (/api/contenciones)."""
     from mdr.servicio import tablero
     # La pausa de la automatización vive junto a la traza: sobrevive a reinicios y actualizaciones.
     estado = tablero.EstadoTablero(ruta_pausa=os.path.join(os.path.dirname(cfg["salida"]) or ".", "pausa.json"))
+    if puente_db is not None:
+        pausa_bd = puente_db.leer_pausa()
+        if pausa_bd is not None:
+            estado.pausar(pausa_bd)
     activos = perfil.get("activos") or {}
     deps = {n: (a or {}).get("depende_de", []) for n, a in activos.items()}
     # Cola de aprobación no bloqueante salvo en modo agente (que aprueba por paso, bloqueante).
@@ -1606,7 +1610,8 @@ def construir_web(cfg, perfil, catalogo=None, ejecutor=None):
                                       ejecutor=ejecutor,                     # des-bloqueo en masa (#8)
                                       token=token, operadores=operadores,    # auth de la consola (#6/#8)
                                       # watchlist/IoC local junto a la salida (anotación del analista)
-                                      watchlist_ruta=os.path.join(os.path.dirname(cfg["salida"]) or ".", "watchlist.json"))
+                                      watchlist_ruta=os.path.join(os.path.dirname(cfg["salida"]) or ".", "watchlist.json"),
+                                      puente_db=puente_db)
     servidor.llm_habilitado = bool(cfg.get("con_llm"))
     # Lo que la consola sabe de cada equipo (aprovisionado, verificado, reglas que faltan) para clasificar
     # por qué falló una contención (accion/fallos). Solo informa: no decide nada.
@@ -1740,9 +1745,17 @@ def main(argv):
     resumen = _resumen_nuevo()         # lo rellena ejecutar(); sobrevive a Ctrl+C
     servidor, estado_web = None, None
     lector_incidente = None
+    from mdr.servicio import persistencia_db
+    puente_db = persistencia_db.abrir_desde_entorno(ruta_traza=cfg["salida"])
+    if puente_db is not None:
+        drenadas = puente_db.drenar_spool()
+        sal_bd = puente_db.estado_salud()
+        print(f"[inicio] base de datos activa: {sal_bd.get('motor')} (migración v{sal_bd.get('migracion')})"
+              + (f" · {drenadas} pendientes drenadas del spool" if drenadas else ""))
     if cfg["web"]:
         estado, servidor, escribir_fn, leer_fn = construir_web(cfg, perfil, catalogo,
-                                                               actividad.envolver(ejecutor))
+                                                               actividad.envolver(ejecutor),
+                                                               puente_db=puente_db)
         servidor.politica_info = politica_info      # la vista Políticas la enseña (versión, origen de cada valor)
         marcar_conectividad(servidor, actividad)    # sus SSH (probar, leer reglas…) también son actividad del MDR
         servidor.rutas_instalacion = rutas_instalacion(cfg, os.environ)
@@ -1818,9 +1831,11 @@ def main(argv):
                                 if servidor else None),
                      al_arrancar=(([registro_politica(politica_info, _ahora_iso())] if politica_info else [])
                                   + [registro_pendiente_perdida(p, _ahora_iso()) for p in perdidas]),
-                     restaurar=restaurables)
+                     restaurar=restaurables, puente_db=puente_db)
             finally:
                 _ttl_parar.set()
+                if puente_db is not None:
+                    puente_db.cerrar()
     except KeyboardInterrupt:                        # Ctrl+C / SIGINT: cierre limpio con resumen
         pass
     print(_resumen_final(resumen))

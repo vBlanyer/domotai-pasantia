@@ -35,7 +35,8 @@ verificar.
 
 | Ruta | Parámetros | Devuelve |
 |------|-----------|----------|
-| `GET /healthz` | — | Salud del **propio MDR**: `{ok, desde, alertas, lazo_quietud_s, ingesta_silencio_s}`. `ok=false` si el lazo lleva demasiado tiempo sin iterar (colgado). Distinto de `/api/salud`. |
+| `GET /healthz` | — | Salud del **propio MDR**: `{ok, desde, alertas, lazo_quietud_s, ingesta_silencio_s, bd?}`. `ok=false` si el lazo lleva demasiado tiempo sin iterar (colgado). Con `MDR_DB_URL`, incluye el bloque `bd`. |
+| `GET /api/bd/estado` | — | Estado de la capa de base de datos (`mdr.datos`): `{activa, motor (postgresql/sqlite/null), ok, migracion, spool_pendientes}`. |
 | `GET /api/sesion` | — | Pantalla de acceso: `{requiere_token, operador}`. `operador` es el nombre que el mapa de operadores asocia al token presentado, o `null` (token compartido o consola abierta). Sin token válido, `401` como el resto de `/api/*`. |
 | `GET /api/salud` | — | Salud de los **servicios del cliente** (por servicio + dependencias). |
 | `GET /api/red` | — | Mapa de la red con la actividad por equipo (`{nodos, zonas, enlaces}`). |
