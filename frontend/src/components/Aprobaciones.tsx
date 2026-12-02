@@ -286,7 +286,7 @@ function Inspector({ p, edadMs, estado, trazas, nota, onNota, onPulsar, onUbicac
         </div>
         {estado !== "listo"
           ? <p aria-live="polite" className="text-xs text-muted-foreground">{MENSAJE[estado]}</p>
-          : <p className="text-[11px] text-muted-foreground">J / K siguiente y anterior · X seleccionar · al decidir salta a la siguiente más urgente</p>}
+          : <p className="text-[11px] text-muted-foreground">↑ / ↓ (o J / K) siguiente y anterior · ← / → cambiar página · X seleccionar · al decidir salta a la siguiente</p>}
       </div>
     </section>
   )
@@ -374,6 +374,27 @@ export function Aprobaciones({ paisInicial = "", idInicial = null, onQuitarPais 
     setActual(id)
     const i = entradas.findIndex((e) => e.x?.id === id)
     if (i >= 0) setPagina(Math.floor(i / tam) + 1)
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(() => {
+        const el = document.querySelector(`[data-pendiente="${id.replace(/"/g, '\\"')}"]`)
+        el?.scrollIntoView?.({ block: "nearest" })
+      })
+    }
+  }
+  const irPagina = (nueva: number) => {
+    const destino = Math.max(1, Math.min(pag.paginas, nueva))
+    if (destino === pag.pagina) return
+    setPagina(destino)
+    const primera = paginar(entradas, destino, tam).filas.find((e) => e.x)?.x
+    if (primera) {
+      setActual(primera.id)
+      if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+        window.requestAnimationFrame(() => {
+          const el = document.querySelector(`[data-pendiente="${primera.id.replace(/"/g, '\\"')}"]`)
+          el?.scrollIntoView?.({ block: "nearest" })
+        })
+      }
+    }
   }
 
   // Envía el veredicto con el `paso` del menú que se ve. Mientras vuela, la pendiente se bloquea; si
@@ -448,13 +469,22 @@ export function Aprobaciones({ paisInicial = "", idInicial = null, onQuitarPais 
       title: `${ok} ${veredicto === "aprobar" ? "aprobada(s)" : "rechazada(s)"}${falladas ? ` · ${falladas} sin aplicar` : ""}` })
   }
 
-  // Teclado: A/R/C deciden la pendiente del inspector, J/K (o flechas) se mueven, X la selecciona.
-  // No actúa mientras se escribe en un campo ni con un diálogo abierto.
+  // Teclado: A/R/C deciden la pendiente del inspector, ↑/↓ (o J/K) suben/bajan la selección,
+  // ←/→ (o RePág/AvPág) cambian de página y X selecciona. No actúa mientras se escribe en un campo.
   useEffect(() => {
     teclas.current = (e: KeyboardEvent) => {
       const t = e.target instanceof Element ? e.target : null
-      if (!elegida || confirmar || confirmarBloque || e.metaKey || e.ctrlKey || e.altKey) return
-      if (t && (t.closest("input, textarea, select, [contenteditable=true]") || t.closest("[role=alertdialog]"))) return
+      if (confirmar || confirmarBloque || e.metaKey || e.ctrlKey || e.altKey) return
+      if (t && (t.closest("input:not([type=checkbox]), textarea, select, [contenteditable=true]") || t.closest("[role=alertdialog]"))) return
+      if (e.key === "ArrowRight" || e.key === "PageDown") {
+        if (pag.pagina < pag.paginas) { e.preventDefault(); irPagina(pag.pagina + 1) }
+        return
+      }
+      if (e.key === "ArrowLeft" || e.key === "PageUp") {
+        if (pag.pagina > 1) { e.preventDefault(); irPagina(pag.pagina - 1) }
+        return
+      }
+      if (!elegida) return
       const tecla = e.key.toLowerCase()
       const i = secuencia.findIndex((x) => x.id === elegida.id)
       if (tecla === "j" || e.key === "ArrowDown") { const s = secuencia[i + 1]; if (s) { e.preventDefault(); abrir(s.id) } return }
@@ -543,7 +573,7 @@ export function Aprobaciones({ paisInicial = "", idInicial = null, onQuitarPais 
               )
             })()}
           </div>
-          <Paginador pagina={pag.pagina} paginas={pag.paginas} total={pag.total} tam={tam} onPagina={setPagina} onTam={elegirTam} />
+          <Paginador pagina={pag.pagina} paginas={pag.paginas} total={pag.total} tam={tam} onPagina={irPagina} onTam={elegirTam} />
         </div>
         {elegida
           ? <Inspector key={clave(elegida)} p={elegida} vigilancia={enWatchlist(elegida.origen_ip, vigilados) as Vigilancia | null} edadMs={edad(elegida)} estado={estados[clave(elegida)] ?? "listo"} trazas={trazas}

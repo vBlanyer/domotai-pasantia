@@ -393,4 +393,38 @@ describe("Aprobaciones — bandeja e inspector", () => {
     expect((screen.getByLabelText("Agrupar la cola") as HTMLSelectElement).value).toBe("pais")
     localStorage.clear()
   })
+
+  it("navega selección con ↑/↓ y cambia de página con ←/→ sin interferir al escribir en un textarea", () => {
+    h.pendientes = Array.from({ length: 25 }, (_, i) => tarjeta({
+      id: String(i + 1),
+      id_decision: `d-${i + 1}`,
+      encolado_en: new Date(Date.now() - i * 1000).toISOString(),
+    }))
+    render(vista())
+    expect(screen.getByText(/Página 1 de 2/)).toBeInTheDocument()
+    expect(enBandeja()).toHaveLength(20)
+
+    // ↓ baja de la primera ("1") a la segunda ("2")
+    fireEvent.keyDown(window, { key: "ArrowDown" })
+    expect(document.querySelector('[data-pendiente="2"] button')).toHaveAttribute("aria-current", "true")
+
+    // ↑ vuelve a "1"
+    fireEvent.keyDown(window, { key: "ArrowUp" })
+    expect(document.querySelector('[data-pendiente="1"] button')).toHaveAttribute("aria-current", "true")
+
+    // → cambia a la página 2 y selecciona la primera de esa página ("21")
+    fireEvent.keyDown(window, { key: "ArrowRight" })
+    expect(screen.getByText(/Página 2 de 2/)).toBeInTheDocument()
+    expect(document.querySelector('[data-pendiente="21"] button')).toHaveAttribute("aria-current", "true")
+
+    // ← vuelve a la página 1 y selecciona "1"
+    fireEvent.keyDown(window, { key: "ArrowLeft" })
+    expect(screen.getByText(/Página 1 de 2/)).toBeInTheDocument()
+    expect(document.querySelector('[data-pendiente="1"] button')).toHaveAttribute("aria-current", "true")
+
+    // Escribiendo en el textarea de nota, → NO cambia de página
+    const nota = screen.getByLabelText("Nota para la traza")
+    fireEvent.keyDown(nota, { key: "ArrowRight" })
+    expect(screen.getByText(/Página 1 de 2/)).toBeInTheDocument()
+  })
 })
