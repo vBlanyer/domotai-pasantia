@@ -1,12 +1,12 @@
 # Despliegue del daemon MDR (systemd + healthcheck)
 
 Artefactos para correr el daemon como servicio supervisado en el nodo de gestión del cliente
-(#5 de la [hoja de ruta a producción](../documentacion/04-fase4-diseno-de-arquitectura/hoja-de-ruta-a-produccion.md)).
+(#5 de la [hoja de ruta a producción](../docs/04-fase4-diseno-de-arquitectura/hoja-de-ruta-a-produccion.md)).
 Son plantillas: ajústalas a las rutas y al usuario del cliente.
 
 | Fichero | Qué es |
 |---|---|
-| `arrancar-mdr.sh` | Wrapper del *pipe* `tail -F alerts.json \| python3 -m prototipo.servicio.stream … --web --salida <fijo>` (systemd no hace *pipes*). Lee las variables del `EnvironmentFile`. |
+| `arrancar-mdr.sh` | Wrapper del *pipe* `tail -F alerts.json \| python3 -m mdr.servicio.stream … --web --salida <fijo>` (systemd no hace *pipes*). Lee las variables del `EnvironmentFile`. |
 | `mdr-triaje.service` | Unidad systemd: `Restart=always` (resiliencia: reinicia aunque el daemon salga 0 tras un EOF de la fuente) + endurecimiento básico. |
 | `triaje.env.ejemplo` | Ejemplo de `EnvironmentFile` (fuente, perfil, `--salida` fijo, conector SSH, HMAC, salud). |
 | `perfil.ejemplo.yml` | Perfil de cliente genérico y comentado (la red: equipos, cortafuegos, zonas), para entregar al cliente (sin nada del laboratorio). |
@@ -29,7 +29,7 @@ herramienta `bin/mdr`, las plantillas de `deploy/`, la consola construida, `inst
 ## Instalar (cliente)
 
 El procedimiento completo está en el
-[manual de producción](../documentacion/07-fase7-documentacion-e-informe-final/manual-de-produccion.md).
+[manual de producción](../docs/07-fase7-documentacion-e-informe-final/manual-de-produccion.md).
 En resumen:
 
 ```sh
@@ -45,7 +45,7 @@ sudo mdr estado                             # comprueba todo y dice qué falta
   configuración ni el estado.
 - **El código es de root** y el servicio no puede modificarlo. Lo que escribe (traza, ficheros
   operativos, clave del conector) va a `/var/lib/mdr` (`StateDirectory=mdr`).
-- **`/etc/mdr/triaje.env` lo escriben `mdr configurar` y `mdr analista`** (`prototipo/herramientas/
+- **`/etc/mdr/triaje.env` lo escriben `mdr configurar` y `mdr analista`** (`backend/mdr/herramientas/
   entorno.py`): systemd no quita un comentario al final de la línea, así que a mano los comentarios
   van en su propia línea.
 
@@ -57,7 +57,7 @@ daemon puede escuchar directamente, sin el *pipe* del wrapper. Con la unidad sys
 `/etc/mdr/triaje.env`: `arrancar-mdr.sh` pasa entonces al receptor. A mano sería:
 
 ```sh
-python3 -m prototipo.servicio.stream - "$TRIAJE_PERFIL" "$TRIAJE_HALLAZGOS" --web --salida "$TRIAJE_SALIDA" \
+PYTHONPATH=/opt/mdr/backend python3 -m mdr.servicio.stream - "$TRIAJE_PERFIL" "$TRIAJE_HALLAZGOS" --web --salida "$TRIAJE_SALIDA" \
   --escuchar 0.0.0.0:6514 --permitir 10.0.0.5,10.0.0.6 \
   [--tls-cert cert.pem --tls-clave clave.pem [--tls-ca ca.pem]]
 ```

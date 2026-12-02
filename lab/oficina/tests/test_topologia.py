@@ -77,7 +77,7 @@ class TestOrdenMdr(unittest.TestCase):
     def test_orden_mdr(self):
         self.assertTrue(self.bloque, "falta la orden mdr")
         for trozo in ("TRIAJE_NODO_GESTION=clab-oficina-mdr", "perfil_minimo", "run/oficina/perfil.yml",
-                      "run/oficina/postura.json", "TRIAJE_ASISTENTE_ABIERTO=1", "prototipo.servicio.stream"):
+                      "run/oficina/postura.json", "TRIAJE_ASISTENTE_ABIERTO=1", "mdr.servicio.stream"):
             self.assertIn(trozo, self.bloque, trozo)
         self.assertNotIn("aprovisionar", self.guion)
 

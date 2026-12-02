@@ -5,7 +5,7 @@
 # y ambas etiquetas VP y FP presentes en los dos lados; evaluación DEBE tener FP.
 # Las campanas de reconocimiento y de telnet (11/09) se reparten una a cada lado, fijado antes de medir.
 # Ampliación R1 del 11/11/2026: una réplica a cada lado, fijado en su diseño antes de medir
-# (documentacion/06-fase6-evaluacion-del-prototipo/ampliacion-dataset-2026-11.md).
+# (docs/06-fase6-evaluacion-del-prototipo/ampliacion-dataset-2026-11.md).
 entrenamiento:
   - 2026-08-31-entrenamiento
   - 2026-09-11-recon-entrenamiento

@@ -3,7 +3,7 @@ fecha: '2026-11-11'
 familia: varias
 proposito: evaluación aparte en el banco (perfil bancario); verdad declarada por el
   experimento
-diseno: documentacion/06-fase6-evaluacion-del-prototipo/evaluacion-banco-2026-11.md
+diseno: docs/06-fase6-evaluacion-del-prototipo/evaluacion-banco-2026-11.md
 auditor:
   ips:
   - 10.100.0.20

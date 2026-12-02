@@ -2,10 +2,10 @@ import os
 import unittest
 import yaml
 from lab.banco import red
-from prototipo.motor import servicios
+from mdr.motor import servicios
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-with open(os.path.join(RAIZ, "prototipo", "perfiles", "bancario.yml"), encoding="utf-8") as f:
+with open(os.path.join(RAIZ, "backend", "mdr", "perfiles", "bancario.yml"), encoding="utf-8") as f:
     PERFIL = yaml.safe_load(f)
 
 

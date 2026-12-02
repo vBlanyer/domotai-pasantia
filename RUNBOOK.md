@@ -53,7 +53,7 @@ gestión para que el conector ejecute desde `mdr-siem`:
 export TRIAJE_NODO_GESTION=clab-banco-mdr-siem
 
 docker exec clab-red-cliente-wazuh sh -c 'tail -n0 -F /var/ossec/logs/alerts/alerts.json' \
-  | python3 -m prototipo.servicio.stream - prototipo/perfiles/bancario.yml \
+  | PYTHONPATH=.:backend python3 -m mdr.servicio.stream - backend/mdr/perfiles/bancario.yml \
       lab/campañas/2026-09-22-banco-hallazgos/hallazgos.json --web
 ```
 
@@ -67,7 +67,7 @@ docker exec clab-red-cliente-wazuh sh -c 'tail -n0 -F /var/ossec/logs/alerts/ale
 
 ### A. Terminal — el daemon (siempre)
 
-La salida de `python3 -m prototipo.servicio.stream …` es la vista principal:
+La salida de `PYTHONPATH=.:backend python3 -m mdr.servicio.stream …` es la vista principal:
 - **Feed de decisiones:** una línea por incidente (clase, confianza, acción propuesta/final, filtro del
   perfil, impacto y cascada).
 - **Menú de aprobación:** cuando una decisión requiere humano, aparece `[1] Aprobar · [2] Rechazar ·
@@ -80,7 +80,7 @@ La salida de `python3 -m prototipo.servicio.stream …` es la vista principal:
 ### B. Web — el visor React (con `--web`)
 
 Consola visual que consume la misma API del daemon (tema claro/oscuro). **Catorce vistas en el menú**
-(el detalle de cada una está en el [manual de usuario](documentacion/07-fase7-documentacion-e-informe-final/manual-de-usuario.md)):
+(el detalle de cada una está en el [manual de usuario](docs/07-fase7-documentacion-e-informe-final/manual-de-usuario.md)):
 Panel (salud y lo que le toca al analista), **Consola** (el registro vivo del daemon y el diario del
 operador), Aprobaciones (aprobar/rechazar/reclasificar desde el navegador), **Contenciones activas**
 (qué sigue bloqueado, reconstruido de la traza; **pausar la automatización** —*kill switch*, que
@@ -96,12 +96,12 @@ Estado de servicios. El daemon expone además `GET /healthz` con su propia salud
   está construido y lo sirve el propio daemon. `--web 9000` usa otro puerto.
 - **Desarrollo del visor** (recarga en caliente): en otra terminal,
   ```bash
-  cd visor && npm install      # una sola vez
+  cd frontend && npm install      # una sola vez
   npm run dev                  # Vite en http://127.0.0.1:5173 (habla con el daemon en :8787 por CORS)
   # El daemon solo acepta ese origen dev si se le pide: arranca con  TRIAJE_CORS_DEV=5173
   # (en producción el puerto dev NO está permitido: otro proceso local podría ligarlo y heredar el CORS)
   ```
-- **Reconstruir el visor** tras cambiar su código: `cd visor && npm run build` (genera `visor/dist`, que
+- **Reconstruir el visor** tras cambiar su código: `cd frontend && npm run build` (genera `frontend/dist`, que
   sirve el daemon).
 - **Enriquecimiento del origen (offline por defecto):** el país sale de la base de `TRIAJE_GEOIP` (CSV
   `inicio,fin,país`, p. ej. DB-IP Lite; `reiniciar.sh` usa la de muestra del laboratorio,
@@ -192,11 +192,11 @@ python3 -m lab.banco.pruebas --guias      # regenera una guía por caso en docs/
 ## 4. Flags del daemon (`prototipo.servicio.stream`)
 
 ```
-python3 -m prototipo.servicio.stream <fuente> <perfil> <hallazgos> [flags]
+PYTHONPATH=.:backend python3 -m mdr.servicio.stream <fuente> <perfil> <hallazgos> [flags]
 ```
 
 - `<fuente>`: `-` (stdin, lo normal con el pipe de Wazuh) o la ruta de un fichero de alertas.
-- `<perfil>`: `prototipo/perfiles/bancario.yml` (banco) · `<hallazgos>`: los del auditor del banco.
+- `<perfil>`: `backend/mdr/perfiles/bancario.yml` (banco) · `<hallazgos>`: los del auditor del banco.
 
 | Flag | Efecto |
 |---|---|
@@ -216,7 +216,7 @@ python3 -m prototipo.servicio.stream <fuente> <perfil> <hallazgos> [flags]
 el daemon con un perfil mínimo (`run/oficina/perfil.yml`), `TRIAJE_NODO_GESTION=clab-oficina-mdr` y los
 opt-in de laboratorio (`TRIAJE_ASISTENTE_ABIERTO`, `TRIAJE_CONECTIVIDAD_ABIERTA`). El escaneo de la vista
 Asistente de red tarda unos 5 minutos a ritmo suave. Recorrido: manual de usuario, sección 22; plan:
-[plan-asistente-de-red.md](documentacion/05-fase5-implementacion-del-prototipo/plan-asistente-de-red.md).
+[plan-asistente-de-red.md](docs/05-fase5-implementacion-del-prototipo/plan-asistente-de-red.md).
 
 ### La política de la empresa (`TRIAJE_POLITICA`)
 
@@ -227,16 +227,16 @@ o repite una regla del perfil, **no arranca** y dice por qué. Cada arranque dej
 laboratorio llevan las reglas dentro, así que por defecto no se usa. Para probarla con el banco:
 
 ```
-cp prototipo/perfiles/bancario.yml run/bancario-tecnico.yml
-python3 -m prototipo.herramientas.politica migrar --perfil run/bancario-tecnico.yml --salida run/politica.yml
-TRIAJE_POLITICA=run/politica.yml python3 -m prototipo.servicio.stream - run/bancario-tecnico.yml <hallazgos> --web
+cp backend/mdr/perfiles/bancario.yml run/bancario-tecnico.yml
+PYTHONPATH=.:backend python3 -m mdr.herramientas.politica migrar --perfil run/bancario-tecnico.yml --salida run/politica.yml
+TRIAJE_POLITICA=run/politica.yml PYTHONPATH=.:backend python3 -m mdr.servicio.stream - run/bancario-tecnico.yml <hallazgos> --web
 ```
 
-Plan y decisiones: [plan-politica-empresa.md](documentacion/05-fase5-implementacion-del-prototipo/plan-politica-empresa.md).
+Plan y decisiones: [plan-politica-empresa.md](docs/05-fase5-implementacion-del-prototipo/plan-politica-empresa.md).
 
 ### Recortes ante fallos de contención
 
-Fases 4–6 de [documentacion/05-fase5-implementacion-del-prototipo/plan-manejo-fallos-contencion.md](documentacion/05-fase5-implementacion-del-prototipo/plan-manejo-fallos-contencion.md). No cambian qué se contiene: solo ahorran conexiones que no podían servir. Los cinco se validaron en el banco el 11/11/2026 ([resultados](evaluacion/resultados/validacion-recortes-2026-11-11/README.md)): ninguna contención se pierde. Van **encendidos por defecto** y se apagan con `=0`; los tres que dependen de la consola no hacen nada sin datos de Conectividad. Para repetir la validación: `python3 -m lab.banco.validar_recortes` con el banco levantado y aprovisionado.
+Fases 4–6 de [docs/05-fase5-implementacion-del-prototipo/plan-manejo-fallos-contencion.md](docs/05-fase5-implementacion-del-prototipo/plan-manejo-fallos-contencion.md). No cambian qué se contiene: solo ahorran conexiones que no podían servir. Los cinco se validaron en el banco el 11/11/2026 ([resultados](evaluacion/resultados/validacion-recortes-2026-11-11/README.md)): ninguna contención se pierde. Van **encendidos por defecto** y se apagan con `=0`; los tres que dependen de la consola no hacen nada sin datos de Conectividad. Para repetir la validación: `python3 -m lab.banco.validar_recortes` con el banco levantado y aprovisionado.
 
 | Variable | Efecto |
 |---|---|
@@ -277,7 +277,7 @@ sh reiniciar.sh --con-llm --agente
 Terminal 1 — daemon + web:
   export TRIAJE_NODO_GESTION=clab-banco-mdr-siem
   docker exec clab-red-cliente-wazuh sh -c 'tail -n0 -F /var/ossec/logs/alerts/alerts.json' \
-    | python3 -m prototipo.servicio.stream - prototipo/perfiles/bancario.yml \
+    | PYTHONPATH=.:backend python3 -m mdr.servicio.stream - backend/mdr/perfiles/bancario.yml \
         lab/campañas/2026-09-22-banco-hallazgos/hallazgos.json --web
   → abre http://127.0.0.1:8787
 
@@ -369,11 +369,11 @@ No conviven las dos redes a la vez (comparten la red de gestión); `lab.sh` lo p
 
 ```bash
 # Núcleo Python (motor, evaluación, dataset, banco, demo portátil, demo de geolocalización)
-for d in prototipo/tests evaluacion/tests lab/dataset/tests lab/banco/tests lab/portatil/tests lab/geo_demo/tests; do \
+for d in backend/tests evaluacion/tests lab/dataset/tests lab/banco/tests lab/portatil/tests lab/geo_demo/tests; do \
   PYTHONPATH=. python3 -m unittest discover -s "$d" -t . 2>&1 | tail -1; done
 
 # Visor React
-cd visor && npm run typecheck && npm run test && npm run build
+cd frontend && npm run typecheck && npm run test && npm run build
 ```
 
 Todo debe dar `OK` / verde.

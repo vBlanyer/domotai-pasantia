@@ -217,7 +217,7 @@ CASOS = [
 
     # --- G4: ataques realistas INYECTADOS (el lab no hospeda RDP/SMB/Oracle reales) -----------------
     # Cada uno trae su POSTURA propia (hallazgos) exponiendo el servicio atacado, para que el motor lo
-    # triaje como VP y ejercite la correspondencia por servicio (prototipo/correspondencia.yml). La
+    # triaje como VP y ejercite la correspondencia por servicio (backend/mdr/correspondencia.yml). La
     # accion automatica NO cambia (bloquear IP / humano); `recomendacion` es asesora. No tocan las 600.
     {"id": "RDP", "nivel": "decision",
      "titulo": "Fuerza bruta RDP contra web-banking (3389 expuesto) -> VP; recomienda endurecer el servicio",

@@ -5,8 +5,8 @@ import threading
 import unittest
 
 from lab.scripts import llm_claude
-from prototipo.explicacion import justificador_llm
-from prototipo.servicio import stream
+from mdr.explicacion import justificador_llm
+from mdr.servicio import stream
 
 ESQUEMA = {"type": "object", "properties": {"explicacion": {"type": "string"}},
            "required": ["explicacion"], "additionalProperties": False}

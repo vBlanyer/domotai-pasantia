@@ -1,8 +1,8 @@
 import os, unittest
 from evaluacion import ablacion_postura as ab
-from prototipo.accion import catalogo as catm
+from mdr.accion import catalogo as catm
 
-CAT = catm.cargar_catalogo(os.path.join(os.path.dirname(__file__), "..", "..", "prototipo", "catalogo.yml"))
+CAT = catm.cargar_catalogo(os.path.join(os.path.dirname(__file__), "..", "..", "backend", "mdr", "catalogo.yml"))
 PERFIL = {"origenes_legitimos": ["192.168.1.1"], "rafaga": {"umbral": 9},
           "continuidad": {"umbral_confianza": 0.7, "impacto_localizado": "automatica_si_confianza"}}
 POSTURA_REAL = {"nodos": {"objetivo-vuln": [{"servicio": "ssh", "estado": "open"}]}}

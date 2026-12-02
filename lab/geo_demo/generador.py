@@ -10,7 +10,7 @@ import random
 import sys
 import time
 
-from prototipo.motor import actores
+from mdr.motor import actores
 
 # Activos internos del perfil bancario que reciben los ataques (objetivos verosímiles).
 OBJETIVOS = ["web-banking", "api-movil", "swift-alliance", "middleware", "core-db", "hsm", "taquilla", "atm"]

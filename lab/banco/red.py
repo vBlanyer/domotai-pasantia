@@ -1,7 +1,7 @@
 """Fuente unica de la red del banco: nodos, IPs, servicios y dependencias REALES.
 
 La topologia (lab/topologias/banco.clab.yml), el arranque (banco.sh), el monitor y el auditor salen
-de aqui, y los tests comprueban que coincide con prototipo/perfiles/bancario.yml. La dependencia
+de aqui, y los tests comprueban que coincide con backend/mdr/perfiles/bancario.yml. La dependencia
 atm -> middleware existe en el laboratorio y NO en el perfil, a proposito: es el caso K3
 (dependencia no declarada) del catalogo.
 """

@@ -77,8 +77,8 @@ EOF
 
 # poner CLAVE VALOR: escribe en triaje.env con el mismo formato que «mdr configurar» (0600).
 poner() {
-  (cd /opt/mdr && MDR_K="$1" MDR_V="$2" python3 -c 'import os
-from prototipo.herramientas import entorno
+  (cd /opt/mdr && PYTHONPATH=/opt/mdr/backend MDR_K="$1" MDR_V="$2" python3 -c 'import os
+from mdr.herramientas import entorno
 entorno.escribir(os.environ["MDR_ENTORNO"], {os.environ["MDR_K"]: os.environ["MDR_V"]})')
 }
 export MDR_ENTORNO="$ENTORNO"
@@ -95,7 +95,7 @@ elif [ ! -f /etc/mdr/perfil.yml ]; then
     IMDS=$(reintentar curl -fsS -X PUT http://169.254.169.254/latest/api/token -H "X-aws-ec2-metadata-token-ttl-seconds: 60")
     IP=$(reintentar curl -fsS -H "X-aws-ec2-metadata-token: $IMDS" http://169.254.169.254/latest/meta-data/local-ipv4)
   fi
-  (cd /opt/mdr && python3 -m prototipo.herramientas.perfil_minimo --gestion "$IP" ${rangos} --salida /etc/mdr/perfil.yml)
+  (cd /opt/mdr && PYTHONPATH=/opt/mdr/backend python3 -m mdr.herramientas.perfil_minimo --gestion "$IP" ${rangos} --salida /etc/mdr/perfil.yml)
 fi
 chown root:triaje /etc/mdr/perfil.yml
 chmod 0640 /etc/mdr/perfil.yml

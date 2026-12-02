@@ -2,7 +2,7 @@
 
     python3 -m lab.banco.campana_evaluacion <id-campaña>
 
-Diseño fijado antes de medir: documentacion/06-fase6-evaluacion-del-prototipo/evaluacion-banco-2026-11.md.
+Diseño fijado antes de medir: docs/06-fase6-evaluacion-del-prototipo/evaluacion-banco-2026-11.md.
 Requiere el banco levantado (sh lab/banco/banco.sh up) y SIN el daemon del MDR en marcha: la campaña mide
 lo que el motor decide sobre las alertas, no lo que contiene en vivo. Deja la campaña en
 lab/campañas-banco/<id>/ (fuera de lab/campañas: no se mezcla con el conjunto canónico).
@@ -88,7 +88,7 @@ def main(argv):
                for eid, _, ip, _, et, m in LEGITIMOS]
     ficha = {"id": cid, "fecha": datetime.now(timezone.utc).date().isoformat(), "familia": "varias",
              "proposito": "evaluación aparte en el banco (perfil bancario); verdad declarada por el experimento",
-             "diseno": "documentacion/06-fase6-evaluacion-del-prototipo/evaluacion-banco-2026-11.md",
+             "diseno": "docs/06-fase6-evaluacion-del-prototipo/evaluacion-banco-2026-11.md",
              "auditor": {"ips": ["10.100.0.20"], "cuando": cierre + "+0000"},
              "legitimos": {"ips": ["10.100.0.10", "10.100.0.20"]},
              "verdad": verdad}

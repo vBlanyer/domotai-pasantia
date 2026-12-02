@@ -23,9 +23,9 @@ RAIZ = Path(__file__).resolve().parents[1]
 if str(RAIZ) not in sys.path:
     sys.path.insert(0, str(RAIZ))
 
-from prototipo.accion import catalogo as catm
-from prototipo.explicacion import agente_mitigacion as ag, justificador_llm as jl, rag, traductor_politica as tp
-from prototipo.motor import perfil as perfilm, triaje
+from mdr.accion import catalogo as catm
+from mdr.explicacion import agente_mitigacion as ag, justificador_llm as jl, rag, traductor_politica as tp
+from mdr.motor import perfil as perfilm, triaje
 
 
 def _alerta_base(origen="203.0.113.77", id_a="eval-pepo-1"):

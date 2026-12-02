@@ -7,6 +7,7 @@ set -eu
 
 RAIZ="${TRIAJE_RAIZ:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)}"
 cd "$RAIZ"
+export PYTHONPATH="$RAIZ/backend${PYTHONPATH:+:$PYTHONPATH}"
 
 : "${TRIAJE_PERFIL:?define TRIAJE_PERFIL: perfil del cliente (/etc/mdr/perfil.yml)}"
 : "${TRIAJE_HALLAZGOS:?define TRIAJE_HALLAZGOS: hallazgos de postura del auditor (JSON)}"
@@ -23,10 +24,10 @@ if [ -n "${TRIAJE_ESCUCHAR:-}" ]; then
   [ -n "${TRIAJE_PERMITIR:-}" ] && set -- "$@" --permitir "$TRIAJE_PERMITIR"
   [ -n "${TRIAJE_TLS_CERT:-}" ] && set -- "$@" --tls-cert "$TRIAJE_TLS_CERT" --tls-clave "${TRIAJE_TLS_CLAVE:?TRIAJE_TLS_CERT exige TRIAJE_TLS_CLAVE}"
   [ -n "${TRIAJE_TLS_CA:-}" ] && set -- "$@" --tls-ca "$TRIAJE_TLS_CA"
-  exec python3 -m prototipo.servicio.stream - "$TRIAJE_PERFIL" "$TRIAJE_HALLAZGOS" --web "$PUERTO" \
+  exec python3 -m mdr.servicio.stream - "$TRIAJE_PERFIL" "$TRIAJE_HALLAZGOS" --web "$PUERTO" \
     --salida "$TRIAJE_SALIDA" ${CON_LLM:+"$CON_LLM"} "$@" </dev/null
 fi
 
 : "${TRIAJE_ALERTS:?define TRIAJE_ALERTS (alerts.json del SIEM) o TRIAJE_ESCUCHAR (recibir por red)}"
 tail -n0 -F "$TRIAJE_ALERTS" \
-  | python3 -m prototipo.servicio.stream - "$TRIAJE_PERFIL" "$TRIAJE_HALLAZGOS" --web "$PUERTO" --salida "$TRIAJE_SALIDA" ${CON_LLM:+"$CON_LLM"}
+  | python3 -m mdr.servicio.stream - "$TRIAJE_PERFIL" "$TRIAJE_HALLAZGOS" --web "$PUERTO" --salida "$TRIAJE_SALIDA" ${CON_LLM:+"$CON_LLM"}

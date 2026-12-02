@@ -1,4 +1,4 @@
-"""Banco de fallos del conector (fase 0 de documentacion/05-fase5-implementacion-del-prototipo/plan-manejo-fallos-contencion.md).
+"""Banco de fallos del conector (fase 0 de docs/05-fase5-implementacion-del-prototipo/plan-manejo-fallos-contencion.md).
 
 Dos modos:
 
@@ -6,7 +6,7 @@ Dos modos:
         NO toca ningún equipo. Desde el nodo de gestión provoca cada clase de fallo cambiando solo lo
         que usa el conector (un known_hosts o una clave temporales en /tmp del nodo, un puerto cerrado,
         una IP sin equipo, una orden que sudo permite pero falla) y guarda la salida REAL de ssh y sudo
-        en prototipo/tests/fixtures/fallos_conector.json. Las pruebas del clasificador usan esas salidas:
+        en backend/tests/fixtures/fallos_conector.json. Las pruebas del clasificador usan esas salidas:
         los patrones no se inventan. Por defecto usa api-movil, que debe estar aprovisionado.
 
     python3 -m lab.banco.fallos provocar|deshacer CASO EQUIPO
@@ -26,7 +26,7 @@ from datetime import datetime, timezone
 
 NODO = os.environ.get("TRIAJE_NODO_GESTION", "clab-banco-mdr-siem")
 CLAVE, KNOWN = "/root/.ssh/triaje", "/root/.ssh/known_hosts_triaje"
-SALIDA = os.path.join(os.path.dirname(__file__), "..", "..", "prototipo", "tests", "fixtures", "fallos_conector.json")
+SALIDA = os.path.join(os.path.dirname(__file__), "..", "..", "backend", "tests", "fixtures", "fallos_conector.json")
 IPS = {"api-movil": "10.20.0.10", "web-banking": "10.10.0.10", "middleware": "10.40.0.10", "core-db": "10.50.0.10",
        "hsm": "10.60.0.10", "swift-alliance": "10.30.0.10", "atm": "10.210.0.10", "taquilla": "10.200.0.10",
        "fw-core": "10.0.0.1", "fw-edge": "10.0.0.254", "pagos-qr": "10.70.0.10", "auditor": "10.100.0.20"}

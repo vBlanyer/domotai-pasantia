@@ -11,8 +11,8 @@ arrastra como control (debe quedarse constante). No toca el motor ni las cifras 
 análisis que varía un parámetro del perfil en una COPIA."""
 import argparse, json, os, sys
 from evaluacion import campana, cargar, prioridad
-from prototipo.motor import perfil as perfilm
-from prototipo.accion import catalogo as catm
+from mdr.motor import perfil as perfilm
+from mdr.accion import catalogo as catm
 
 UMBRALES = [round(0.1 * i, 1) for i in range(11)]   # 0.0 .. 1.0 en pasos de 0.1
 
@@ -85,8 +85,8 @@ def main(argv):
     filas = cargar.cargar(particion=(None if a.particion == "todas" else a.particion))
     with open(a.hallazgos, encoding="utf-8") as f:
         hallazgos = json.load(f)
-    perfil_dict = perfilm.cargar(f"prototipo/perfiles/{a.perfil}.yml")
-    catalogo = catm.cargar_catalogo("prototipo/catalogo.yml")
+    perfil_dict = perfilm.cargar(f"backend/mdr/perfiles/{a.perfil}.yml")
+    catalogo = catm.cargar_catalogo("backend/mdr/catalogo.yml")
     tabla_prioridad = prioridad.cargar_esperada("evaluacion/prioridad_esperada.yml")
 
     puntos = barrido(filas, hallazgos, perfil_dict, a.perfil, catalogo, tabla_prioridad)

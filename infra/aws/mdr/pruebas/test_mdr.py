@@ -1,6 +1,6 @@
 """Variante MDR (producción) de infra/aws: pruebas estáticas sobre sus .tf, plantillas y documentos (sin red
 ni cuenta). El arranque se ejerce de verdad en infra/aws/simulacro/ y el grafo contra AWS Emulator
-(infra/aws/emulador/probar.sh mdr). Las descubre prototipo/tests/test_infra_aws.py."""
+(infra/aws/emulador/probar.sh mdr). Las descubre backend/tests/test_infra_aws.py."""
 import glob
 import os
 import re

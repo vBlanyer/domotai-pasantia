@@ -7,7 +7,7 @@
 #   - en el auditor (nodo de gestion): un par de claves RSA en /root/.ssh/triaje y la clave del
 #     host del nodo en /root/.ssh/known_hosts_triaje, para que el conector verifique el host.
 #   - en el nodo: un usuario 'triaje' sin contrasena (solo clave), el envoltorio /usr/local/sbin/mdr-accion
-#     GENERADO DESDE EL CATALOGO (python3 -m prototipo.accion.catalogo --envoltorio), que valida cada
+#     GENERADO DESDE EL CATALOGO (python3 -m mdr.accion.catalogo --envoltorio), que valida cada
 #     argumento y ejecuta exactamente los comandos del catalogo cerrado de acciones y nada mas, y un
 #     sudoers que solo le permite, sin contrasena, ese envoltorio.
 #
@@ -51,16 +51,16 @@ docker exec $NODO sh -c "
   chown -R $USUARIO: \$H/.ssh"
 
 echo "== 3. Envoltorio mdr-accion y sudoers que solo lo permite =="
-# El envoltorio (python3 -m prototipo.accion.catalogo --envoltorio) valida cada argumento contra el
+# El envoltorio (python3 -m mdr.accion.catalogo --envoltorio) valida cada argumento contra el
 # catalogo y ejecuta exactamente esa orden; el sudoers solo permite el envoltorio. Antes eran reglas
 # de sudoers con comodines, y un `*` de sudoers admite espacios: `iptables -A INPUT -s * -j DROP`
 # dejaba pasar `--modprobe=<programa>` (root). #13 de la revision del 15/11.
 ENVOLTORIO=/usr/local/sbin/mdr-accion
 (cd "$HERE" && python3 - "$USUARIO" "$INV" "$EQUIPO" "$IP" << 'PY'
 import os, sys, yaml
-from prototipo.accion import backends, catalogo as catm
+from mdr.accion import backends, catalogo as catm
 usuario, ruta_inv, eq_nombre, ip = sys.argv[1:5]
-cat = catm.cargar_catalogo(os.path.join("prototipo", "catalogo.yml"))
+cat = catm.cargar_catalogo(os.path.join("backend", "mdr", "catalogo.yml"))
 entry = None
 if ruta_inv and os.path.isfile(ruta_inv):
     with open(ruta_inv, encoding="utf-8") as f:

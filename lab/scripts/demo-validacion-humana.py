@@ -11,13 +11,13 @@ import json, subprocess, os, sys, time
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
-from prototipo.entrada import ingesta, adaptador_wazuh
-from prototipo.motor import analisis, orden as ordenm
-from prototipo.accion import conector, verificacion
-from prototipo.servicio import validacion
-from prototipo.motor import perfil as perfilm
-from prototipo.accion import catalogo as catm
-from prototipo.explicacion import rag, justificador_llm
+from mdr.entrada import ingesta, adaptador_wazuh
+from mdr.motor import analisis, orden as ordenm
+from mdr.accion import conector, verificacion
+from mdr.servicio import validacion
+from mdr.motor import perfil as perfilm
+from mdr.accion import catalogo as catm
+from mdr.explicacion import rag, justificador_llm
 
 VICT_C, VICT_IP, ATAC_C, ATAC_IP, WAZUH_C = (
     "clab-red-cliente-objetivo-vuln", "192.168.1.30",
@@ -63,8 +63,8 @@ def main():
     if not alerta:
         print(f"Sin alerta SSH de {ATAC_IP} posterior al ataque: revisa el reenvio."); return 1
 
-    perfil = perfilm.cargar(os.path.join(REPO, "prototipo/perfiles/empresarial.yml"))
-    catalogo = catm.cargar_catalogo(os.path.join(REPO, "prototipo/catalogo.yml"))
+    perfil = perfilm.cargar(os.path.join(REPO, "backend/mdr/perfiles/empresarial.yml"))
+    catalogo = catm.cargar_catalogo(os.path.join(REPO, "backend/mdr/catalogo.yml"))
     indice = rag.cargar_indice()
     recuperar_fn = rag.recuperar_fn_agentico(indice, rag.embedder_por_defecto(), generador=None, k=3)
 

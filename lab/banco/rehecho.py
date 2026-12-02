@@ -8,7 +8,7 @@ contenciones fantasma.
 import os
 import sys
 
-from prototipo.accion import catalogo as catm, revertir
+from mdr.accion import catalogo as catm, revertir
 
 MOTIVO = "laboratorio rehecho: los equipos se recrearon desde cero al arrancar"
 
@@ -18,7 +18,7 @@ def main(argv):
         print(__doc__.strip().splitlines()[-1].strip(), file=sys.stderr)
         return 2
     raiz = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    cat = catm.cargar_catalogo(os.path.join(raiz, "prototipo", "catalogo.yml"))
+    cat = catm.cargar_catalogo(os.path.join(raiz, "backend", "mdr", "catalogo.yml"))
     n = revertir.anotar_desaparecidas(argv[0], cat, MOTIVO)
     print(f"laboratorio rehecho: {n} contención(es) de la traza anotadas como revertidas")
     return 0

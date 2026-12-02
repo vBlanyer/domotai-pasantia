@@ -3,7 +3,7 @@
 Una oficina pequeña: fw-borde hacia internet, una DMZ (web y correo), fw-interno delante de la red
 interna (aplicación, base de datos, NAS, impresora y un puesto) y el equipo del MDR en su propia red de
 gestión. La topología (lab/topologias/oficina.clab.yml) y el arranque (oficina.sh) salen de aquí, y
-lab/oficina/tests comprueba que coinciden. Plan: documentacion/05-fase5-implementacion-del-prototipo/
+lab/oficina/tests comprueba que coinciden. Plan: docs/05-fase5-implementacion-del-prototipo/
 plan-asistente-de-red.md (tarea 1).
 
 A propósito, NINGÚN equipo trae el usuario ni el sudoers del conector: el acceso se da con el paquete de

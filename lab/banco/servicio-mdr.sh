@@ -11,6 +11,7 @@
 set -euo pipefail
 RAIZ=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$RAIZ"
+export PYTHONPATH="$RAIZ:$RAIZ/backend${PYTHONPATH:+:$PYTHONPATH}"
 WAZUH=clab-red-cliente-wazuh
 
 echo "== Rehaciendo el laboratorio =="
@@ -32,5 +33,5 @@ export TRIAJE_ASN="${TRIAJE_ASN:-lab/geo_demo/asn-muestra.csv}"
 
 echo "== MDR en marcha (traza: $SALIDA; consola en http://127.0.0.1:8787) =="
 docker exec "$WAZUH" sh -c 'tail -n0 -F /var/ossec/logs/alerts/alerts.json' \
-  | python3 -m prototipo.servicio.stream - prototipo/perfiles/bancario.yml \
+  | python3 -m mdr.servicio.stream - backend/mdr/perfiles/bancario.yml \
       lab/campañas/2026-09-22-banco-hallazgos/hallazgos.json --salida "$SALIDA" --web

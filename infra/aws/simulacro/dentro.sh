@@ -39,8 +39,8 @@ comprobar() {
   if eval "$2"; then echo "  ok     $1"; else echo "  FALLO  $1"; fi
 }
 comprobar "el código es de root (nada de triaje en /opt/mdr)" \
-  '[ "$(stat -c %U /opt/mdr/prototipo)" = root ] && [ -z "$(find /opt/mdr -user triaje -print -quit)" ]'
-comprobar "la consola viene compilada" '[ -f /opt/mdr/visor/dist/index.html ]'
+  '[ "$(stat -c %U /opt/mdr/backend/mdr)" = root ] && [ -z "$(find /opt/mdr -user triaje -print -quit)" ]'
+comprobar "la consola viene compilada" '[ -f /opt/mdr/frontend/dist/index.html ]'
 comprobar "el disco de la traza está montado en /var/lib/mdr" 'mountpoint -q /var/lib/mdr'
 comprobar "la unidad exige el disco" 'grep -q "RequiresMountsFor=/var/lib/mdr" /etc/systemd/system/mdr-triaje.service.d/traza.conf'
 comprobar "la traza se firma (clave HMAC de 64 hex)" 'grep -Eq "^TRIAJE_TRAZA_CLAVE=[0-9a-f]{64}$" /etc/mdr/triaje.env'

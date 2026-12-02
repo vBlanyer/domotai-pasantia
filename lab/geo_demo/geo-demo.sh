@@ -17,7 +17,8 @@
 set -e
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$HERE"
-PERFIL="$HERE/prototipo/perfiles/bancario.yml"
+export PYTHONPATH="$HERE:$HERE/backend${PYTHONPATH:+:$PYTHONPATH}"
+PERFIL="$HERE/backend/mdr/perfiles/bancario.yml"
 HALLAZGOS="$HERE/lab/campañas/2026-09-22-banco-hallazgos/hallazgos.json"
 SALIDA="$HERE/run/trazas-geo-demo.jsonl"
 PUERTO="${PUERTO:-8787}"
@@ -38,4 +39,4 @@ echo
 #   si no, el conector real intentaría iptables contra dispositivos inexistentes, toda contención
 #   quedaría «fallida» y «Contenciones activas» saldría VACÍA. Con él, los bloqueos se ven contenidos.
 python3 -m lab.geo_demo.generador --continuo "$@" \
-  | python3 -m prototipo.servicio.stream - "$PERFIL" "$HALLAZGOS" --web "$PUERTO" --salida "$SALIDA" --sin-lab
+  | python3 -m mdr.servicio.stream - "$PERFIL" "$HALLAZGOS" --web "$PUERTO" --salida "$SALIDA" --sin-lab

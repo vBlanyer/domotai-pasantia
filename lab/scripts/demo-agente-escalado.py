@@ -8,9 +8,9 @@ Uso:  python3 lab/scripts/demo-agente-escalado.py [--lab] [--autonomo] [--con-ll
 import json, os, sys
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
-from prototipo.motor import perfil as perfilm
-from prototipo.accion import catalogo as catm, conector
-from prototipo.explicacion import agente_mitigacion as ag, rag
+from mdr.motor import perfil as perfilm
+from mdr.accion import catalogo as catm, conector
+from mdr.explicacion import agente_mitigacion as ag, rag
 
 
 class EjecutorSimulado:
@@ -37,8 +37,8 @@ def generador_guion(_prompt, _estado={"i": 0}):
 
 def main():
     lab, autonomo, con_llm = "--lab" in sys.argv, "--autonomo" in sys.argv, "--con-llm" in sys.argv
-    perfil = perfilm.cargar(os.path.join(REPO, "prototipo/perfiles/empresarial.yml"))
-    catalogo = catm.cargar_catalogo(os.path.join(REPO, "prototipo/catalogo.yml"))
+    perfil = perfilm.cargar(os.path.join(REPO, "backend/mdr/perfiles/empresarial.yml"))
+    catalogo = catm.cargar_catalogo(os.path.join(REPO, "backend/mdr/catalogo.yml"))
     ejecutor = conector.ejecutor_por_defecto() if lab else EjecutorSimulado()
     try:
         indice = rag.cargar_indice()
@@ -48,7 +48,7 @@ def main():
         # Misma invocacion que stream.construir_mitigar_fn: generador por defecto (servidor si
         # esta arrancado) con el esquema derivado del catalogo y la topologia, para que el
         # modelo no pueda nombrar nada fuera del catalogo (RF-15).
-        from prototipo.explicacion import justificador_llm
+        from mdr.explicacion import justificador_llm
         esquema = ag.esquema_accion(catalogo, ag.resolver_topologia(perfil))
         base = justificador_llm.generador_por_defecto()
         generador = ((lambda p: base(p, esquema=esquema))

@@ -1,10 +1,10 @@
 """Orquesta la campana de evaluacion: prototipo vs baseline, todas las metricas, y el informe."""
 import argparse, json, os, datetime
 from evaluacion import cargar, prediccion, baseline, prioridad, anclaje, metricas
-from prototipo.motor import rafaga
-from prototipo.motor import perfil as perfilm, triaje
-from prototipo.accion import catalogo as catm
-from prototipo.explicacion import justificador_llm
+from mdr.motor import rafaga
+from mdr.motor import perfil as perfilm, triaje
+from mdr.accion import catalogo as catm
+from mdr.explicacion import justificador_llm
 
 def evaluar(filas, hallazgos, perfil_dict, perfil_nombre, catalogo, tabla_prioridad,
             con_llm=True, generador=None, recuperar_fn=None, _procesar=triaje.procesar,
@@ -120,17 +120,17 @@ def main(argv):
     filas = cargar.cargar(a.dataset, particion=(None if a.particion == "todas" else a.particion))
     with open(a.hallazgos, encoding="utf-8") as f:
         hallazgos = json.load(f)
-    perfil_dict = perfilm.cargar(f"prototipo/perfiles/{a.perfil}.yml")
-    catalogo = catm.cargar_catalogo("prototipo/catalogo.yml")
+    perfil_dict = perfilm.cargar(f"backend/mdr/perfiles/{a.perfil}.yml")
+    catalogo = catm.cargar_catalogo("backend/mdr/catalogo.yml")
     tabla_prioridad = prioridad.cargar_esperada("evaluacion/prioridad_esperada.yml")
 
     recuperar_fn = None
     if a.con_rag:
-        from prototipo.explicacion import rag
+        from mdr.explicacion import rag
         try:
             indice = rag.cargar_indice()
         except FileNotFoundError:
-            print("ERROR: falta el indice del RAG. Genera primero: python3 -m prototipo.explicacion.rag --indexar")
+            print("ERROR: falta el indice del RAG. Genera primero: python3 -m mdr.explicacion.rag --indexar")
             return 1
         # Se usa el mismo recuperador que el sistema en produccion (filtro por tipo, consulta
         # dependiente de la clase y consulta registrada en la traza) en vez de una recuperacion

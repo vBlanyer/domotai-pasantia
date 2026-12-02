@@ -1,5 +1,5 @@
 # Laboratorio del banco (spec archivo/proceso-desarrollo/superpowers/specs/2026-09-21-laboratorio-banco-design.md §5).
-# Misma red que prototipo/perfiles/bancario.yml; la fuente unica de IPs y servicios es lab/banco/red.py
+# Misma red que backend/mdr/perfiles/bancario.yml; la fuente unica de IPs y servicios es lab/banco/red.py
 # (lab/banco/tests/test_topologia.py comprueba que coinciden).
 #
 #   internet ── fw-edge ── fw-core ─┬─ web-banking 10.10 · api-movil 10.20 · swift-alliance 10.30

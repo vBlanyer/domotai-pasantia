@@ -1,6 +1,6 @@
 #!/bin/sh
 # Campaña REAL de la ampliación del conjunto de datos (R1), con la verdad declarada por el experimento.
-# Diseño fijado antes de medir: documentacion/06-fase6-evaluacion-del-prototipo/ampliacion-dataset-2026-11.md
+# Diseño fijado antes de medir: docs/06-fase6-evaluacion-del-prototipo/ampliacion-dataset-2026-11.md
 #
 #   sh lab/scripts/campana-ampliacion.sh <id-campaña>
 #
@@ -90,7 +90,7 @@ id: $ID
 fecha: $(date -u +%Y-%m-%d)
 familia: varias
 proposito: ampliación R1 (otro equipo, otro servicio, atacante externo, legítimos no declarados); verdad declarada por el experimento
-diseno: documentacion/06-fase6-evaluacion-del-prototipo/ampliacion-dataset-2026-11.md
+diseno: docs/06-fase6-evaluacion-del-prototipo/ampliacion-dataset-2026-11.md
 ataques:
   - { escenario: "A1 fuerza bruta SSH root@ desde un atacante externo", objetivo: objetivo-vuln, desde: proveedor }
   - { escenario: "A2 conexiones telnet al iot desde un atacante externo", objetivo: iot, desde: proveedor }

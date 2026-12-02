@@ -144,10 +144,10 @@ class TestComprobarAlertas(unittest.TestCase):
         self.assertIn("$P-auditor", orden)
         import json
         from lab.banco import pruebas
-        from prototipo.motor import perfil as perfilm, triaje
-        from prototipo.accion import catalogo as catm
+        from mdr.motor import perfil as perfilm, triaje
+        from mdr.accion import catalogo as catm
         perfil = perfilm.cargar(pruebas.PERFIL)
-        catalogo = catm.cargar_catalogo(os.path.join(RAIZ, "prototipo", "catalogo.yml"))
+        catalogo = catm.cargar_catalogo(os.path.join(RAIZ, "backend", "mdr", "catalogo.yml"))
         with open(pruebas.HALLAZGOS, encoding="utf-8") as f:
             hallazgos = json.load(f)
         a = {"familia": "reconocimiento", "activo": "web-banking", "servicio": "ssh", "origen_ip": "10.100.0.20",
@@ -172,7 +172,7 @@ class TestServicio(unittest.TestCase):
     def test_rehace_el_laboratorio_en_orden(self):
         s = _leer(SERVICIO)
         pasos = ["banco.sh down", "lab.sh up banco", "banco.sh aprovisionar", "banco.sh test",
-                 "banco.sh comprobar-alertas", "lab.banco.rehecho", "prototipo.servicio.stream"]
+                 "banco.sh comprobar-alertas", "lab.banco.rehecho", "mdr.servicio.stream"]
         posiciones = [s.index(p) for p in pasos]
         self.assertEqual(posiciones, sorted(posiciones))
 
@@ -216,12 +216,12 @@ class TestServicio(unittest.TestCase):
 
     def test_traza_fija_sin_ids_repetidos_tras_reinicio(self):
         import json
-        from prototipo.servicio import traza
+        from mdr.servicio import traza
         with tempfile.TemporaryDirectory() as d:
             salida = os.path.join(d, "trazas-laboratorio.jsonl")
             for _ in range(2):                       # dos arranques sobre la misma traza
-                subprocess.run(["python3", "-m", "prototipo.servicio.stream", "lab/portatil/alerta-muestra.jsonl",
-                                "prototipo/perfiles/bancario.yml",
+                subprocess.run(["python3", "-m", "mdr.servicio.stream", "lab/portatil/alerta-muestra.jsonl",
+                                "backend/mdr/perfiles/bancario.yml",
                                 "lab/campañas/2026-09-22-banco-hallazgos/hallazgos.json",
                                 "--sin-lab", "--una-vez", "--salida", salida],
                                cwd=RAIZ, stdin=subprocess.DEVNULL, capture_output=True, timeout=120, check=True)
@@ -278,7 +278,7 @@ class TestRehecho(unittest.TestCase):
     se anotan como revertidas para que el MDR no suprima los ataques repetidos ni la consola las muestre."""
 
     def _traza(self, d):
-        from prototipo.servicio import traza
+        from mdr.servicio import traza
         ruta = os.path.join(d, "trazas-laboratorio.jsonl")
         bloqueo = {"tipo": "decision", "id_decision": "s7", "activo": "web-banking", "accion_final": "BLOQUEAR_IP",
                    "orden": {"accion_id": "BLOQUEAR_IP", "nodo_objetivo": "web-banking", "nodo_ip": "10.10.0.10",
@@ -292,9 +292,9 @@ class TestRehecho(unittest.TestCase):
         return ruta
 
     def test_retira_las_contenciones_del_laboratorio_anterior(self):
-        from prototipo.servicio import traza, stream
-        from prototipo.accion import contenciones, catalogo as catm
-        cat = catm.cargar_catalogo(os.path.join(RAIZ, "prototipo", "catalogo.yml"))
+        from mdr.servicio import traza, stream
+        from mdr.accion import contenciones, catalogo as catm
+        cat = catm.cargar_catalogo(os.path.join(RAIZ, "backend", "mdr", "catalogo.yml"))
         with tempfile.TemporaryDirectory() as d:
             ruta = self._traza(d)
             self.assertEqual(len(contenciones.activas(traza.leer_registros(ruta), cat)), 1)

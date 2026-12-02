@@ -97,7 +97,7 @@ def probar_openai(base_url: str, api_key: str, modelo: str, prompt: str) -> int:
 
 
 def probar_mdr(prompt: str) -> int:
-    from prototipo.explicacion import justificador_llm
+    from mdr.explicacion import justificador_llm
 
     salida = justificador_llm.generador_servidor(prompt, n_tokens=128, prioridad=True)
     if not salida:

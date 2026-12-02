@@ -1,6 +1,6 @@
 #!/bin/sh
 # Control del laboratorio «oficina»: la red que el asistente de red descubre
-# (documentacion/05-fase5-implementacion-del-prototipo/plan-asistente-de-red.md).
+# (docs/05-fase5-implementacion-del-prototipo/plan-asistente-de-red.md).
 #
 #   sh lab/oficina/oficina.sh up       despliega la red, arranca sshd, servicios simulados, reenviadores y Wazuh
 #   sh lab/oficina/oficina.sh down     lo baja
@@ -17,6 +17,7 @@
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 RAIZ=$(cd "$HERE/../.." && pwd)
+export PYTHONPATH="$RAIZ:$RAIZ/backend${PYTHONPATH:+:$PYTHONPATH}"
 TOPO="$RAIZ/lab/topologias/oficina.clab.yml"
 P=clab-oficina
 red() { (cd "$RAIZ" && python3 -m lab.oficina.red "$@"); }
@@ -95,12 +96,12 @@ case "${1:-up}" in
     # de la consola. Los ficheros que exporta el asistente se copian a run/oficina/ y se vuelve a ejecutar.
     cd "$RAIZ"
     mkdir -p run/oficina
-    [ -f run/oficina/perfil.yml ] || python3 -m prototipo.herramientas.perfil_minimo --gestion 10.99.0.10 \
+    [ -f run/oficina/perfil.yml ] || python3 -m mdr.herramientas.perfil_minimo --gestion 10.99.0.10 \
       --rango 172.16.10.0/24 --rango 10.20.0.0/24 --rango 10.0.0.0/24 --rango 10.99.0.0/24 --salida run/oficina/perfil.yml
     [ -f run/oficina/postura.json ] || echo '{"nodos": {}}' > run/oficina/postura.json
     W=clab-red-cliente-wazuh
     docker ps --format '{{.Names}}' | grep -q "^$W$" || { echo "Wazuh no está en marcha: sh lab/oficina/oficina.sh up"; exit 1; }
-    pkill -9 -f "python3 -m prototipo(\.servicio)?\.stream" 2>/dev/null || true
+    pkill -9 -f "python3 -m mdr(\.servicio)?\.stream" 2>/dev/null || true
     docker exec "$W" pkill -f "tail -n0 -F /var/ossec/logs/alerts/alerts.json" 2>/dev/null || true
     sleep 1
     export TRIAJE_NODO_GESTION=clab-oficina-mdr          # el escaneo y el conector salen del nodo mdr
@@ -110,7 +111,7 @@ case "${1:-up}" in
     echo "→ MDR de la oficina: perfil run/oficina/perfil.yml · traza $SALIDA"
     echo "  Consola: http://127.0.0.1:${2:-8787}  ·  Ctrl+C para detener"
     docker exec "$W" sh -c 'tail -n0 -F /var/ossec/logs/alerts/alerts.json' \
-      | python3 -m prototipo.servicio.stream - run/oficina/perfil.yml run/oficina/postura.json \
+      | python3 -m mdr.servicio.stream - run/oficina/perfil.yml run/oficina/postura.json \
           --salida "$SALIDA" --web ${2:-8787}
     ;;
   *)

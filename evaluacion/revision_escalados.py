@@ -19,9 +19,9 @@ import random
 import sys
 
 from evaluacion import cargar
-from prototipo.motor import rafaga, triaje, perfil as perfilm
-from prototipo.accion import catalogo as catm
-from prototipo.servicio import validacion
+from mdr.motor import rafaga, triaje, perfil as perfilm
+from mdr.accion import catalogo as catm
+from mdr.servicio import validacion
 
 RUBRICA = ("Una fila por decision que el sistema te pasaria a ti. Lee la columna lo_que_ve_el_analista como si "
            "te saliera en la terminal durante el turno. "
@@ -92,8 +92,8 @@ def main(argv):
     filas = cargar.cargar(particion="evaluacion")
     with open(a.hallazgos, encoding="utf-8") as f:
         hallazgos = json.load(f)
-    perfil_dict = perfilm.cargar(f"prototipo/perfiles/{a.perfil}.yml")
-    catalogo = catm.cargar_catalogo("prototipo/catalogo.yml")
+    perfil_dict = perfilm.cargar(f"backend/mdr/perfiles/{a.perfil}.yml")
+    catalogo = catm.cargar_catalogo("backend/mdr/catalogo.yml")
     todos = escalados(filas, hallazgos, perfil_dict, a.perfil, catalogo)
     muestra = muestra_estratificada(todos, n=a.n, semilla=a.semilla)
     escribir_hoja(muestra, a.salida)

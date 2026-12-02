@@ -19,8 +19,8 @@ import argparse, copy, json
 from collections import Counter
 
 from evaluacion import cargar, prediccion
-from prototipo.motor import rafaga, perfil as perfilm
-from prototipo.accion import catalogo as catm
+from mdr.motor import rafaga, perfil as perfilm
+from mdr.accion import catalogo as catm
 
 SOPORTADAS = ("VP", "FP", "PROPIA")
 
@@ -56,8 +56,8 @@ def main(argv=None):
     filas = cargar.cargar(particion=(None if a.particion == "todas" else a.particion))
     with open(a.hallazgos, encoding="utf-8") as f:
         hallazgos = json.load(f)
-    perfil_dict = perfilm.cargar(f"prototipo/perfiles/{a.perfil}.yml")
-    catalogo = catm.cargar_catalogo("prototipo/catalogo.yml")
+    perfil_dict = perfilm.cargar(f"backend/mdr/perfiles/{a.perfil}.yml")
+    catalogo = catm.cargar_catalogo("backend/mdr/catalogo.yml")
     umbral = perfil_dict.get("continuidad", {}).get("umbral_confianza", perfilm.UMBRAL_CONFIANZA)
 
     print(f"Ablación de postura · partición {a.particion} ({len(filas)} alertas) · perfil {a.perfil} "

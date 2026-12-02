@@ -1,7 +1,7 @@
 """Variante laboratorio de infra/aws (el banco, su Wazuh y el MDR en una máquina; no se conecta a ningún
 cliente): pruebas estáticas sobre sus .tf, su plantilla de arranque y sus documentos (sin red ni cuenta).
 El grafo se prueba contra AWS Emulator (infra/aws/emulador/probar.sh laboratorio) y el arranque del
-laboratorio, en vivo, con lab/banco/servicio-mdr.sh. Las descubre prototipo/tests/test_infra_aws.py."""
+laboratorio, en vivo, con lab/banco/servicio-mdr.sh. Las descubre backend/tests/test_infra_aws.py."""
 import os
 import re
 import unittest
@@ -72,7 +72,7 @@ class TestLaboratorio(unittest.TestCase):
         self.assertIn("set -euo pipefail", t)
         self.assertNotIn("|| true", t)
         for s in ("--branch v${mdr_version}", "git rev-parse HEAD", "${laboratorio_commit}", "sha256sum -c",
-                  "visor/dist", "0.79.0", "construir-imagen.sh", "systemctl enable --now mdr-laboratorio",
+                  "frontend/dist", "0.79.0", "construir-imagen.sh", "systemctl enable --now mdr-laboratorio",
                   "/root/mdr-token-admin", "mdr-laboratorio.service"):
             self.assertIn(s, t)
         self.assertLess(t.index("git rev-parse HEAD"), t.index("construir-imagen.sh"))

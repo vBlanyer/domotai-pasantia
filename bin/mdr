@@ -14,7 +14,7 @@ if [ -r "$ENTORNO" ]; then
   . "$ENTORNO"
   set +a
 fi
-export PYTHONPATH="$RAIZ${PYTHONPATH:+:$PYTHONPATH}" PYTHONDONTWRITEBYTECODE=1
+export PYTHONPATH="$RAIZ/backend${PYTHONPATH:+:$PYTHONPATH}" PYTHONDONTWRITEBYTECODE=1
 
 ayuda() {
   cat <<'EOF'
@@ -47,17 +47,17 @@ orden="${1:-ayuda}"
 [ "$#" -gt 0 ] && shift
 case "$orden" in
   configurar)
-    exec python3 -m prototipo.herramientas.configurar ;;
+    exec python3 -m mdr.herramientas.configurar ;;
   estado)
-    exec python3 -m prototipo.herramientas.estado_instalacion ;;
+    exec python3 -m mdr.herramientas.estado_instalacion ;;
   analista)
-    exec python3 -m prototipo.herramientas.analistas "$@" ;;
+    exec python3 -m mdr.herramientas.analistas "$@" ;;
   validar-perfil)
     perfil="${1:-${TRIAJE_PERFIL:-}}"
     [ -n "$perfil" ] || { echo "mdr: indica el perfil (o fija TRIAJE_PERFIL)" >&2; exit 2; }
     exec python3 -c 'import sys
-from prototipo.motor import perfil as p
-from prototipo.servicio import stream
+from mdr.motor import perfil as p
+from mdr.servicio import stream
 perfil = p.cargar(sys.argv[1])
 avisos = list(p.validar(perfil))
 avisos += ["mapa de la red: " + l.split("sección red: ", 1)[-1] for l in stream.lineas_avisos_red(perfil)
@@ -65,34 +65,34 @@ avisos += ["mapa de la red: " + l.split("sección red: ", 1)[-1] for l in stream
 print("\n".join(avisos) if avisos else "perfil sin avisos")
 sys.exit(1 if avisos else 0)' "$perfil" ;;
   validar-politica)
-    exec python3 -m prototipo.herramientas.politica validar "$@" ;;
+    exec python3 -m mdr.herramientas.politica validar "$@" ;;
   explicar-politica)
-    exec python3 -m prototipo.herramientas.politica explicar "$@" ;;
+    exec python3 -m mdr.herramientas.politica explicar "$@" ;;
   migrar-politica)
-    exec python3 -m prototipo.herramientas.politica migrar "$@" ;;
+    exec python3 -m mdr.herramientas.politica migrar "$@" ;;
   descubrir)
-    exec python3 -m prototipo.herramientas.descubrir "$@" ;;
+    exec python3 -m mdr.herramientas.descubrir "$@" ;;
   validar-alertas)
     [ "$#" -ge 1 ] || { echo "mdr: indica la muestra de alertas (JSON, una por línea)" >&2; exit 2; }
-    exec python3 -m prototipo.herramientas.validar_reglas "$@" ;;
+    exec python3 -m mdr.herramientas.validar_reglas "$@" ;;
   escanear)
     perfil="${TRIAJE_PERFIL:-}"; salida="${TRIAJE_HALLAZGOS:-}"
     [ -n "$perfil" ] && [ -n "$salida" ] || { echo "mdr: fija TRIAJE_PERFIL y TRIAJE_HALLAZGOS (o ejecuta con sudo)" >&2; exit 2; }
-    exec python3 -m prototipo.herramientas.escanear_postura "$perfil" "$salida" "$@" ;;
+    exec python3 -m mdr.herramientas.escanear_postura "$perfil" "$salida" "$@" ;;
   instalar-geoip)
     [ "$#" -eq 1 ] || { echo "mdr: indica el fichero descargado (dbip-country-lite-AAAA-MM.csv.gz)" >&2; exit 2; }
     [ -n "${TRIAJE_GEOIP:-}" ] || { echo "mdr: fija TRIAJE_GEOIP (o ejecuta con sudo)" >&2; exit 2; }
-    exec python3 -m prototipo.herramientas.instalar_geoip "$1" "$TRIAJE_GEOIP" ;;
+    exec python3 -m mdr.herramientas.instalar_geoip "$1" "$TRIAJE_GEOIP" ;;
   instalar-asn)
     [ "$#" -eq 1 ] || { echo "mdr: indica el fichero descargado (dbip-asn-lite-AAAA-MM.csv.gz)" >&2; exit 2; }
     [ -n "${TRIAJE_ASN:-}" ] || { echo "mdr: fija TRIAJE_ASN (o ejecuta con sudo)" >&2; exit 2; }
-    exec python3 -m prototipo.herramientas.instalar_geoip --asn "$1" "$TRIAJE_ASN" ;;
+    exec python3 -m mdr.herramientas.instalar_geoip --asn "$1" "$TRIAJE_ASN" ;;
   verificar-traza)
     traza="${1:-${TRIAJE_SALIDA:-}}"
     [ -n "$traza" ] || { echo "mdr: indica la traza (o fija TRIAJE_SALIDA)" >&2; exit 2; }
-    exec python3 -m prototipo.servicio.traza --verificar "$traza" ;;
+    exec python3 -m mdr.servicio.traza --verificar "$traza" ;;
   podar-trazas)
-    exec python3 -m prototipo.servicio.retener_trazas "$@" ;;
+    exec python3 -m mdr.servicio.retener_trazas "$@" ;;
   ayuda|-h|--help)
     ayuda ;;
   *)

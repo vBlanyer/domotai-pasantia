@@ -4,8 +4,8 @@ no descubrirse al regenerar el informe. Se fijan las dos lecturas de la regla de
 (ventana ±60 s, la del informe) y causal (solo alertas pasadas, la que ve el daemon en vivo)."""
 import json, os, unittest
 from evaluacion import campana, cargar, prioridad
-from prototipo.motor import perfil as perfilm
-from prototipo.accion import catalogo as catm
+from mdr.motor import perfil as perfilm
+from mdr.accion import catalogo as catm
 
 RAIZ = os.path.join(os.path.dirname(__file__), "..", "..")
 
@@ -22,8 +22,8 @@ def _campana(particion, rafaga_causal=False):
 def _evaluar(filas, rafaga_causal=False):
     with open(_ruta("lab", "campañas", "2026-08-31-evaluacion", "hallazgos.json"), encoding="utf-8") as f:
         hallazgos = json.load(f)
-    perfil = perfilm.cargar(_ruta("prototipo", "perfiles", "empresarial.yml"))
-    cat = catm.cargar_catalogo(_ruta("prototipo", "catalogo.yml"))
+    perfil = perfilm.cargar(_ruta("backend", "mdr", "perfiles", "empresarial.yml"))
+    cat = catm.cargar_catalogo(_ruta("backend", "mdr", "catalogo.yml"))
     tabla = prioridad.cargar_esperada(_ruta("evaluacion", "prioridad_esperada.yml"))
     return campana.evaluar(filas, hallazgos, perfil, "empresarial", cat, tabla, con_llm=False,
                            rafaga_causal=rafaga_causal)

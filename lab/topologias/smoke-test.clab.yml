@@ -2,7 +2,7 @@
 #
 # No es todavia la topologia de trabajo. Usa alpine en los tres nodos para que el
 # despliegue sea inmediato y no dependa de imagenes pesadas. Corresponde al
-# primer incremento del Paso 2 de ../documentacion/00-general/camino-paso-a-paso.md
+# primer incremento del Paso 2 de ../docs/00-general/camino-paso-a-paso.md
 #
 #   borde (10.0.1.1) --- (10.0.1.2) cpe (10.0.2.1) --- (10.0.2.2) abonado
 #

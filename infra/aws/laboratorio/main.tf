@@ -1,7 +1,7 @@
 # Variante LABORATORIO (PRUEBAS): una máquina con el laboratorio del banco (Containerlab), su Wazuh y el
 # MDR, como en local, para que la empresa pruebe el MDR antes de ponerlo delante de un cliente. NO se
 # conecta a ningún cliente. Lo común (red, permisos de la instancia, disco de la traza) está en
-# ../modulos/base. Diseño: documentacion/05-fase5-implementacion-del-prototipo/diseno-aws-laboratorio.md.
+# ../modulos/base. Diseño: docs/05-fase5-implementacion-del-prototipo/diseno-aws-laboratorio.md.
 #
 # ESTADO: validado (tofu validate, pruebas estáticas y AWS Emulator; el laboratorio, en vivo en local).
 # Sin apply real.

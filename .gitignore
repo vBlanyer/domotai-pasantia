@@ -23,25 +23,25 @@ __pycache__/
 
 # Artefactos de compilacion de LaTeX (el informe de la Fase 7).
 # Se versionan solo las fuentes (.tex/.bib), las imagenes y el PDF final.
-documentacion/report/*.aux
-documentacion/report/*.bbl
-documentacion/report/*.blg
-documentacion/report/*.log
-documentacion/report/*.out
-documentacion/report/*.toc
-documentacion/report/*.lof
-documentacion/report/*.lot
-documentacion/report/*.fls
-documentacion/report/*.fdb_latexmk
-documentacion/report/*.xdv
-documentacion/report/*.synctex.gz
+docs/report/*.aux
+docs/report/*.bbl
+docs/report/*.blg
+docs/report/*.log
+docs/report/*.out
+docs/report/*.toc
+docs/report/*.lof
+docs/report/*.lot
+docs/report/*.fls
+docs/report/*.fdb_latexmk
+docs/report/*.xdv
+docs/report/*.synctex.gz
 
 # Modelos de ML (grandes, se descargan aparte)
 modelos/
 
 # Fuentes crudas del corpus RAG (bundles STIX grandes, se descargan aparte).
 # El corpus curado (corpus.jsonl) y el README de fuentes SI se versionan.
-prototipo/corpus/fuentes/*.json
+backend/mdr/corpus/fuentes/*.json
 
 # Salidas de runtime: trazas del daemon y salidas de ejemplo. Por defecto van a run/; se regeneran.
 /run/
@@ -51,8 +51,8 @@ prototipo/corpus/fuentes/*.json
 /incidentes.jsonl
 /trazas-stream.jsonl
 /trazas-*.jsonl
-visor/node_modules
-visor/dist
+frontend/node_modules
+frontend/dist
 .superpowers/
 
 # paquetes generados por deploy/empaquetar.sh

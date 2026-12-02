@@ -72,7 +72,7 @@ def arrancar(modo, dir_):
     traza = os.path.join(dir_, f"trazas-{modo}.jsonl")
     log = open(os.path.join(dir_, f"daemon-{modo}.log"), "w")
     cmd = ("docker exec clab-red-cliente-wazuh sh -c 'tail -n0 -F /var/ossec/logs/alerts/alerts.json' | "
-           f"python3 -m prototipo.servicio.stream - prototipo/perfiles/bancario.yml "
+           f"python3 -m mdr.servicio.stream - backend/mdr/perfiles/bancario.yml "
            f"lab/campañas/2026-09-22-banco-hallazgos/hallazgos.json --salida {traza} --web {PUERTO}")
     p = subprocess.Popen(cmd, shell=True, cwd=RAIZ, env=env, stdout=log, stderr=subprocess.STDOUT,
                          stdin=subprocess.DEVNULL, start_new_session=True)

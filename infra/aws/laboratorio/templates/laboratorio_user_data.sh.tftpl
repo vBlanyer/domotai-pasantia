@@ -83,9 +83,9 @@ case "${paquete_url}" in
 esac
 echo "${paquete_sha256}  $TMP/mdr.tar.gz" | sha256sum -c -
 tar -xzf "$TMP/mdr.tar.gz" -C "$TMP"
-rm -rf "$LAB/visor/dist"
+rm -rf "$LAB/frontend/dist"
 mkdir -p "$LAB/visor"
-cp -a "$TMP"/mdr-*/visor/dist "$LAB/visor/"
+cp -a "$TMP"/mdr-*/frontend/dist "$LAB/visor/"
 rm -rf "$TMP"
 
 # 6. La imagen de los nodos del banco (una vez; el laboratorio se levanta en cada encendido).
@@ -95,8 +95,8 @@ sh "$LAB/lab/banco/construir-imagen.sh"
 install -d -m 0755 /etc/mdr
 # poner CLAVE VALOR: escribe en triaje.env con el mismo formato que «mdr configurar» (0600).
 poner() {
-  (cd "$LAB" && MDR_K="$1" MDR_V="$2" python3 -c 'import os
-from prototipo.herramientas import entorno
+  (cd "$LAB" && PYTHONPATH="$LAB/backend" MDR_K="$1" MDR_V="$2" python3 -c 'import os
+from mdr.herramientas import entorno
 entorno.escribir(os.environ["MDR_ENTORNO"], {os.environ["MDR_K"]: os.environ["MDR_V"]})')
 }
 export MDR_ENTORNO="$ENTORNO"

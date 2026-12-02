@@ -25,9 +25,9 @@ Qué observar/evaluar:
 import os, sys
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
-from prototipo.motor import perfil as perfilm
-from prototipo.accion import catalogo as catm
-from prototipo.servicio import lazo, validacion
+from mdr.motor import perfil as perfilm
+from mdr.accion import catalogo as catm
+from mdr.servicio import lazo, validacion
 
 AUTO = "--auto" in sys.argv
 
@@ -49,8 +49,8 @@ class HostCaido:
 
 
 def main():
-    perfil = perfilm.cargar(os.path.join(REPO, "prototipo", "perfiles", "empresarial.yml"))
-    catalogo = catm.cargar_catalogo(os.path.join(REPO, "prototipo", "catalogo.yml"))
+    perfil = perfilm.cargar(os.path.join(REPO, "backend", "mdr", "perfiles", "empresarial.yml"))
+    catalogo = catm.cargar_catalogo(os.path.join(REPO, "backend", "mdr", "catalogo.yml"))
     # Fuerza bruta SSH contra un servicio de gestión expuesto (según el auditor) -> VP.
     alerta = {"id_alerta": "esc-01", "regla_id": "5760", "origen_ip": "203.0.113.9",
               "activo": "objetivo-vuln", "servicio": "ssh", "familia": "acceso_credenciales",

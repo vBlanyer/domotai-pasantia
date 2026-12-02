@@ -129,7 +129,7 @@ fi
 consola
 comprobar "el código del laboratorio es el commit de v$VERSION" "[ \"\$(git -C /opt/mdr-laboratorio rev-parse HEAD)\" = $COMMIT ]"
 comprobar "Docker y Containerlab 0.79.0 instalados" 'systemctl is-active -q docker && containerlab version | grep -q 0.79.0'
-comprobar "la consola compilada vino del paquete" '[ -f /opt/mdr-laboratorio/visor/dist/index.html ]'
+comprobar "la consola compilada vino del paquete" '[ -f /opt/mdr-laboratorio/frontend/dist/index.html ]'
 comprobar "el disco de la traza está montado en /var/lib/mdr" 'mountpoint -q /var/lib/mdr'
 comprobar "la traza se firma (clave HMAC de 64 hex)" 'grep -Eq "^TRIAJE_TRAZA_CLAVE=[0-9a-f]{64}$" /etc/mdr/triaje.env'
 comprobar "la consola exige token (admin en /root, 0600)" \
@@ -175,7 +175,7 @@ if esperar_mdr "primer arranque"; then
 ids=[json.loads(l).get(\"id_decision\") for l in open(\"$TRAZA\") if json.loads(l).get(\"tipo\") in (None,\"decision\")]
 sys.exit(len(ids)!=len(set(ids)))'"
     comprobar "la cadena firmada de la traza es válida" \
-      "set -a; . /etc/mdr/triaje.env; set +a; cd /opt/mdr-laboratorio && python3 -m prototipo.servicio.traza --verificar $TRAZA | grep -q 'cadena valida'"
+      "set -a; . /etc/mdr/triaje.env; set +a; cd /opt/mdr-laboratorio && PYTHONPATH=/opt/mdr-laboratorio/backend python3 -m mdr.servicio.traza --verificar $TRAZA | grep -q 'cadena valida'"
   fi
 fi
 

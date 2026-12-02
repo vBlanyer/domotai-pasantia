@@ -10,9 +10,9 @@ quitar una es borrar su carpeta). **Para instalar, empieza por [INSTALAR.md](INS
 
 Lo común a las dos (red, permisos de la instancia, disco de la traza) está en el módulo
 [modulos/base/](modulos/base/). Diseño:
-[despliegue-aws-opentofu.md](../../documentacion/04-fase4-diseno-de-arquitectura/despliegue-aws-opentofu.md),
-[diseno-aws-laboratorio.md](../../documentacion/05-fase5-implementacion-del-prototipo/diseno-aws-laboratorio.md) y
-[diseno-aws-dos-carpetas.md](../../documentacion/05-fase5-implementacion-del-prototipo/diseno-aws-dos-carpetas.md).
+[despliegue-aws-opentofu.md](../../docs/04-fase4-diseno-de-arquitectura/despliegue-aws-opentofu.md),
+[diseno-aws-laboratorio.md](../../docs/05-fase5-implementacion-del-prototipo/diseno-aws-laboratorio.md) y
+[diseno-aws-dos-carpetas.md](../../docs/05-fase5-implementacion-del-prototipo/diseno-aws-dos-carpetas.md).
 
 > **Estado (17/11/2026):** las dos probadas sin cuenta; el laboratorio, además, en vivo en local. **Sin
 > `apply` real todavía.** El MDR que instalan es la v1.9.2 publicada.

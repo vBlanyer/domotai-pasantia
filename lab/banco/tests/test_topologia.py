@@ -34,7 +34,7 @@ class TestTopologia(unittest.TestCase):
 
     def test_el_equipo_por_dar_de_alta_esta_en_la_red_pero_no_en_el_perfil(self):
         import os as _os
-        perfil = yaml.safe_load(open(_os.path.join(RAIZ, "prototipo", "perfiles", "bancario.yml"), encoding="utf-8"))
+        perfil = yaml.safe_load(open(_os.path.join(RAIZ, "backend", "mdr", "perfiles", "bancario.yml"), encoding="utf-8"))
         fw = " ".join(self.nodos["fw-core"]["exec"])
         for nombre, n in red.POR_DAR_DE_ALTA.items():
             self.assertIn(nombre, self.nodos)

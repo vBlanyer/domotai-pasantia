@@ -3,18 +3,18 @@
 motor de triaje con RAG y el conector SSH real, y muestra el bloqueo y su verificación.
 
 Uso:  python3 lab/scripts/demo-lazo-vivo.py
-Requiere el laboratorio en marcha (sh lab/lab.sh up) y el índice RAG (python3 -m prototipo.explicacion.rag --indexar).
+Requiere el laboratorio en marcha (sh lab/lab.sh up) y el índice RAG (python3 -m mdr.explicacion.rag --indexar).
 """
 import json, subprocess, os, sys, time
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, REPO)
-from prototipo.entrada import ingesta, adaptador_wazuh
-from prototipo.motor import triaje, orden as ordenm
-from prototipo.accion import conector, verificacion
-from prototipo.motor import perfil as perfilm
-from prototipo.accion import catalogo as catm
-from prototipo.explicacion import rag, justificador_llm
+from mdr.entrada import ingesta, adaptador_wazuh
+from mdr.motor import triaje, orden as ordenm
+from mdr.accion import conector, verificacion
+from mdr.motor import perfil as perfilm
+from mdr.accion import catalogo as catm
+from mdr.explicacion import rag, justificador_llm
 
 VICT_C, VICT_IP, ATAC_C, ATAC_IP, WAZUH_C = (
     "clab-red-cliente-objetivo-vuln", "192.168.1.30",
@@ -63,8 +63,8 @@ def main():
         print(f"No llego a Wazuh ninguna alerta SSH de {ATAC_IP} posterior al ataque: revisa el reenvio "
               "(sh lab/scripts/reenvio-syslog.sh)."); return 1
 
-    perfil = perfilm.cargar(os.path.join(REPO, "prototipo/perfiles/empresarial.yml"))
-    catalogo = catm.cargar_catalogo(os.path.join(REPO, "prototipo/catalogo.yml"))
+    perfil = perfilm.cargar(os.path.join(REPO, "backend/mdr/perfiles/empresarial.yml"))
+    catalogo = catm.cargar_catalogo(os.path.join(REPO, "backend/mdr/catalogo.yml"))
     hallazgos = json.load(open(os.path.join(REPO, "lab/campañas/2026-08-31-evaluacion/hallazgos.json"), encoding="utf-8"))
     indice = rag.cargar_indice()
     recuperar_fn = rag.recuperar_fn_agentico(indice, rag.embedder_por_defecto(), generador=None, k=3)

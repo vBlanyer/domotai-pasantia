@@ -123,11 +123,11 @@ class TestFalloEsperado(unittest.TestCase):
 class TestNivelDecision(unittest.TestCase):
     def setUp(self):
         import os
-        from prototipo.motor import perfil
-        from prototipo.accion import catalogo
+        from mdr.motor import perfil
+        from mdr.accion import catalogo
         raiz = rg.RAIZ
-        self.p = perfil.cargar(os.path.join(raiz, "prototipo/perfiles/bancario.yml"))
-        self.c = catalogo.cargar_catalogo(os.path.join(raiz, "prototipo/catalogo.yml"))
+        self.p = perfil.cargar(os.path.join(raiz, "backend/mdr/perfiles/bancario.yml"))
+        self.c = catalogo.cargar_catalogo(os.path.join(raiz, "backend/mdr/catalogo.yml"))
         import json
         with open(rg.HALLAZGOS, encoding="utf-8") as f:
             self.h = json.load(f)
@@ -209,10 +209,10 @@ class TestNivelDecision(unittest.TestCase):
 class TestNivelInyectadaPerfil(unittest.TestCase):
     def setUp(self):
         import os
-        from prototipo.motor import perfil
-        from prototipo.accion import catalogo
-        self.p = perfil.cargar(os.path.join(rg.RAIZ, "prototipo/perfiles/bancario.yml"))
-        self.c = catalogo.cargar_catalogo(os.path.join(rg.RAIZ, "prototipo/catalogo.yml"))
+        from mdr.motor import perfil
+        from mdr.accion import catalogo
+        self.p = perfil.cargar(os.path.join(rg.RAIZ, "backend/mdr/perfiles/bancario.yml"))
+        self.c = catalogo.cargar_catalogo(os.path.join(rg.RAIZ, "backend/mdr/catalogo.yml"))
 
     def test_c1_bloquear_puerto_core_db_degrada(self):
         caso = {"id": "C1", "titulo": "x", "nivel": "inyectada", "accion": "BLOQUEAR_PUERTO",

@@ -6,14 +6,14 @@ import os
 import unittest
 
 from lab.geo_demo import generador
-from prototipo.entrada import adaptador_wazuh
-from prototipo.motor import actores
+from mdr.entrada import adaptador_wazuh
+from mdr.motor import actores
 
 
 def setUpModule():
     # La demo geolocaliza con su propia base (la misma que exporta geo-demo.sh): el pipeline real.
     from unittest import mock
-    from prototipo.motor import geoip
+    from mdr.motor import geoip
     global _PARCHE
     _PARCHE = mock.patch.dict(os.environ, {"TRIAJE_GEOIP": generador.BASE_GEOIP, "TRIAJE_ASN": generador.BASE_ASN})
     _PARCHE.start()
@@ -21,7 +21,7 @@ def setUpModule():
 
 
 def tearDownModule():
-    from prototipo.motor import geoip
+    from mdr.motor import geoip
     _PARCHE.stop()
     geoip.reiniciar()
 
@@ -114,14 +114,14 @@ class TestExtremoAExtremo(unittest.TestCase):
     """El camino real del daemon: generar → normalizar → triaje.procesar → _resumen_traza (la fila
     del feed que consume la vista Ubicaciones). Prueba, sin contenedores, que el mapa se encenderá."""
     def test_una_alerta_generada_produce_una_fila_con_pais(self):
-        from prototipo.motor import perfil as perfilm, triaje
-        from prototipo.accion import catalogo as catm
-        from prototipo.servicio import tablero
+        from mdr.motor import perfil as perfilm, triaje
+        from mdr.accion import catalogo as catm
+        from mdr.servicio import tablero
         base = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
-        perfil = perfilm.cargar(os.path.join(base, "prototipo/perfiles/bancario.yml"))
-        with open(os.path.join(base, "prototipo/tests/fixtures/hallazgos.json"), encoding="utf-8") as f:
+        perfil = perfilm.cargar(os.path.join(base, "backend/mdr/perfiles/bancario.yml"))
+        with open(os.path.join(base, "backend/tests/fixtures/hallazgos.json"), encoding="utf-8") as f:
             hallazgos = json.load(f)
-        catalogo = catm.cargar_catalogo(os.path.join(base, "prototipo/catalogo.yml"))
+        catalogo = catm.cargar_catalogo(os.path.join(base, "backend/mdr/catalogo.yml"))
         cruda = generador.alerta_cruda("8.8.8.8", "reconocimiento", "web-banking")
         alerta = _normalizar(cruda)
         reg = triaje.procesar(alerta, hallazgos, perfil, "bancario", catalogo,
@@ -137,14 +137,14 @@ class TestExtremoAExtremo(unittest.TestCase):
         # Sin contenedores, la demo corre con --sin-lab (lazo._EjecutorAuto): un BLOQUEAR_IP DEBE llegar
         # a «contenida» para aparecer en «Contenciones activas». Con el conector real (sin --sin-lab) el
         # iptables fallaría contra dispositivos inexistentes y quedaría «fallida» (la causa del panel vacío).
-        from prototipo.motor import perfil as perfilm
-        from prototipo.accion import catalogo as catm
-        from prototipo.servicio import lazo, tablero
+        from mdr.motor import perfil as perfilm
+        from mdr.accion import catalogo as catm
+        from mdr.servicio import lazo, tablero
         base = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
-        perfil = perfilm.cargar(os.path.join(base, "prototipo/perfiles/bancario.yml"))
+        perfil = perfilm.cargar(os.path.join(base, "backend/mdr/perfiles/bancario.yml"))
         with open(os.path.join(base, "lab/campañas/2026-09-22-banco-hallazgos/hallazgos.json"), encoding="utf-8") as f:
             hallazgos = json.load(f)     # los MISMOS hallazgos que usa geo-demo.sh
-        catalogo = catm.cargar_catalogo(os.path.join(base, "prototipo/catalogo.yml"))
+        catalogo = catm.cargar_catalogo(os.path.join(base, "backend/mdr/catalogo.yml"))
         alerta = _normalizar(generador.alerta_cruda("8.8.8.8", "acceso_credenciales", "web-banking"))
         decision = lazo.decidir_incidente(alerta, hallazgos, perfil, "bancario", catalogo, "d0", alerta["timestamp"])
         self.assertEqual(decision["accion_final"], "BLOQUEAR_IP")

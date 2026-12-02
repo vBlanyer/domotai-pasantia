@@ -20,11 +20,11 @@ recomendado para una primera prueba. El **completo** levanta la demo en vivo.
 
 ```bash
 # a. Las suites del núcleo deben dar OK (≈80 s en total)
-python3 -m unittest discover -s prototipo/tests      # 1729 tests
-python3 -m unittest discover -s evaluacion/tests      # 70 tests
+PYTHONPATH=.:backend python3 -m unittest discover -s backend/tests       # 1782 tests
+PYTHONPATH=.:backend python3 -m unittest discover -s evaluacion/tests    # 70 tests
 
 # b. Reproduce la evaluación frente al baseline de Wazuh (determinista, sin modelo)
-python3 -m evaluacion.campana --sin-llm
+PYTHONPATH=.:backend python3 -m evaluacion.campana --sin-llm
 ```
 
 El paso **b** imprime la tabla comparativa (idéntica a [`evaluacion/resultados/tabla.md`](evaluacion/resultados/tabla.md)):
@@ -35,8 +35,8 @@ ya están comprometidas en [`evaluacion/resultados/`](evaluacion/resultados/READ
 
 ### 2) Completo — demo en vivo con Docker
 
-**Requisitos:** Docker + Containerlab + Node/npm (para compilar el visor una sola vez tras clonar,
-ya que `visor/dist` está en `.gitignore`: `cd visor && npm ci && npm run build`; en el paquete de
+**Requisitos:** Docker + Containerlab + Node/npm (para compilar el frontend una sola vez tras clonar,
+ya que `frontend/dist` está en `.gitignore`: `cd frontend && npm ci && npm run build`; en el paquete de
 distribución `deploy/empaquetar.sh` ya viene precompilado).
 
 ```bash
@@ -44,12 +44,13 @@ sh lab/banco/construir-imagen.sh        # construir la imagen de los nodos (una 
 sh lab/lab.sh up banco                   # 14 nodos + Wazuh + monitor de salud
 sh lab/banco/banco.sh aprovisionar       # mínimo privilegio del conector — OBLIGATORIO tras cada 'up'
 
-# arrancar el daemon (lee las alertas de Wazuh y decide; --web levanta el visor)
+# arrancar el daemon (lee las alertas de Wazuh y decide; --web levanta el frontend)
 export TRIAJE_NODO_GESTION=clab-banco-mdr-siem
+export PYTHONPATH=".:backend"
 docker exec clab-red-cliente-wazuh sh -c 'tail -n0 -F /var/ossec/logs/alerts/alerts.json' \
-  | python3 -m prototipo.servicio.stream - prototipo/perfiles/bancario.yml \
+  | python3 -m mdr.servicio.stream - backend/mdr/perfiles/bancario.yml \
       lab/campañas/2026-09-22-banco-hallazgos/hallazgos.json --web
-#   → visor en http://127.0.0.1:8787
+#   → consola en http://127.0.0.1:8787
 ```
 
 En otra terminal, **lanza ataques** por menú: `sh lab/banco/banco.sh atacar`. Atajo para relanzar el daemon:
@@ -72,16 +73,16 @@ En otra terminal, **lanza ataques** por menú: `sh lab/banco/banco.sh atacar`. A
 
 | Componente | Dónde | Estado |
 |------------|-------|--------|
-| **Motor de triaje** (ingesta → clasifica → política → perfil de cliente → traza → acción con validación humana) | [`prototipo/`](prototipo/) | Funcional, **1729 tests** |
-| **Justificador con LLM real + RAG** (LLM local —1B por defecto; Llama-3.1-8B en GPU como objetivo—; recuperación aumentada local con embedder bge-m3 sobre corpus de MITRE/D3FEND/reglas/descartes, dependiente de la clase decidida) | [`prototipo/explicacion/justificador_llm.py`](prototipo/explicacion/justificador_llm.py), [`prototipo/explicacion/rag.py`](prototipo/explicacion/rag.py) | Funcional (requiere GPU; sustituto [`lab/scripts/llm_claude.py`](lab/scripts/llm_claude.py)) |
-| **Daemon en tiempo real** (agrupa en incidentes; valida con el analista; `--sin-llm`/`--con-llm`/`--agente`; healthcheck `/healthz`) | [`prototipo/servicio/stream.py`](prototipo/servicio/stream.py) | Funcional |
-| **Consola web** (14 vistas en el menú: Panel, Consola, Aprobaciones, Contenciones activas + *kill switch*, Decisiones, Incidentes, **Red** —mapa del cliente—, Ubicaciones, Watchlist, Trazas, Informe en PDF, Políticas de respuesta, Conectividad y Estado de servicios; acceso con un token por analista) | [`prototipo/servicio/tablero.py`](prototipo/servicio/tablero.py), [`visor/`](visor/) | Funcional, **492 tests** (React/TS) |
-| **Agente de mitigación** (ReAct: contiene en el host, escala al cortafuegos solo si falla; respeta el filtro del perfil) | [`prototipo/explicacion/agente_mitigacion.py`](prototipo/explicacion/agente_mitigacion.py) | Funcional, salida restringida por esquema; experimental |
+| **Motor de triaje** (ingesta → clasifica → política → perfil de cliente → traza → acción con validación humana) | [`backend/mdr/`](backend/mdr/) | Funcional, **1782 tests** |
+| **Justificador con LLM real + RAG** (LLM local o remoto Pepo/`soresu-llm`; recuperación aumentada local con embedder bge-m3 sobre corpus de MITRE/D3FEND/reglas/descartes, dependiente de la clase decidida) | [`backend/mdr/explicacion/justificador_llm.py`](backend/mdr/explicacion/justificador_llm.py), [`backend/mdr/explicacion/rag.py`](backend/mdr/explicacion/rag.py) | Funcional (GPU local o Pepo) |
+| **Daemon en tiempo real** (agrupa en incidentes; valida con el analista; `--sin-llm`/`--con-llm`/`--agente`; healthcheck `/healthz`) | [`backend/mdr/servicio/stream.py`](backend/mdr/servicio/stream.py) | Funcional |
+| **Consola web** (16 vistas en el menú: Panel, Consola, Aprobaciones, Contenciones activas + *kill switch*, Decisiones, Incidentes, **Red**, Ubicaciones, Watchlist, Trazas, **Asistente IA**, Informe en PDF, Políticas de respuesta, Asistente de red, Conectividad v2 y Estado de servicios) | [`backend/mdr/servicio/tablero.py`](backend/mdr/servicio/tablero.py), [`frontend/`](frontend/) | Funcional, **589 tests** (React/TS) |
+| **Agente de mitigación** (ReAct: contiene en el host, escala al cortafuegos solo si falla; respeta el filtro del perfil) | [`backend/mdr/explicacion/agente_mitigacion.py`](backend/mdr/explicacion/agente_mitigacion.py) | Funcional, salida restringida por esquema; experimental |
 | **Laboratorio** (Containerlab: red de cliente con Wazuh, auditor Nmap, objetivos; banco de 14 nodos con lanzador de las 10 familias; laboratorio portátil sin Containerlab; demo de geolocalización) | [`lab/`](lab/) | Ejecutable, **157 tests** del banco + 14 del portátil + 12 de la demo |
 | **Despliegue en producción** (instalar.sh, `mdr configurar · analista · estado · escanear · instalar-geoip · validar-politica`, política de la empresa en `politica.yml`, servicio systemd, paquete del cliente) | [`deploy/`](deploy/), [`bin/mdr`](bin/mdr) | Funcional; manual de producción |
 | **Dataset etiquetado** (813 alertas VP/FP/PROPIA/no_soportada; particionado 396/417 a priori por campaña) | [`lab/dataset/`](lab/dataset/) | Cerrado, **40 tests** |
 | **Marco de evaluación** (métricas contra el baseline de Wazuh) | [`evaluacion/`](evaluacion/) | Funcional, **70 tests**; campaña ejecutada |
-| **Endurecimiento a producción** (persistencia al reiniciar, supervisión systemd + `/healthz`, retención de traza, *kill switch*, receptor de alertas por red con lista blanca, validador del *ruleset* del cliente) | [`deploy/`](deploy/), [`prototipo/`](prototipo/) | Hecho; ver [guía de integración](documentacion/04-fase4-diseno-de-arquitectura/integracion-en-produccion.md) |
+| **Endurecimiento a producción** (persistencia al reiniciar, supervisión systemd + `/healthz`, retención de traza, *kill switch*, receptor de alertas por red con lista blanca, validador del *ruleset* del cliente) | [`deploy/`](deploy/), [`backend/mdr/`](backend/mdr/) | Hecho; ver [guía de integración](docs/04-fase4-diseno-de-arquitectura/integracion-en-produccion.md) |
 
 **La idea intelectualmente central:** la decisión clasificación→acción **no la toma el modelo**. La toma una
 **política determinista** que *propone* una acción y un **perfil de cliente configurable** que la *filtra*
@@ -89,30 +90,30 @@ En otra terminal, **lanza ataques** por menú: `sh lab/banco/banco.sh atacar`. A
 se degrada en uno bancario, porque ese puerto presta el servicio. El LLM justifica; no manda.
 
 **Y la idea del alcance honesto:** qué hace el motor con cada alerta lo decide un **registro de familias
-extensible** ([`prototipo/familias.yml`](prototipo/familias.yml), hoy **10 familias** alineadas a MITRE ATT&CK),
+extensible** ([`backend/mdr/familias.yml`](backend/mdr/familias.yml), hoy **10 familias** alineadas a MITRE ATT&CK),
 con tres niveles de respuesta — **actuar** (contener con el catálogo cerrado), **triar y encaminar** (clasificar
 y derivar con contexto MITRE, sin contener) y **no soportada** (a juicio humano, severidad intacta). Añadir una
 familia es una línea; la cobertura real por cliente es *lo que su SIEM detecta ∩ lo que el registro cubre*
-(medible con `python3 -m prototipo.herramientas.validar_reglas <muestra-alerts.json>` sobre una exportación del
-`alerts.json` del cliente — p. ej. `python3 -m prototipo.herramientas.validar_reglas "lab/campañas/2026-08-31-evaluacion/alerts.json"`).
+(medible con `PYTHONPATH=backend python3 -m mdr.herramientas.validar_reglas <muestra-alerts.json>` sobre una exportación del
+`alerts.json` del cliente — p. ej. `PYTHONPATH=backend python3 -m mdr.herramientas.validar_reglas "lab/campañas/2026-08-31-evaluacion/alerts.json"`).
 Así el sistema **dice la verdad** en el borde de su competencia en vez de inventar una respuesta.
 
 ## Cómo está organizado el repositorio
 
 ```
 .
-├── prototipo/          Producto: motor de triaje MDR (paquete Python por capas: entrada/ motor/
-│                       accion/ explicacion/ servicio/ herramientas/ + datos en la raíz; stdlib + yaml)
-├── visor/              Producto: consola web (React/TS/Vite) que sirve el daemon
+├── backend/            Producto: motor de triaje MDR en Python (backend/mdr/: entrada/ motor/
+│                       accion/ explicacion/ servicio/ herramientas/ + backend/tests/; stdlib + yaml)
+├── frontend/           Producto: consola web (React/TS/Vite) que sirve el daemon
+├── bin/                Producto: la herramienta de administración `mdr` (configurar, estado, analista…)
 ├── deploy/             Producto: despliegue en producción (instalar.sh, empaquetar.sh, unidad systemd,
 │                       triaje.env.ejemplo, perfil.ejemplo.yml, politica.ejemplo.yml)
-├── bin/                Producto: la herramienta de administración `mdr` (configurar, estado, analista…)
 ├── infra/aws/          Despliegue en AWS (OpenTofu): mdr/ (producción) y laboratorio/ (pruebas), con su
 │                       módulo común; probado sin cuenta (emulador, simulacros), sin apply real
 ├── evaluacion/         Arnés de evaluación contra el baseline + resultados medidos
 ├── lab/                Laboratorio: banco y oficina en Containerlab, dataset etiquetado, topologías, campañas
-├── documentacion/      El diseño por fases (00-general … 07-fase7) + material-superado/
-├── docs/               Guías de prueba y evidencia (docs/pruebas/)
+├── docs/               Documentación unificada: fases (00-general … 07-fase7), manuales, informe LaTeX
+│                       (docs/report/), guías de prueba (docs/pruebas/) y material-superado/
 ├── archivo/            Archivo del PROCESO de desarrollo (planes/specs); no es diseño vigente
 ├── README.md           Qué es el proyecto y qué hay construido
 ├── CHANGELOG.md        Qué cambió en cada versión
@@ -122,34 +123,34 @@ Así el sistema **dice la verdad** en el borde de su competencia en vez de inven
 
 En detalle:
 
-- **[`prototipo/`](prototipo/)** — el motor de triaje, el daemon y la API (Fase 5). *Producto.*
-- **[`visor/`](visor/)** — la consola web (React/TS) que sirve el daemon. *Producto.*
+- **[`backend/mdr/`](backend/mdr/)** — el motor de triaje, el daemon y la API (Fase 5). *Producto.*
+- **[`frontend/`](frontend/)** — la consola web (React/TS) que sirve el daemon. *Producto.*
 - **[`deploy/`](deploy/)** — artefactos de despliegue (systemd, wrapper, `/healthz`, retención). *Producto.*
 - **[`evaluacion/`](evaluacion/resultados/README.md)** — el marco de medición y los resultados (Fase 6).
 - **[`lab/`](lab/)** — el laboratorio ejecutable, el banco y el dataset (Fase 3).
-- **[`documentacion/`](documentacion/README.md)** — el diseño completo en 7 fases; empieza por su índice. La
+- **[`docs/`](docs/README.md)** — la documentación completa unificada (fases 0–7, informe y guías de prueba). La
   **integración en producción**, la **hoja de ruta de cierre** y los **requisitos del cliente/gobernanza** están
-  en [`documentacion/04-fase4-diseno-de-arquitectura/`](documentacion/04-fase4-diseno-de-arquitectura/).
+  en [`docs/04-fase4-diseno-de-arquitectura/`](docs/04-fase4-diseno-de-arquitectura/).
 - **[`docs/pruebas/`](docs/pruebas/)** — guías de prueba y evidencia por escenario.
 - **[`RUNBOOK.md`](RUNBOOK.md)** — cómo operar el sistema completo paso a paso.
 - **Manual de usuario** — puesta en marcha en el laboratorio, cada vista de la consola web, Conectividad, Políticas y
   el perfil de la red:
-  [`documentacion/07-fase7-documentacion-e-informe-final/manual-de-usuario.md`](documentacion/07-fase7-documentacion-e-informe-final/manual-de-usuario.md).
+  [`docs/07-fase7-documentacion-e-informe-final/manual-de-usuario.md`](docs/07-fase7-documentacion-e-informe-final/manual-de-usuario.md).
 - **Manual de producción** — el manual para el cliente: instalar el MDR en un equipo de su red, usar
   la consola y mantenerlo, sin nada del laboratorio:
-  [`documentacion/07-fase7-documentacion-e-informe-final/manual-de-produccion.md`](documentacion/07-fase7-documentacion-e-informe-final/manual-de-produccion.md).
+  [`docs/07-fase7-documentacion-e-informe-final/manual-de-produccion.md`](docs/07-fase7-documentacion-e-informe-final/manual-de-produccion.md).
 - **Referencia de API** — endpoints HTTP del daemon (`/api/*`, `/healthz`):
-  [`documentacion/07-fase7-documentacion-e-informe-final/referencia-api.md`](documentacion/07-fase7-documentacion-e-informe-final/referencia-api.md).
+  [`docs/07-fase7-documentacion-e-informe-final/referencia-api.md`](docs/07-fase7-documentacion-e-informe-final/referencia-api.md).
 - **[`CHANGELOG.md`](CHANGELOG.md)** — qué cambió en cada versión (v1.0, v1.1 y posteriores).
 - **[`archivo/`](archivo/)** — archivo del **proceso de desarrollo** (planes/specs); no es diseño vigente.
   El **material de referencia superado** del propio diseño vive aparte, en
-  [`documentacion/material-superado/`](documentacion/material-superado/).
+  [`docs/material-superado/`](docs/material-superado/).
 
 ## Estado y resultado medido
 
 Fases 1–6 completas; la 7 (informe final) con borrador completo compilado en
-[`documentacion/report/`](documentacion/report/). El estado vivo, las decisiones cerradas y los riesgos están en
-[`documentacion/00-general/estado-y-riesgos.md`](documentacion/00-general/estado-y-riesgos.md).
+[`docs/report/`](docs/report/). El estado vivo, las decisiones cerradas y los riesgos están en
+[`docs/00-general/estado-y-riesgos.md`](docs/00-general/estado-y-riesgos.md).
 
 **Resultado (partición de evaluación de 417 alertas, perfil empresarial):** frente al nivel de regla de Wazuh en
 su umbral óptimo (nivel ≥ 5), el prototipo reduce la tasa de falsos positivos de **0.308 a 0.038** (122 VP, 9 FP,
@@ -161,5 +162,5 @@ automáticas, 4 indebidas (un técnico legítimo que entra desde fuera). La part
 banco. Fuente: [`evaluacion/resultados/`](evaluacion/resultados/README.md) y el capítulo de resultados del informe.
 
 Decisión de diseño: el clasificador **no** es un codificador con ajuste fino, sino un **árbol de decisión**
-([`arbol.py`](prototipo/motor/arbol.py)) que valida y descubre reglas para el baseline determinista auditable — la
+([`arbol.py`](backend/mdr/motor/arbol.py)) que valida y descubre reglas para el baseline determinista auditable — la
 escala honesta para un dataset de unos cientos de filas. El justificador LLM sí es real.

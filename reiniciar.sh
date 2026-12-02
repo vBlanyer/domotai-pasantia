@@ -14,8 +14,9 @@
 set -e
 RAIZ=$(cd "$(dirname "$0")" && pwd)
 cd "$RAIZ"
+export PYTHONPATH="$RAIZ:$RAIZ/backend${PYTHONPATH:+:$PYTHONPATH}"
 
-PERFIL="prototipo/perfiles/bancario.yml"
+PERFIL="backend/mdr/perfiles/bancario.yml"
 HALLAZGOS="lab/campañas/2026-09-22-banco-hallazgos/hallazgos.json"
 WAZUH="clab-red-cliente-wazuh"
 mkdir -p run
@@ -31,7 +32,7 @@ SALIDA=""
 
 echo "→ deteniendo el daemon anterior (si hay)…"
 # Patrón transicional (reorg 26/10): mata también un daemon arrancado con la ruta plana antigua.
-pkill -9 -f "python3 -m prototipo(\.servicio)?\.stream" 2>/dev/null || true
+pkill -9 -f "python3 -m mdr(\.servicio)?\.stream" 2>/dev/null || true
 pkill -9 -f "tail -n0 -F /var/ossec/logs/alerts/alerts.json" 2>/dev/null || true
 sleep 1
 
@@ -55,4 +56,4 @@ export TRIAJE_ASN="${TRIAJE_ASN:-lab/geo_demo/asn-muestra.csv}"         # ASN: b
 echo "→ relanzando daemon --web (traza: ${SALIDA})"
 echo "  Abre http://127.0.0.1:8787  ·  Ctrl+C para detener"
 docker exec "$WAZUH" sh -c 'tail -n0 -F /var/ossec/logs/alerts/alerts.json' \
-  | python3 -m prototipo.servicio.stream - "$PERFIL" "$HALLAZGOS" --salida "$SALIDA" --web "$@"
+  | python3 -m mdr.servicio.stream - "$PERFIL" "$HALLAZGOS" --salida "$SALIDA" --web "$@"

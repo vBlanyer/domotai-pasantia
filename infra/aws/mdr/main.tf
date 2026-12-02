@@ -1,6 +1,6 @@
 # Variante MDR (PRODUCCIÓN): el MDR (daemon + consola) + el modelo de lenguaje en GPU, opcional, en AWS.
 # Lo común (red, permisos de la instancia, disco de la traza) está en ../modulos/base.
-# Plano: documentacion/04-fase4-diseno-de-arquitectura/despliegue-aws-opentofu.md
+# Plano: docs/04-fase4-diseno-de-arquitectura/despliegue-aws-opentofu.md
 #
 # ESTADO: validado (tofu validate, pruebas estáticas y simulacro del arranque; ver README.md). Sin apply
 # real. NO aplicar en una cuenta real sin acordar alcance/coste (la GPU del modelo es el grueso).

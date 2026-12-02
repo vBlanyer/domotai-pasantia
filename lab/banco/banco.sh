@@ -27,6 +27,7 @@
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 RAIZ=$(cd "$HERE/../.." && pwd)
+export PYTHONPATH="$RAIZ:$RAIZ/backend${PYTHONPATH:+:$PYTHONPATH}"
 TOPO="$RAIZ/lab/topologias/banco.clab.yml"
 P=clab-banco
 red() { (cd "$RAIZ" && python3 -m lab.banco.red "$@"); }
@@ -190,14 +191,14 @@ case "${1:-up}" in
     cd "$RAIZ"
     D=run/banco-nuevo
     mkdir -p $D
-    [ -f $D/perfil.yml ] || python3 -m prototipo.herramientas.perfil_minimo --gestion 10.100.0.10 \
+    [ -f $D/perfil.yml ] || python3 -m mdr.herramientas.perfil_minimo --gestion 10.100.0.10 \
       --rango 10.10.0.0/24 --rango 10.20.0.0/24 --rango 10.30.0.0/24 --rango 10.40.0.0/24 \
       --rango 10.50.0.0/24 --rango 10.60.0.0/24 --rango 10.200.0.0/24 --rango 10.210.0.0/24 --salida $D/perfil.yml
     [ -f $D/postura.json ] || echo '{"nodos": {}}' > $D/postura.json
     W=clab-red-cliente-wazuh
     docker ps --format '{{.Names}}' | grep -q "^$W$" || { echo "Wazuh no está en marcha: sh lab/lab.sh up banco"; exit 1; }
     red_viva || { aviso_red; exit 1; }
-    pkill -9 -f "python3 -m prototipo(\.servicio)?\.stream" 2>/dev/null || true
+    pkill -9 -f "python3 -m mdr(\.servicio)?\.stream" 2>/dev/null || true
     docker exec "$W" pkill -f "tail -n0 -F /var/ossec/logs/alerts/alerts.json" 2>/dev/null || true
     sleep 1
     export TRIAJE_NODO_GESTION=clab-banco-mdr-siem            # el escaneo y el conector salen de mdr-siem
@@ -243,7 +244,7 @@ case "${1:-up}" in
     echo "→ MDR del banco como cliente nuevo: perfil $D/perfil.yml · traza $SALIDA"
     echo "  Consola: http://127.0.0.1:8787  ·  Ctrl+C para detener"
     docker exec "$W" sh -c 'tail -n0 -F /var/ossec/logs/alerts/alerts.json' \
-      | python3 -m prototipo.servicio.stream - $D/perfil.yml $D/postura.json --salida "$SALIDA" --web "$@"
+      | python3 -m mdr.servicio.stream - $D/perfil.yml $D/postura.json --salida "$SALIDA" --web "$@"
     ;;
   comprobar-red)
     if red_viva; then echo "red del banco: ok (IPs 10.x y sshd en su sitio)"; else aviso_red; exit 1; fi

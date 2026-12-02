@@ -11,7 +11,7 @@
 set -eu
 
 DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-if [ -d "$DIR/prototipo" ]; then ORIGEN=$DIR; else ORIGEN=$(dirname "$DIR"); fi   # paquete o repositorio
+if [ -d "$DIR/backend/mdr" ]; then ORIGEN=$DIR; else ORIGEN=$(dirname "$DIR"); fi   # paquete o repositorio
 R="${MDR_INSTALAR_RAIZ:-}"            # solo para probar el script en un directorio, sin tocar el sistema
 OPT="$R/opt/mdr"
 ETC="$R/etc/mdr"
@@ -82,10 +82,10 @@ ACTUALIZA=no
 [ -d "$OPT" ] && ACTUALIZA=si
 rm -rf "$OPT.nuevo"
 mkdir -p "$OPT.nuevo"
-for d in prototipo bin deploy visor VERSION; do
+for d in backend bin deploy frontend VERSION; do
   if [ -e "$ORIGEN/$d" ]; then cp -a "$ORIGEN/$d" "$OPT.nuevo/"; fi
 done
-[ -d "$OPT.nuevo/visor/dist" ] || die "el paquete no trae la consola construida (visor/dist)"
+[ -d "$OPT.nuevo/frontend/dist" ] || die "el paquete no trae la consola construida (frontend/dist)"
 chown -R root:root "$OPT.nuevo"
 chmod -R u+rwX,go+rX,go-w "$OPT.nuevo"
 if [ "$ACTUALIZA" = si ]; then rm -rf "$OPT.anterior"; mv "$OPT" "$OPT.anterior"; fi

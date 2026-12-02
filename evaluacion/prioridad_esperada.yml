@@ -1,7 +1,7 @@
 # Prioridad esperada por (activo, etiqueta), con excepciones por familia. Escala 1-4.
 # Fuente: la gravedad del nodo en lab/docs/vulnerabilidades-esperadas.md + la etiqueta como desempate.
 # Fijada ANTES de medir la ampliación del 11/11/2026
-# (documentacion/06-fase6-evaluacion-del-prototipo/ampliacion-dataset-2026-11.md).
+# (docs/06-fase6-evaluacion-del-prototipo/ampliacion-dataset-2026-11.md).
 objetivo-vuln:
   VP: 4   # acceso real contra el objetivo vulnerable (vsftpd, telnetd y SSH críticos o altos) -> máxima
   FP: 1   # actividad legítima -> mínima

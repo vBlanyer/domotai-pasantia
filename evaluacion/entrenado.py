@@ -1,6 +1,6 @@
 """Clasificador entrenado (arbol) frente al determinista, sobre el conjunto etiquetado.
 
-    python3 -m evaluacion.entrenado [--perfil prototipo/perfiles/empresarial.yml] [--prof 4] [--hoja 3]
+    python3 -m evaluacion.entrenado [--perfil backend/mdr/perfiles/empresarial.yml] [--prof 4] [--hoja 3]
 
 Rasgos por alerta, SOLO de campos estructurados (RNF-08): los que ya usa el determinista (familia,
 origen declarado, postura del activo) mas los que no usa: la regla y el nivel de Wazuh, y tres
@@ -16,9 +16,9 @@ import os
 import sys
 
 from evaluacion import cargar, metricas
-from prototipo.motor import analisis, arbol
-from prototipo.motor import perfil as perfilm
-from prototipo.motor.postura import postura_de
+from mdr.motor import analisis, arbol
+from mdr.motor import perfil as perfilm
+from mdr.motor.postura import postura_de
 
 RASGOS = ["familia", "regla_id", "nivel_wazuh", "servicio", "origen_legitimo", "expuesto",
           "n_origen_60s", "reglas_60s", "nivel_max_60s", "exito_120s"]
@@ -128,7 +128,7 @@ def formatear(res):
 
 
 def main(argv):
-    perfil_ruta = argv[argv.index("--perfil") + 1] if "--perfil" in argv else "prototipo/perfiles/empresarial.yml"
+    perfil_ruta = argv[argv.index("--perfil") + 1] if "--perfil" in argv else "backend/mdr/perfiles/empresarial.yml"
     prof = int(argv[argv.index("--prof") + 1]) if "--prof" in argv else 4
     hoja = int(argv[argv.index("--hoja") + 1]) if "--hoja" in argv else 3
     salida_dir = argv[argv.index("--salida-dir") + 1] if "--salida-dir" in argv else "evaluacion/resultados"

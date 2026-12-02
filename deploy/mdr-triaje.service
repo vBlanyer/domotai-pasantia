@@ -8,6 +8,7 @@ Type=simple
 User=triaje
 Group=triaje
 WorkingDirectory=/opt/mdr
+Environment=PYTHONPATH=/opt/mdr/backend
 EnvironmentFile=/etc/mdr/triaje.env
 ExecStart=/opt/mdr/deploy/arrancar-mdr.sh
 
