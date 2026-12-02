@@ -550,7 +550,11 @@ export function iniciarSesion(
     desde: Date.now(),
   }
 }
-export function cerrarSesion(): void { sesion = null; fijarToken("", false) }
+export function cerrarSesion(): void {
+  sesion = null
+  fijarToken("", false)
+  try { sessionStorage.removeItem("mdr.asistente_ia.mensajes") } catch { /* ignore */ }
+}
 export const operadorVerificado = () => sesion?.modo === "identificado" && !!sesion.operador
 export const rolActual = (): RolOperador | null => sesion?.rol ?? null
 export const esAdmin = (): boolean => sesion?.rol === "admin"

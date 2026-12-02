@@ -14,6 +14,36 @@ type MensajeChat = {
   latencia_s?: number
 }
 
+const STORAGE_KEY_IA = "mdr.asistente_ia.mensajes"
+const MAX_MENSAJES_GUARDADOS = 60
+
+function leerMensajesGuardados(): MensajeChat[] {
+  try {
+    const raw = sessionStorage.getItem(STORAGE_KEY_IA)
+    if (!raw) return []
+    const arr = JSON.parse(raw)
+    if (!Array.isArray(arr)) return []
+    return arr
+      .filter((m): m is MensajeChat => (
+        m && typeof m === "object"
+        && typeof m.id === "string"
+        && (m.rol === "usuario" || m.rol === "asistente")
+        && typeof m.texto === "string"
+      ))
+      .slice(-MAX_MENSAJES_GUARDADOS)
+  } catch {
+    return []
+  }
+}
+
+function guardarMensajes(lista: MensajeChat[]): void {
+  try {
+    const recortada = lista.slice(-MAX_MENSAJES_GUARDADOS)
+    if (recortada.length === 0) sessionStorage.removeItem(STORAGE_KEY_IA)
+    else sessionStorage.setItem(STORAGE_KEY_IA, JSON.stringify(recortada))
+  } catch { /* modo privado o cuota agotada */ }
+}
+
 const SUGERENCIAS: [string, string][] = [
   ["Equipos más atacados", "¿Qué equipos han sido más atacados y qué tipo de ataques recibieron?"],
   ["¿Algún equipo vulnerado?", "¿Hay algún equipo que haya sido vulnerado, comprometido o con contención fallida?"],
@@ -71,11 +101,24 @@ function RespuestaFormateada({ texto }: { texto: string }) {
 export function AsistenteIA() {
   const [estado, setEstado] = useState<EstadoAsistenteIA | { error: string; causa?: "auth" | "red" | "http" | "datos" } | null>(null)
   const [comprobando, setComprobando] = useState(false)
-  const [mensajes, setMensajes] = useState<MensajeChat[]>([])
+  const [mensajes, setMensajes] = useState<MensajeChat[]>(() => leerMensajesGuardados())
   const [pregunta, setPregunta] = useState("")
   const [enviando, setEnviando] = useState(false)
   const [errorChat, setErrorChat] = useState<string | null>(null)
   const finRef = useRef<HTMLDivElement>(null)
+  const montadoRef = useRef(true)
+
+  useEffect(() => {
+    montadoRef.current = true
+    return () => { montadoRef.current = false }
+  }, [])
+
+  const actualizarMensajes = (fn: (prev: MensajeChat[]) => MensajeChat[]) => {
+    const base = leerMensajesGuardados()
+    const next = fn(base).slice(-MAX_MENSAJES_GUARDADOS)
+    guardarMensajes(next)
+    if (montadoRef.current) setMensajes(next)
+  }
 
   const cargarEstado = async (forzar = false) => {
     setComprobando(true)
@@ -106,13 +149,14 @@ export function AsistenteIA() {
 
     const historial: TurnoIA[] = mensajes.slice(-6).map((m) => ({ rol: m.rol, texto: m.texto }))
     const idUser = `u-${Date.now()}`
-    setMensajes((prev) => [...prev, { id: idUser, rol: "usuario", texto: q }])
+    actualizarMensajes((prev) => [...prev, { id: idUser, rol: "usuario", texto: q }])
     setEnviando(true)
 
     const r = await preguntarAsistenteIA(q, historial)
-    setEnviando(false)
+    if (montadoRef.current) setEnviando(false)
 
     if (r.status !== 200) {
+      if (!montadoRef.current) return
       const msg = String(r.datos.error ?? "No se pudo obtener respuesta del modelo IA.")
       setErrorChat(msg)
       if (r.status === 503 && r.datos.estado_llm) {
@@ -124,10 +168,10 @@ export function AsistenteIA() {
     }
 
     const resp = r.datos as unknown as RespuestaIA
-    if (resp.resumen_datos) {
+    if (montadoRef.current && resp.resumen_datos) {
       setEstado((prev) => (prev && !("error" in prev) ? { ...prev, resumen_datos: resp.resumen_datos } : prev))
     }
-    setMensajes((prev) => [
+    actualizarMensajes((prev) => [
       ...prev,
       {
         id: `a-${Date.now()}`,
@@ -179,7 +223,7 @@ export function AsistenteIA() {
               <button
                 type="button"
                 disabled={enviando}
-                onClick={() => { setMensajes([]); setErrorChat(null) }}
+                onClick={() => { actualizarMensajes(() => []); setErrorChat(null) }}
                 className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
               >
                 <Trash2 className="size-3.5" aria-hidden />

@@ -17,6 +17,7 @@ describe("AsistenteIA (solo lectura, exclusivo con LLM)", () => {
   beforeEach(() => {
     h.estado.mockReset()
     h.preguntar.mockReset()
+    sessionStorage.clear()
     Element.prototype.scrollIntoView = vi.fn()
   })
 
@@ -64,5 +65,38 @@ describe("AsistenteIA (solo lectura, exclusivo con LLM)", () => {
     await waitFor(() => expect(h.preguntar).toHaveBeenCalledWith("¿Qué equipos han sido más atacados?", []))
     expect(await screen.findByText(/web-banking/)).toBeInTheDocument()
     expect(screen.getByText(/soresu-llm · 3\.4 s · solo lectura/)).toBeInTheDocument()
+  })
+
+  it("persiste el historial de chat al cambiar de sección (desmontar y volver a montar) y lo borra con Limpiar chat", async () => {
+    h.estado.mockResolvedValue({
+      disponible: true,
+      modelo: "soresu-llm",
+      modo: "remoto",
+      motivo: null,
+      resumen_datos: { decisiones: 10, contenciones_activas: 1, pendientes: 0, equipos_compromiso: 0, contenciones_fallidas: 0, servicios_caidos: 0 },
+    })
+    h.preguntar.mockResolvedValue({
+      status: 200,
+      datos: { respuesta: "El día pico fue 2026-12-02.", modelo: "soresu-llm", modo: "remoto", latencia_s: 2.1 },
+    })
+
+    const { unmount } = render(<AsistenteIA />)
+    expect(await screen.findByText(/IA conectada · soresu-llm/)).toBeInTheDocument()
+
+    const caja = screen.getByLabelText("Escribe tu pregunta para el Asistente IA")
+    fireEvent.change(caja, { target: { value: "¿Cuál fue el día pico?" } })
+    fireEvent.keyDown(caja, { key: "Enter" })
+    expect(await screen.findByText(/El día pico fue 2026-12-02/)).toBeInTheDocument()
+
+    // Simula cambiar de sección y volver a Asistente IA
+    unmount()
+    render(<AsistenteIA />)
+    expect(await screen.findByText("¿Cuál fue el día pico?")).toBeInTheDocument()
+    expect(screen.getByText(/El día pico fue 2026-12-02/)).toBeInTheDocument()
+
+    // Limpiar chat borra el historial persistido
+    fireEvent.click(screen.getByRole("button", { name: /Limpiar chat/i }))
+    expect(screen.queryByText(/El día pico fue 2026-12-02/)).not.toBeInTheDocument()
+    expect(sessionStorage.getItem("mdr.asistente_ia.mensajes")).toBeNull()
   })
 })
