@@ -1266,12 +1266,16 @@ no se comprobó.
       arrancar \\
     Instalación & El guion de instalación ejecutado sobre una raíz aislada & Instala, actualiza y
       desinstala \\
-    Conectividad v2 y política declarativa por prompt & Asistente por prompt sobre \texttt{soresu-llm}
-      y respaldo determinista, 10 backends, 6 transportes, catálogo cerrado de 20 acciones, TTL
-      automático, simulador en seco y maniobras auditadas & Verificado en vivo (Chrome MCP) y con
+    Conectividad v2 y asistentes por lenguaje natural & Asistentes por \emph{prompt} en
+      Conectividad, Políticas y Asistente de red sobre \texttt{soresu-llm} (\texttt{json\_object})
+      y respaldo determinista; catálogo de 20 acciones, 10 adaptadores, 6 transportes, TTL,
+      simulador en seco y maniobras auditadas & Verificado en vivo (5,2--10,9\,s en Pepo) y con
       frenos duros (RF-15/18/19) \\
+    Asistente IA de consulta y navegación directa & Consultas de solo lectura ancladas en la traza
+      viva (HTTP 503 sin modelo activo) y salto directo desde gráficos, KPI y matriz ATT\&CK en
+      Panel e Informe & Verificado en vivo en Pepo (8,25\,s sobre traza del banco); sin escritura \\
     Pruebas automatizadas & Integración continua en cada cambio (Python, visor e infraestructura) &
-      2414 casos (1764 + 70 + 580); en verde \\
+      2441 casos (1782 + 70 + 589); en verde \\
     \bottomrule
   \end{tabular}
 \end{table}
@@ -1291,6 +1295,20 @@ encendidos. Ninguna contención se perdió y la causa del fallo fue la misma en 
 un equipo descarta las conexiones del MDR, la contención pasa de unos 33 a unos 19 segundos; tras
 tres fallos seguidos, el cuarto intento se resuelve en 7 segundos en lugar de 31; y una acción que
 el equipo no puede ejecutar, de unos 17 a unos 10. Por eso se entregan encendidos.
+
+La verificación en vivo de los asistentes por lenguaje natural sobre el servidor privado Pepo
+(\texttt{soresu-llm} servido sobre vLLM) dejó también un hallazgo operativo concreto. El modo de
+esquema estricto (\texttt{json\_schema}) provocó en vLLM bucles de relleno de espacios hasta agotar
+el límite de \emph{tokens} cerca de los 35\,s, disparando la degradación al intérprete determinista;
+al conmutar los asistentes estructurados al modo \texttt{json\_object} con claves explícitas,
+reintento ante truncado y validación dura posterior en Python, el tiempo de respuesta descendió a
+\textbf{5,2--10,9\,s} sin avisos de respaldo (5,21\,s en Políticas de respuesta, 9,39\,s en el
+Asistente de red y 5,22--10,86\,s en Conectividad), preservando intactos los frenos duros y la
+precedencia de políticas. En la misma sesión, el \textbf{Asistente IA de consulta} respondió en
+\textbf{8,25\,s} sobre treinta decisiones reales de la traza del banco ---identificando equipos más
+atacados, indicios de vulneración, contenciones fallidas y técnicas ATT\&CK--- y devolvió código
+HTTP~503 tanto en modo plantilla como al desconectar el modelo, confirmando su diseño estrictamente
+de solo lectura y exclusivo con modelo de lenguaje activo.
 
 % ===========================================================================
 \section{Limitaciones y análisis de errores}

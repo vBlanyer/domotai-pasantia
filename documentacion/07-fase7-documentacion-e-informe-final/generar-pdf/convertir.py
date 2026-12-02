@@ -28,7 +28,7 @@ ENTRADA, SALIDA = sys.argv[1], sys.argv[2]
 PAGINAS = json.load(open(sys.argv[3], encoding="utf-8")) if len(sys.argv) > 3 else {}
 
 SUBTITULO = "MDR de triaje asistido"
-META = [("Edición", "1.0"), ("Software", "MDR 1.7"), ("Fecha", "Noviembre 2026")]
+META = [("Edición", "1.1"), ("Software", "MDR 1.8"), ("Fecha", "Diciembre 2026")]
 
 
 def slug(t):

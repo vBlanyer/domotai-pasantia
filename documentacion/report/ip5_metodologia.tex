@@ -591,18 +591,20 @@ comando exacto de cada ataque para que el banco no sea una caja negra.
 \subsection{La consola del analista}
 
 La validación humana, que el prototipo evaluado hacía por terminal, se llevó a una consola web de
-catorce vistas, agrupadas por lo que el analista hace con ellas. Para \emph{operar}: la consola en
+dieciséis vistas, agrupadas por lo que el analista hace con ellas. Para \emph{operar}: la consola en
 vivo, que narra el porqué de cada decisión y la respuesta paso a paso junto al diario del operador;
 la cola de aprobaciones, con aviso al entrar una decisión y el tiempo de espera de cada una a la
 vista como un acuerdo de nivel de servicio; las contenciones activas, revertibles todas o una a una;
 y el registro de decisiones. Para \emph{investigar}: los incidentes ---que reúnen las direcciones
 rotadas de un mismo atacante en una sola historia con su propio caso, estado, responsable y
 notas---, el mapa de la red del cliente con los datos de cada dispositivo, la ubicación de los
-orígenes, una lista local de indicadores y la traza firmada. Para \emph{informar}: un informe por
-periodo con su resumen ejecutivo, exportable a PDF. Y para \emph{configurar}: las políticas de
-respuesta, el estado de los servicios y la conectividad con los equipos del cliente. Todo cambio
-hecho desde la consola ---aprobar, revertir, anotar un caso--- se escribe en la misma traza
-encadenada que las decisiones del motor.
+orígenes, una lista local de indicadores, la traza firmada y un asistente de consulta de solo lectura
+respaldado por el modelo de lenguaje. Para \emph{informar}: un informe por periodo con su resumen
+ejecutivo, exportable a PDF. Y para \emph{configurar}: las políticas de respuesta, el asistente de
+red, el estado de los servicios y la conectividad con los equipos del cliente. Tanto el panel como el
+informe permiten saltar con un clic desde sus indicadores, gráficos, listas y celdas activas de la
+matriz ATT\&CK al detalle filtrado correspondiente. Todo cambio hecho desde la consola ---aprobar,
+revertir, anotar un caso--- se escribe en la misma traza encadenada que las decisiones del motor.
 
 Las figuras \ref{fig:consola-panel} a \ref{fig:consola-politicas} muestran las vistas principales.
 Se capturaron sobre una demostración sintética que inyecta ataques desde direcciones públicas de
@@ -694,6 +696,21 @@ y cada arranque deja en la traza firmada qué versión se aplicó.
   laboratorio bancario.}
   \label{fig:consola-politicas}
 \end{figure}
+
+La conectividad se amplió en una segunda iteración (Conectividad~v2) con un catálogo cerrado de
+veinte acciones, diez adaptadores de ejecución, seis transportes, vencimiento automático de reglas
+por tiempo de vida (TTL), un simulador en seco y maniobras rápidas auditadas. Sobre esa base, las
+tres vistas de configuración ---Conectividad (papel y reglas), Políticas de respuesta y el Asistente
+de red (perfil técnico)--- incorporaron sendos \textbf{asistentes declarativos por lenguaje natural}:
+reciben una instrucción en español, invocan el modelo de lenguaje (con respaldo determinista si el
+modelo no está disponible) y devuelven una propuesta estructurada sometida a los mismos frenos duros
+y validaciones que la edición manual, de modo que nunca se aplica ningún cambio sin revisión y
+confirmación del operador. A diferencia de estos, la vista de \textbf{Asistente IA} es estrictamente
+de solo lectura y opera únicamente con un modelo de lenguaje activo (sin modo plantilla): construye
+un resumen de telemetría real a partir de la traza vigente ---activos más atacados, indicios de
+equipos vulnerados, contenciones, aprobaciones, orígenes, técnicas MITRE ATT\&CK y tiempos de
+respuesta--- y responde preguntas del analista ancladas en esos datos, sin capacidad para modificar
+configuración ni ejecutar acciones.
 
 El enriquecimiento del origen de un ataque ---alcance, clasificación de la dirección, país y sistema
 autónomo--- se resuelve \textbf{sin salida a Internet}, con las bases gratuitas de DB-IP \cite{dbiplite} instaladas en

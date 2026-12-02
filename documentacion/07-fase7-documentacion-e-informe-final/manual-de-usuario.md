@@ -1,9 +1,6 @@
 # Manual de usuario del MDR de triaje asistido
 
-**Edición 1.0 · noviembre de 2026 · para el MDR 1.7.** Sustituye a [`documentacion/material-superado/manual-del-analista.md`](../material-superado/manual-del-analista.md), del
-26 de octubre, que no cubre el acceso por token, el Panel actual, la vista Conectividad, las causas de
-los fallos de contención ni el informe en PDF. La versión en PDF es
-[`manual-de-usuario.pdf`](manual-de-usuario.pdf).
+**Edición 1.1 · diciembre de 2026 · para el MDR 1.8.** Sustituye a [`documentacion/material-superado/manual-del-analista.md`](../material-superado/manual-del-analista.md) e incorpora Conectividad v2 (política declarativa, 10 backends, 6 transportes, TTL y maniobras rápidas), los tres asistentes por prompt (Conectividad, Políticas y Asistente de red), el **Asistente IA de consulta** (solo lectura, exclusivo con LLM), el soporte para servidores LLM remotos compatibles con OpenAI (como Pepo) y la navegación interactiva desde Panel e Informe. La versión en PDF es [`manual-de-usuario.pdf`](manual-de-usuario.pdf).
 
 ## Índice
 
@@ -20,7 +17,8 @@ los fallos de contención ni el informe en PDF. La versión en PDF es
   [12. Cómo llevar un incidente](#12-cómo-llevar-un-incidente) ·
   [13. Cómo leer el mapa de la red](#13-cómo-leer-el-mapa-de-la-red) ·
   [14. Ubicaciones y Watchlist](#14-ubicaciones-y-watchlist) ·
-  [15. Cómo comprobar la integridad de la traza](#15-cómo-comprobar-la-integridad-de-la-traza)
+  [15. Cómo comprobar la integridad de la traza](#15-cómo-comprobar-la-integridad-de-la-traza) ·
+  [15b. Asistente IA de consulta (solo lectura)](#15b-asistente-ia-de-consulta-solo-lectura)
 - **Informar**: [16. Cómo sacar el informe en PDF](#16-cómo-sacar-el-informe-en-pdf)
 - **Configurar**: [17. Políticas de respuesta](#17-políticas-de-respuesta) ·
   [18. Conectividad: cómo entra el MDR en cada equipo](#18-conectividad-cómo-entra-el-mdr-en-cada-equipo) ·
@@ -207,7 +205,8 @@ cd visor && npm install && npm run build && cd ..
 |---|---|
 | `TRIAJE_CONECTIVIDAD_ABIERTA=1 sh reiniciar.sh` | Laboratorio sin tokens: deja probar y editar Conectividad |
 | `TRIAJE_CONSOLA_OPERADORES='{"tok-ana":"ana"}' sh reiniciar.sh` | Con un token por analista (sección 5) |
-| `sh reiniciar.sh --con-llm` | Experimental: justificación redactada por el modelo de lenguaje |
+| `sh reiniciar.sh --con-llm` | Justificación redactada por el modelo de lenguaje local y Asistente IA habilitado |
+| `sh lab/banco/banco.sh mdr-nuevo --pepo --con-llm --agente` | Banco nuevo conectado al servidor LLM remoto Pepo (requiere `.env.pepo`) |
 | `sh reiniciar.sh --traza-nueva` | Empezar de cero con otra traza (la cola anterior no vuelve) |
 
 ### Lanzar ataques de prueba
@@ -298,7 +297,7 @@ cerrar: basta con cerrar la pestaña.
 |---|---|
 | — | «Panel» |
 | Operar | «Consola», «Aprobaciones», «Contenciones activas», «Decisiones» |
-| Investigar | «Incidentes», «Red», «Ubicaciones», «Watchlist», «Trazas» |
+| Investigar | «Incidentes», «Red», «Ubicaciones», «Watchlist», «Trazas», «Asistente IA» |
 | Informar | «Informe» |
 | Configurar | «Políticas de respuesta», «Asistente de red», «Conectividad», «Estado de servicios» |
 
@@ -368,8 +367,7 @@ Lo que necesita a un analista, por orden de urgencia:
 - **Contenciones fallidas**, con su causa en lenguaje claro. Lo que **puede ser un ataque** va
   primero y en rojo, como «Posible ataque en X», aunque la escalada lo haya contenido en otro equipo.
 
-Debajo están la actividad de las últimas 24 horas, qué se está atacando, los equipos más atacados y
-las últimas decisiones, con enlaces a sus vistas.
+Debajo están la actividad de las últimas 24 horas, **«Qué se está atacando»**, **«Equipos más atacados»** y **«Últimas decisiones»**: cada elemento individual es pulsable y abre la vista correspondiente ya filtrada (clase en Decisiones, equipo seleccionado en Red o decisión exacta por identificador).
 
 ## 8. Cómo resolver las aprobaciones
 
@@ -657,6 +655,23 @@ reversión hecha por el propio MDR («la regla ya no estaba en el equipo»).
 Si la cadena se rompe, el inspector abre directamente el registro alterado. Fuera de la consola, se
 comprueba con `python3 -m prototipo.servicio.traza --verificar run/trazas-….jsonl`.
 
+## 15b. Asistente IA de consulta (solo lectura)
+
+«Asistente IA» (`#/asistente-ia`) permite hacer preguntas en lenguaje natural sobre la telemetría viva del MDR sin modificar configuraciones ni ejecutar ninguna acción sobre la red.
+
+> **Quién puede:** cualquier analista. **Solo lectura.**
+
+> **Requisito estricto (sin plantilla):** esta vista **solo funciona cuando el daemon está conectado a un modelo de lenguaje activo** (`--con-llm`, local o remoto como Pepo). Si el MDR corre en modo plantilla o el modelo no responde, el asistente deshabilita el envío y avisa claramente; nunca responde con una plantilla estática.
+
+### Qué puedes preguntar
+
+- **Ataques recibidos y tendencias:** resumen de incidentes, familias de amenazas y técnicas MITRE ATT&CK observadas.
+- **Equipos más atacados:** volumen por activo, clases recibidas y estado actual de servicios.
+- **Posibles equipos vulnerados o comprometidos:** el asistente distingue explícitamente entre señales de compromiso real (`vp_acceso_consumado`, `vp_integridad`, `vp_malware`, `vp_exfiltracion`, `vp_abuso_cuenta`), contenciones fallidas, servicios caídos e intentos simplemente bloqueados.
+- **Atacantes, contenciones activas y aprobaciones:** principales IPs/países, Watchlist, bloqueos vigentes, cola pendiente con riesgo de cascada, MTTR y SLA.
+
+La vista incluye **8 preguntas rápidas** en un clic, conversación multi-turno (con historial reciente), botón «Comprobar IA» y envío directo con la tecla **Enter** (`Shift+Enter` para salto de línea). Si se solicita ejecutar una contención o editar una política desde aquí, el asistente recuerda que es de solo lectura y remite a la pestaña adecuada.
+
 # Informar
 
 ## 16. Cómo sacar el informe en PDF
@@ -664,6 +679,8 @@ comprueba con `python3 -m prototipo.servicio.traza --verificar run/trazas-….js
 «Informe» resume un periodo: indicadores (tasa de falsos positivos, resuelto sin humano, escalado a
 humano, tiempo medio de respuesta, dentro del SLA, ruido evitado), rankings de activos, familias,
 orígenes y analistas, la cobertura MITRE ATT&CK y un resumen redactado.
+
+En pantalla, **casi todos los elementos del informe son pulsables** y redirigen con el filtro aplicado (sin afectar a la impresión en PDF): los 9 KPI (Decisiones, Aprobaciones o Trazas), los sectores y leyendas de los donuts (Decisiones por clase o veredicto), los días de la gráfica de tendencia, las barras de **Activos más atacados** (Red), **Amenazas por familia** (Decisiones), **Orígenes por ubicación** (Decisiones / Ubicaciones), las filas de **Decisiones por analista**, las celdas activas de la matriz **MITRE ATT&CK** y el pie de la cadena SHA-256 (Trazas).
 
 > **Quién puede:** cualquier analista.
 
@@ -714,6 +731,7 @@ Decide qué respuestas se ejecutan solas y cuáles esperan a un analista.
   descarga la versión siguiente del fichero con esos cambios, para que la apruebe Seguridad. La
   consola nunca reescribe `politica.yml`.
 - **«Confianza».** Los administradores y socios críticos, la ráfaga que los anula y la certeza mínima.
+- **Asistente por prompt («Con prompt»).** Permite describir en español cambios por zona, tipo de ataque o equipo (por ejemplo, *«en la zona Core todo con analista y sube la certeza mínima a 0,95»*, enviando con **Enter**). Usa el LLM prioritariamente y degrada a intérprete determinista si no responde. Antes de aplicar muestra la vista previa separando los **cambios aplicables en vivo** (`politica-operativa.yml`, botón «Aplicar cambios en vivo») de los **ajustes de gobernanza** que solo pertenecen a `politica.yml` (descargables como `politica-vN.yml` para aprobación de Seguridad), respetando siempre los frenos duros y la regla de no aflojar.
 
 > **Nota:** si la familia **o** la zona está en HUMANO, prevalece HUMANO. Lo que se edita en la
 > consola solo puede **quitar** automatización respecto a la política; nunca añadirla.
@@ -804,11 +822,10 @@ no actúa en él.
   la que imprimió el paquete; marca «Coincide…» y pulsa «Dar de alta»: fija la huella y prueba la conexión.
 - **«Clave del host cambiada»:** muestra la fijada frente a la que presenta ahora. **Compruébalo por
   otro canal** antes de «Aceptar la nueva clave…».
-- **«Papel y reglas»:** cambia el papel o quítalo. La prueba pide al envoltorio la lista de lo que
-  admite y la compara con el papel: verás lo que **sobra** (rojo) y lo que **falta** (ámbar), y podrás
-  «Generar paquete de corrección». Si sudo permite algo además del envoltorio (un sudoers antiguo con
-  reglas sueltas), sale como privilegio de más; si el equipo no tiene envoltorio (alta anterior al
-  16/11/2026), sale «sin aprovisionar»: vuelve a ejecutar su paquete de alta.
+- **«Papel y reglas»:** cambia el papel, el **cortafuegos/backend** (10 soportados: Linux `iptables`/`nftables`/`UFW`/`firewalld`, OpenWrt `fw4`, Windows Firewall, MikroTik RouterOS, OPNsense, pfSense y FortiGate) y el **método de conexión** (6 transportes: SSH vía nodo de gestión, SSH directo, Windows OpenSSH, MikroTik SSH, API REST HTTPS sin secretos en disco y `docker exec`). Incluye el catálogo cerrado de **20 acciones** (incluidos `BLOQUEAR_IP_PUERTO`, `BLOQUEAR_PUERTO_UDP`, `LIMITAR_TASA_IP` y `BLOQUEAR_DESTINO_PUERTO`), **puertos bloqueables y protegidos**, **servicios protegidos**, **IPs protegidas**, **TTL de expiración automática** y **reglas condicionales de triaje** con **simulador en seco** antes de guardar.
+  - **Asistente por prompt («Con prompt»):** describe en español qué equipo es y qué se puede o no bloquear (enviando con **Enter**). El LLM (o el respaldo determinista) selecciona solo identificadores cerrados, muestra la simulación en seco y los comandos exactos que autorizará `mdr-accion`, y aplica al formulario solo al confirmar. Los frenos duros (RF-15/18/19, cuentas del sistema y continuidad) siempre prevalecen sobre el prompt.
+  - La prueba pide al envoltorio la lista de lo que admite y la compara con el papel: verás lo que **sobra** (rojo) y lo que **falta** (ámbar), y podrás «Generar paquete de corrección». En el laboratorio, `sh lab/banco/banco.sh aprovisionar` genera automáticamente el envoltorio ajustado al papel de `run/banco-nuevo/inventario-operativo.yml` (incluidas las dos IPs de `fw-core`).
+- **«Maniobras rápidas»:** permite ejecutar de forma puntual, con motivo obligatorio y diálogo de confirmación, bloqueos o liberaciones auditadas en la traza SHA-256 (IP, IP+puerto, puerto TCP/UDP o servicio, con TTL opcional) y sincronizadas con «Contenciones activas».
 - **«Cómo entra el conector»:** puerto y usuario. Sin cambios, «Probar la conexión». Al cambiar el
   puerto o el usuario, «Probar y guardar» (solo guarda si la prueba pasa) o «Probar sin guardar».
 
@@ -1000,6 +1017,10 @@ y el conector. **Nada está preparado para el MDR**: el acceso a cada equipo se 
 > **Nota:** para repetir desde cero, `sh lab/oficina/oficina.sh down && sh lab/oficina/oficina.sh up` y borra
 > `run/oficina/`: el laboratorio recreado ya no tiene usuarios, claves ni reglas del ensayo anterior.
 
+### Asistente por prompt del perfil de red («Con prompt»)
+
+En la cabecera de «Asistente de red», el botón **«Con prompt»** permite describir en español zonas, criticidades, dependencias en cascada, papeles (`fragil`/`servidor`/`cortafuegos`) o marcas «no tocar» (enviando con **Enter**), tanto sobre un borrador de escaneo existente como **directamente sobre el `perfil.yml` activo** aunque aún no se haya lanzado un escaneo Nmap. Valida los cambios contra ciclos de dependencias y reserva el plano de gestión (`mdr` / zona `Gestión`), muestra el diff campo a campo y permite aplicar al borrador o descargar el `perfil.yml` propuesto sin sobrescribir nunca el perfil vivo.
+
 **El mismo recorrido sobre el banco.** `sh lab/banco/banco.sh desaprovisionar` deja los equipos sin acceso del
 MDR y `sh lab/banco/banco.sh mdr-nuevo` lo arranca con un perfil mínimo (las 8 redes del banco ya cargadas como
 rangos) y su traza en `run/banco-nuevo/`. Los ficheros exportados se instalan ahí y se vuelve a lanzar
@@ -1079,6 +1100,8 @@ toca».
 | `TRIAJE_ANCLA` | Ancla la traza en el syslog del SIEM |
 | `TRIAJE_GEOIP`, `TRIAJE_ASN` | Bases de países (CSV `inicio,fin,país`) y de organizaciones (`inicio,fin,AS,organización`), p. ej. DB-IP Lite. `reiniciar.sh` usa las de muestra del laboratorio; sin base, ni país ni organización |
 | `TRIAJE_SALUD`, `TRIAJE_SALUD_CONTENEDOR` | De dónde lee Estado de servicios: un fichero local, o `contenedor:ruta`. `reiniciar.sh` fija el monitor del banco |
+| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODELO` | Endpoint compatible OpenAI (p. ej. Pepo `https://10.8.0.8/v1`), credencial Bearer y nombre del modelo (en el laboratorio se cargan desde `.env.pepo` ignorado por git) |
+| `LLM_TLS_INSEGURO`, `LLM_TLS_CA`, `LLAMA_ROL`, `LLM_SLOTS` | Opciones TLS para endpoints HTTPS internos, rol del mensaje (`system`/`user`) y concurrencia de peticiones al LLM |
 | Recortes ante fallos | Los cinco de la sección 21 |
 
 ## Anexo D. Ficheros que escribe el sistema

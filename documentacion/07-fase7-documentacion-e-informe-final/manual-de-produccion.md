@@ -1,7 +1,6 @@
 # Manual de producción del MDR de triaje asistido
 
-**Edición 1.0 · noviembre de 2026 · para el MDR 1.7.** Cómo instalar el MDR en un equipo de la red del cliente, usar
-su consola y mantenerlo. La versión en PDF es [`manual-de-produccion.pdf`](manual-de-produccion.pdf).
+**Edición 1.1 · diciembre de 2026 · para el MDR 1.8.** Cómo instalar el MDR en un equipo de la red del cliente, usar su consola (incluidos Conectividad v2, los asistentes por prompt y el **Asistente IA** de solo lectura con modelo LLM local o remoto) y mantenerlo. La versión en PDF es [`manual-de-produccion.pdf`](manual-de-produccion.pdf).
 
 ## Índice
 
@@ -27,6 +26,7 @@ su consola y mantenerlo. La versión en PDF es [`manual-de-produccion.pdf`](manu
   [20. Cómo leer el mapa de la red](#20-cómo-leer-el-mapa-de-la-red) ·
   [21. Ubicaciones y Watchlist](#21-ubicaciones-y-watchlist) ·
   [22. Cómo comprobar la integridad de la traza](#22-cómo-comprobar-la-integridad-de-la-traza) ·
+  [22b. Asistente IA de consulta (solo lectura)](#22b-asistente-ia-de-consulta-solo-lectura) ·
   [23. Cómo sacar el informe en PDF](#23-cómo-sacar-el-informe-en-pdf)
 - **Configurar**: [24. Políticas de respuesta](#24-políticas-de-respuesta) ·
   [25. Conectividad](#25-conectividad) ·
@@ -761,9 +761,9 @@ a la vista desde la que lo abriste.
 |---|---|
 | — | «Panel» |
 | Operar | «Consola», «Aprobaciones», «Contenciones activas», «Decisiones» |
-| Investigar | «Incidentes», «Red», «Ubicaciones», «Watchlist», «Trazas» |
+| Investigar | «Incidentes», «Red», «Ubicaciones», «Watchlist», «Trazas», «Asistente IA» |
 | Informar | «Informe» |
-| Configurar | «Políticas de respuesta», «Conectividad», «Estado de servicios» |
+| Configurar | «Políticas de respuesta», «Asistente de red», «Conectividad», «Estado de servicios» |
 
 Las señales del menú dicen dónde hay algo:
 
@@ -822,8 +822,7 @@ Lo que necesita a un analista, por orden de urgencia:
 - **Contenciones fallidas**, con su causa en lenguaje claro. Lo que **puede ser un ataque** va
   primero y en rojo, como «Posible ataque en X», aunque la escalada lo haya contenido en otro equipo.
 
-Debajo están la actividad de las últimas 24 horas, qué se está atacando, los equipos más atacados y
-las últimas decisiones, con enlaces a sus vistas.
+Debajo están la actividad de las últimas 24 horas, **«Qué se está atacando»**, **«Equipos más atacados»** y **«Últimas decisiones»**: cada elemento es pulsable y abre la vista correspondiente filtrada (Decisiones por clase o ID, o Red con el equipo seleccionado).
 
 ## 15. Cómo resolver las aprobaciones
 
@@ -1095,11 +1094,21 @@ por hash. Si alguien altera un registro, la cadena se rompe en ese punto y la co
 Si la cadena se rompe, el inspector abre directamente el registro alterado. Fuera de la consola, la
 administración la comprueba con `sudo mdr verificar-traza`.
 
+## 22b. Asistente IA de consulta (solo lectura)
+
+«Asistente IA» (`#/asistente-ia`) permite consultar en español el estado vivo del MDR —ataques recibidos, equipos más atacados, posibles equipos vulnerados o comprometidos, contenciones fallidas y activas, aprobaciones pendientes con riesgo de cascada, MITRE ATT&CK, salud de servicios y SLA— sin capacidad de modificar políticas ni ejecutar contenciones.
+
+> **Quién puede:** cualquier analista. **Solo lectura.**
+
+> **Requisito obligatorio:** solo se habilita cuando el servicio corre conectado a un modelo LLM activo (`--con-llm`, local o gateway privado compatible OpenAI como Pepo). Si el servicio opera en modo plantilla o pierde conexión con el LLM, la vista deshabilita las consultas y responde HTTP 503; **no existe respaldo por plantilla**.
+
+Incluye 8 preguntas rápidas, conversación multi-turno y envío con **Enter** (`Shift+Enter` para salto de línea).
+
 ## 23. Cómo sacar el informe en PDF
 
 «Informe» resume un periodo: indicadores (tasa de falsos positivos, resuelto sin humano, escalado a
 humano, tiempo medio de respuesta, dentro del SLA, ruido evitado), rankings de equipos, familias,
-orígenes y analistas, la cobertura MITRE ATT&CK y un resumen redactado.
+orígenes y analistas, la cobertura MITRE ATT&CK y un resumen redactado. En pantalla, todos los KPI, donuts, barras de ranking, filas de analistas, celdas activas de MITRE ATT&CK y el pie SHA-256 son pulsables y abren la vista correspondiente ya filtrada (sin afectar al PDF impreso).
 
 > **Quién puede:** cualquier analista.
 
@@ -1146,6 +1155,7 @@ reiniciar.
   quién lo cambió y cuándo. «Volver a la política» lo deshace; «Exportar propuesta» descarga la
   versión siguiente de `politica.yml` con esos cambios, para que la apruebe Seguridad (sección 12).
 - **«Confianza».** Los administradores y socios críticos, la ráfaga que los anula y la certeza mínima.
+- **Asistente por prompt («Con prompt»).** Permite describir cambios en lenguaje natural (enviando con **Enter**): propone los endurecimientos aplicables en vivo a `politica-operativa.yml` y separa en una propuesta descargable `politica-vN.yml` cualquier cambio de gobernanza o apertura que exija aprobación formal de Seguridad. Respeta todos los frenos duros del catálogo y la regla de no aflojar.
 
 > **Nota:** si la familia **o** la zona está en HUMANO, prevalece HUMANO. Lo que se edita en la
 > consola solo puede **quitar** automatización respecto a la política; nunca añadirla. Se conserva al
@@ -1203,8 +1213,8 @@ anterior no lo tapa. Se quita con una contención correcta o con una prueba nuev
   la que imprimió el paquete; marca «Coincide…» y pulsa «Dar de alta»: fija la huella y prueba la conexión.
 - **«Clave del host cambiada»:** muestra la fijada frente a la que presenta ahora. **Compruébalo por
   otro canal** antes de «Aceptar la nueva clave…».
-- **«Papel y reglas»:** cambia el papel o quítalo. Si lo que admite el envoltorio del equipo (o su sudoers) no es su papel, verás lo que
-  **sobra** (rojo) y lo que **falta** (ámbar), y podrás «Generar paquete de corrección».
+- **«Papel y reglas»:** cambia el papel, el cortafuegos/backend (10 backends: Linux `iptables`/`nftables`/`UFW`/`firewalld`, OpenWrt `fw4`, Windows Firewall, MikroTik RouterOS, OPNsense, pfSense y FortiGate) y el transporte (6 modos, incluida API REST HTTPS sin secretos en disco). Admite el catálogo cerrado de 20 acciones, puertos y servicios protegidos/bloqueables, IPs protegidas, TTL de expiración automática, reglas condicionales con simulador en seco y el **asistente por prompt («Con prompt»**, con envío con **Enter**). Si lo que admite el envoltorio del equipo (o su sudoers) no coincide con su papel, verás lo que **sobra** (rojo) y lo que **falta** (ámbar), y podrás «Generar paquete de corrección».
+- **«Maniobras rápidas»:** bloqueos o liberaciones puntuales (IP, IP+puerto, puerto TCP/UDP o servicio, con TTL opcional) con motivo obligatorio, confirmación explícita y registro encadenado en la traza SHA-256.
 - **«Cómo entra el conector»:** puerto y usuario. Sin cambios, «Probar la conexión». Al cambiar el
   puerto o el usuario, «Probar y guardar» (solo guarda si la prueba pasa) o «Probar sin guardar».
 
@@ -1462,6 +1472,8 @@ es `/opt/mdr/deploy/triaje.env.ejemplo`.
 | `TRIAJE_RDNS` | `1` permite el DNS inverso de IPs públicas desde el perfil del atacante |
 | Recortes ante fallos | Los cinco de la sección 27 |
 | `TRIAJE_CORRELACION_LOGIN` | `0` apaga la correlación «login correcto tras fuerza bruta» (Anexo D). Encendida por defecto |
+| `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODELO` | Opcional (`--con-llm`): endpoint compatible OpenAI (servidor local o gateway privado de la empresa, p. ej. Pepo), credencial Bearer y nombre del modelo |
+| `LLM_TLS_INSEGURO`, `LLM_TLS_CA`, `LLAMA_ROL`, `LLM_SLOTS` | Opciones TLS para endpoints HTTPS internos, rol del mensaje (`system`/`user`) y concurrencia máxima hacia el LLM |
 
 > **Nota:** no fijes `TRIAJE_CONSOLA_TOKEN` (un token compartido, sin nombre: nadie firmaría sus
 > acciones), `TRIAJE_SSH_MODO=password`, `TRIAJE_CONECTIVIDAD_ABIERTA`,
