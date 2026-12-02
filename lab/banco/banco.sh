@@ -259,12 +259,17 @@ case "${1:-up}" in
     # sobreviven). fw-core y fw-edge no estan en lab.banco.red (no tienen servicio HTTP propio
     # que auditar), por eso van con su IP conocida (ver lab/banco/verificaciones.md V1).
     export TRIAJE_NODO_GESTION=clab-banco-mdr-siem
-    echo "== Aprovisionando minimo privilegio (conector desde mdr-siem) =="
+    if [ -z "${TRIAJE_INVENTARIO+x}" ] && [ -f "$RAIZ/run/banco-nuevo/inventario-operativo.yml" ]; then
+      export TRIAJE_INVENTARIO="$RAIZ/run/banco-nuevo/inventario-operativo.yml"
+      echo "== Aprovisionando minimo privilegio por papel (inventario-operativo.yml) desde mdr-siem =="
+    else
+      echo "== Aprovisionando minimo privilegio (conector desde mdr-siem) =="
+    fi
     FALLOS=""
     for par in $(red nodos) fw-core:10.0.0.1 fw-edge:10.0.0.254; do
       n=${par%%:*}; ip=${par##*:}
       echo "-- $n ($ip) --"
-      sh "$RAIZ/lab/scripts/aprovisionar-minimo-privilegio.sh" "$P-$n" "$ip" || FALLOS="$FALLOS $n"
+      sh "$RAIZ/lab/scripts/aprovisionar-minimo-privilegio.sh" "$P-$n" "$ip" "$n" || FALLOS="$FALLOS $n"
     done
     if [ -n "$FALLOS" ]; then echo "FALLO en:$FALLOS"; exit 1; fi
     echo "== Aprovisionamiento completo =="

@@ -20,10 +20,12 @@
 set -e
 NODO="${1:-clab-red-cliente-objetivo-vuln}"
 IP="${2:-192.168.1.30}"
+EQUIPO="${3:-}"
 AUDITOR="${TRIAJE_NODO_GESTION:-clab-red-cliente-auditor}"
 USUARIO="${TRIAJE_SSH_USUARIO:-triaje}"
 CLAVE="${TRIAJE_SSH_CLAVE:-/root/.ssh/triaje}"
 KNOWN="${TRIAJE_SSH_KNOWN_HOSTS:-/root/.ssh/known_hosts_triaje}"
+INV="${TRIAJE_INVENTARIO:-}"
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 
 echo "== 1. Clave del conector en el auditor =="
@@ -54,7 +56,33 @@ echo "== 3. Envoltorio mdr-accion y sudoers que solo lo permite =="
 # de sudoers con comodines, y un `*` de sudoers admite espacios: `iptables -A INPUT -s * -j DROP`
 # dejaba pasar `--modprobe=<programa>` (root). #13 de la revision del 15/11.
 ENVOLTORIO=/usr/local/sbin/mdr-accion
-(cd "$HERE" && python3 -m prototipo.accion.catalogo --envoltorio --usuario "$USUARIO") | docker exec -i $NODO sh -c "
+(cd "$HERE" && python3 - "$USUARIO" "$INV" "$EQUIPO" "$IP" << 'PY'
+import os, sys, yaml
+from prototipo.accion import backends, catalogo as catm
+usuario, ruta_inv, eq_nombre, ip = sys.argv[1:5]
+cat = catm.cargar_catalogo(os.path.join("prototipo", "catalogo.yml"))
+entry = None
+if ruta_inv and os.path.isfile(ruta_inv):
+    with open(ruta_inv, encoding="utf-8") as f:
+        inv = yaml.safe_load(f) or {}
+    equipos = inv.get("equipos") or {}
+    if eq_nombre and eq_nombre in equipos:
+        entry = equipos[eq_nombre]
+    else:
+        entry = next((v for v in equipos.values() if isinstance(v, dict) and str(v.get("ip")) == ip), None)
+if isinstance(entry, dict) and entry.get("papel"):
+    backend = entry.get("backend") or backends.BACKEND_DEFECTO
+    script = catm.envoltorio_de_equipo(
+        cat, entry.get("acciones"), entry.get("servicios"), entry.get("cuentas"),
+        entry.get("cuentas_cualquiera") is True, usuario=usuario, backend=backend,
+        puertos_bloqueables=entry.get("puertos_bloqueables") or (),
+        puertos_protegidos=entry.get("puertos_protegidos") or (),
+    )
+else:
+    script = catm.envoltorio(cat, usuario=usuario)
+sys.stdout.write(script)
+PY
+) | docker exec -i $NODO sh -c "
   mkdir -p /usr/local/sbin && cat > $ENVOLTORIO.tmp && sh -n $ENVOLTORIO.tmp &&
   chown root:root $ENVOLTORIO.tmp && chmod 755 $ENVOLTORIO.tmp && mv $ENVOLTORIO.tmp $ENVOLTORIO"
 SUDOERS="$USUARIO ALL=(root) NOPASSWD: $ENVOLTORIO"
@@ -75,10 +103,14 @@ echo "   sudo solo permite $ENVOLTORIO ($(docker exec $NODO $ENVOLTORIO --reglas
 
 echo "== 4. Comprobaciones =="
 SSH="ssh -n -i $CLAVE -o IdentitiesOnly=yes -o BatchMode=yes -o PasswordAuthentication=no -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$KNOWN -o ConnectTimeout=5 -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa"
-if docker exec $AUDITOR sh -c "$SSH $USUARIO@$IP 'sudo -S $ENVOLTORIO iptables -L -n'" >/dev/null 2>&1; then
-  echo "   permitido (del catalogo):  iptables -L -n   OK"
+CMD_OK="iptables -L -n"
+if ! docker exec $NODO $ENVOLTORIO --reglas | grep -qx "iptables -L -n"; then
+  CMD_OK="ss -tunap"
+fi
+if docker exec $AUDITOR sh -c "$SSH $USUARIO@$IP 'sudo -S $ENVOLTORIO $CMD_OK'" >/dev/null 2>&1; then
+  echo "   permitido (del catalogo):  $CMD_OK   OK"
 else
-  echo "   ERROR: el comando del catalogo no se pudo ejecutar"; exit 1
+  echo "   ERROR: el comando del catalogo ($CMD_OK) no se pudo ejecutar"; exit 1
 fi
 if docker exec $AUDITOR sh -c "$SSH $USUARIO@$IP 'sudo -S true'" >/dev/null 2>&1; then
   echo "   ERROR: un comando FUERA del envoltorio se ejecuto: el sudoers no restringe"; exit 1
