@@ -363,7 +363,13 @@ function Interfaz({ sesion, onCerrarSesion, onCambiarNombre }: { sesion: Sesion;
             onVerSalud={() => setVista("salud")} onVerInforme={() => setVista("metricas")}
             onVerRed={(eq) => { setEquipoRed(eq ?? null); setVista("red") }}
             onVerContenciones={() => setVista("contenciones")} onVerConectividad={() => setVista("conectividad")} />}
-          {vista === "metricas" && <Metricas />}
+          {vista === "metricas" && <Metricas
+            onVerDecisiones={(texto, clase) => { setEquipo(null); setTextoDec(texto); setClaseDec(clase ?? ""); setVista("decisiones") }}
+            onVerAprobaciones={() => { setPaisAprob(""); setAprobSel(null); setVista("aprobaciones") }}
+            onVerRed={(eq) => { setEquipoRed(eq ?? null); setVista("red") }}
+            onVerUbicaciones={() => setVista("ubicaciones")}
+            onVerTrazas={() => setVista("trazas")}
+            onVerPoliticas={() => setVista("politicas")} />}
           {vista === "salud" && <Salud onVerConectividad={() => setVista("conectividad")} />}
           {vista === "red" && <Red equipoInicial={equipoRed} onVerDecisiones={(n, texto) => { setEquipo(n); setTextoDec(texto ?? ""); setClaseDec(""); setVista("decisiones") }}
             onVerAtacante={verAtacante}

@@ -13,8 +13,26 @@ vi.mock("@/api", async (orig) => ({
       clase: "vp_intento_acceso", accion_final: "BLOQUEAR_IP", contencion: "fallida", hash: "a".repeat(64) },
   ],
 }))
-vi.mock("./charts", () => ({ Donut: () => null, Tendencia: () => null, Barras: () => null }))
-vi.mock("./MatrizAttack", () => ({ MatrizAttack: () => null }))
+vi.mock("./charts", () => ({
+  Donut: ({ data, onElegir }: { data: { name: string; clave?: string; value: number }[]; onElegir?: (c: string) => void }) =>
+    onElegir ? (
+      <div>{data.map((d) => <button key={d.name} type="button" onClick={() => onElegir(d.clave ?? d.name)}>{d.name}</button>)}</div>
+    ) : null,
+  Tendencia: ({ data, onElegir }: { data: { dia: string; n: number }[]; onElegir?: (dia: string) => void }) =>
+    onElegir ? (
+      <div>{data.map((d) => <button key={d.dia} type="button" onClick={() => onElegir(d.dia)}>{d.dia}</button>)}</div>
+    ) : null,
+  Barras: ({ data, onElegir }: { data: { nombre: string; n: number }[]; onElegir?: (n: string) => void }) =>
+    onElegir ? (
+      <div>{data.map((d) => <button key={d.nombre} type="button" onClick={() => onElegir(d.nombre)}>{d.nombre}</button>)}</div>
+    ) : null,
+}))
+vi.mock("./MatrizAttack", () => ({
+  MatrizAttack: ({ tecnicas, onElegir }: { tecnicas: { tecnica: string; n: number }[]; onElegir?: (id: string) => void }) =>
+    onElegir ? (
+      <div>{tecnicas.map((t) => <button key={t.tecnica} type="button" onClick={() => onElegir(t.tecnica)}>{t.tecnica}</button>)}</div>
+    ) : null,
+}))
 import { Metricas } from "./Metricas"
 
 const base: Datos = {
@@ -120,5 +138,68 @@ describe("Métricas (vista unificada métricas + informe)", () => {
     expect(document.documentElement.classList.contains("imprimiendo-informe")).toBe(false)
     fireEvent.click(within(previa).getByRole("button", { name: "Cerrar" }))
     expect(screen.queryByRole("dialog", { name: "Vista previa del informe" })).toBeNull()
+  })
+
+  it("los KPI, gráficos, rankings, analistas, MITRE y pie son clickeables y redirigen filtrando", async () => {
+    h.vivo = {
+      ...base,
+      por_familia: [{ familia: "acceso_credenciales", n: 40 }, { familia: "explotacion_conocida", n: 3 }],
+      por_pais: [{ pais: "Alemania", n: 12 }, { pais: "Sin geolocalizar", n: 5 }],
+      por_analista: [
+        { analista: "Blanyer.Vielma", aprobar: 3, rechazar: 0, reclasificar: 0, total: 3, mediana_seg: 102, fuera_sla: 0 },
+      ],
+    }
+    const onVerDecisiones = vi.fn()
+    const onVerAprobaciones = vi.fn()
+    const onVerRed = vi.fn()
+    const onVerUbicaciones = vi.fn()
+    const onVerTrazas = vi.fn()
+    const onVerPoliticas = vi.fn()
+
+    render(
+      <Metricas
+        onVerDecisiones={onVerDecisiones}
+        onVerAprobaciones={onVerAprobaciones}
+        onVerRed={onVerRed}
+        onVerUbicaciones={onVerUbicaciones}
+        onVerTrazas={onVerTrazas}
+        onVerPoliticas={onVerPoliticas}
+      />,
+    )
+    await screen.findByText("En vivo · sesión actual")
+
+    // KPIs
+    fireEvent.click(screen.getByRole("button", { name: /tasa de falsos positivos/i }))
+    expect(onVerDecisiones).toHaveBeenCalledWith("fp_")
+    fireEvent.click(screen.getByRole("button", { name: /escalado a decisión humana/i }))
+    expect(onVerAprobaciones).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole("button", { name: /alertas de ruido evitadas/i }))
+    expect(onVerTrazas).toHaveBeenCalledTimes(1)
+
+    // Donuts, tendencia y rankings
+    fireEvent.click(screen.getByRole("button", { name: "Intento de acceso" }))
+    expect(onVerDecisiones).toHaveBeenCalledWith("", "vp_intento_acceso")
+    fireEvent.click(screen.getByRole("button", { name: "Aprobadas" }))
+    expect(onVerDecisiones).toHaveBeenCalledWith("aprobar")
+    fireEvent.click(screen.getByRole("button", { name: "2026-10-14" }))
+    expect(onVerDecisiones).toHaveBeenCalledWith("2026-10-14")
+    fireEvent.click(screen.getByRole("button", { name: "web-banking" }))
+    expect(onVerRed).toHaveBeenCalledWith("web-banking")
+    fireEvent.click(screen.getByRole("button", { name: "explotacion_conocida" }))
+    expect(onVerDecisiones).toHaveBeenCalledWith("", "amenaza_enrutada")
+    fireEvent.click(screen.getByRole("button", { name: "Alemania" }))
+    expect(onVerDecisiones).toHaveBeenCalledWith("Alemania")
+    fireEvent.click(screen.getByRole("button", { name: "Sin geolocalizar" }))
+    expect(onVerUbicaciones).toHaveBeenCalledTimes(1)
+
+    // Analista, MITRE, enlace Políticas y pie SHA-256
+    fireEvent.click(screen.getByText("Blanyer.Vielma").closest("tr")!)
+    expect(onVerDecisiones).toHaveBeenCalledWith("Blanyer.Vielma")
+    fireEvent.click(screen.getByRole("button", { name: "T1110.001" }))
+    expect(onVerDecisiones).toHaveBeenCalledWith("T1110.001")
+    fireEvent.click(screen.getByRole("button", { name: "Políticas →" }))
+    expect(onVerPoliticas).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole("button", { name: /Cadena de traza encadenada/i }))
+    expect(onVerTrazas).toHaveBeenCalledTimes(2)
   })
 })

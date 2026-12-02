@@ -40,6 +40,23 @@ export function etiquetaClase(clase: string): string {
   return ETIQUETA_CLASE[clase] ?? clase
 }
 
+// Familia de ataque (familias.yml) -> clase de decisión correspondiente, para pivotar desde Informe.
+const CLASE_DE_FAMILIA: Record<string, string> = {
+  acceso_credenciales: "vp_intento_acceso",
+  reconocimiento: "vp_reconocimiento",
+  servicio_expuesto: "vp_intento_acceso",
+  explotacion_conocida: "amenaza_enrutada",
+  abuso_de_cuenta: "vp_abuso_cuenta",
+  integridad_fichero: "vp_integridad",
+  denegacion_servicio: "vp_denegacion_servicio",
+  acceso_consumado: "vp_acceso_consumado",
+  exfiltracion: "vp_exfiltracion",
+  malware: "vp_malware",
+}
+export function claseDeFamilia(familia: string): string | null {
+  return CLASE_DE_FAMILIA[familia] ?? null
+}
+
 // Color por IDENTIDAD de la clase, no por posición (A10): una clase nueva en vivo no desplaza el
 // color de las demás a mitad de sesión. Una clase fuera del canon recibe un color estable por hash.
 export function colorClase(clase: string, paleta: string[]): string {
@@ -104,8 +121,11 @@ export function filtrarDecisiones(ds: Decision[], f: Filtro): Decision[] {
     if (f.clase && d.clase !== f.clase) return false
     if (f.equipo && !d.relaciones?.[f.equipo]) return false
     if (!t) return true
-    return [d.activo, d.origen_ip, d.id_decision, d.clase, d.accion_final, d.enriquecimiento_origen?.geo?.pais]
-      .some((v) => (v ?? "").toLowerCase().includes(t))   // incluye el país (para pivotar desde Ubicaciones)
+    if ([
+      d.activo, d.origen_ip, d.id_decision, d.clase, d.accion_final,
+      d.enriquecimiento_origen?.geo?.pais, d.veredicto_humano, d.veredicto_por, d.timestamp,
+    ].some((v) => (v ?? "").toLowerCase().includes(t))) return true
+    return (d.tecnica_mitre ?? []).some((m) => m.toLowerCase().includes(t))
   })
 }
 

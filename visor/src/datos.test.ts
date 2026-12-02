@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { filtrarDecisiones, clasesDe, contencionDe, filtroLegible, nivelPrioridad, ventanaDe, esDecision, estadoDeCasos, etiquetaClase, colorClase, ETIQUETA_CLASE, clasificarLinea, filtrarConsola, paginar, agruparPorDia, atacantesDe, agruparPorSubred, campanasDe, perfilAtacante, pasosRunbook, riesgoEquipo, riesgoAtacante, enWatchlist, ubicacionesDe, estadoGeo, cronologiaDe, eventosDeEntidad, claveIncidenteDe, quienDecidio, esperaTexto, textoCausa, seEjecuto } from "./datos"
+import { filtrarDecisiones, clasesDe, contencionDe, filtroLegible, nivelPrioridad, ventanaDe, esDecision, estadoDeCasos, etiquetaClase, colorClase, claseDeFamilia, ETIQUETA_CLASE, clasificarLinea, filtrarConsola, paginar, agruparPorDia, atacantesDe, agruparPorSubred, campanasDe, perfilAtacante, pasosRunbook, riesgoEquipo, riesgoAtacante, enWatchlist, ubicacionesDe, estadoGeo, cronologiaDe, eventosDeEntidad, claveIncidenteDe, quienDecidio, esperaTexto, textoCausa, seEjecuto } from "./datos"
 import type { Decision, Detalle } from "./api"
 
 const D: Decision[] = [
@@ -616,5 +616,27 @@ describe("estadoGeo", () => {
     expect(estadoGeo([con(false), con(true, "dbip")] as unknown as Decision[])).toEqual({ sinBase: false, dbip: true })
     expect(estadoGeo([con(true, "csv"), con(false)] as unknown as Decision[])).toEqual({ sinBase: true, dbip: false })
     expect(estadoGeo([con(undefined)] as unknown as Decision[])).toEqual({ sinBase: false, dbip: false })   // trazas antiguas
+  })
+})
+
+describe("pivotes desde Informe (filtrarDecisiones + claseDeFamilia)", () => {
+  it("filtrarDecisiones busca también en veredicto, analista, fecha y técnica MITRE", () => {
+    const regs: Decision[] = [
+      { id_decision: "d1", timestamp: "2026-10-14T09:00:00Z", activo: "web-banking", clase: "vp_intento_acceso",
+        veredicto_humano: "aprobar", veredicto_por: "Blanyer.Vielma", tecnica_mitre: ["T1110.001"] },
+      { id_decision: "d2", timestamp: "2026-10-15T11:00:00Z", activo: "core-db", clase: "vp_reconocimiento",
+        veredicto_humano: "rechazar", veredicto_por: "ana", tecnica_mitre: ["T1046"] },
+    ]
+    expect(filtrarDecisiones(regs, { texto: "Blanyer.Vielma", clase: "" }).map((d) => d.id_decision)).toEqual(["d1"])
+    expect(filtrarDecisiones(regs, { texto: "rechazar", clase: "" }).map((d) => d.id_decision)).toEqual(["d2"])
+    expect(filtrarDecisiones(regs, { texto: "2026-10-14", clase: "" }).map((d) => d.id_decision)).toEqual(["d1"])
+    expect(filtrarDecisiones(regs, { texto: "T1110", clase: "" }).map((d) => d.id_decision)).toEqual(["d1"])
+  })
+
+  it("claseDeFamilia traduce las familias del catálogo a su clase de decisión", () => {
+    expect(claseDeFamilia("acceso_credenciales")).toBe("vp_intento_acceso")
+    expect(claseDeFamilia("explotacion_conocida")).toBe("amenaza_enrutada")
+    expect(claseDeFamilia("malware")).toBe("vp_malware")
+    expect(claseDeFamilia("desconocida")).toBeNull()
   })
 })

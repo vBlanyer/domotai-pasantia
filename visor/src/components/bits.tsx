@@ -131,19 +131,34 @@ export function RiesgoBadge({ r }: { r: { nivel: string; etiqueta: string; facto
 
 // KPI y tarjeta de sección del informe/resumen (compartidos por «Métricas e informe» y «Resumen
 // ejecutivo»). `break-inside-avoid` para que no se partan al imprimir a PDF.
-export function Kpi({ valor, etiqueta, aviso = false }: { valor: string; etiqueta: string; aviso?: boolean }) {
-  return (
-    <div className="rounded-xl border border-border bg-card px-5 py-4 text-center shadow-sm">
+export function Kpi({ valor, etiqueta, aviso = false, onClick, title }: {
+  valor: string; etiqueta: string; aviso?: boolean; onClick?: () => void; title?: string
+}) {
+  const contenido = (
+    <>
       <div className={`font-heading text-3xl font-semibold tabular-nums ${aviso ? "text-aviso" : ""}`}>{valor}</div>
       <div className="mt-1 text-sm text-muted-foreground">{etiqueta}</div>
-    </div>
+    </>
   )
+  const base = "rounded-xl border border-border bg-card px-5 py-4 text-center shadow-sm"
+  if (onClick) {
+    return (
+      <button type="button" onClick={onClick} title={title}
+        className={cn(base, "w-full cursor-pointer transition-colors hover:border-primary/50 hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring print:cursor-auto print:border-border print:bg-card")}>
+        {contenido}
+      </button>
+    )
+  }
+  return <div className={base}>{contenido}</div>
 }
 
-export function Tarjeta({ titulo, children }: { titulo: string; children: ReactNode }) {
+export function Tarjeta({ titulo, accion, children }: { titulo: string; accion?: ReactNode; children: ReactNode }) {
   return (
     <section className="min-w-0 break-inside-avoid rounded-xl border border-border bg-card p-5 shadow-sm">
-      <h2 className="mb-4 text-sm font-medium text-muted-foreground">{titulo}</h2>
+      <div className="mb-4 flex items-center justify-between gap-2">
+        <h2 className="text-sm font-medium text-muted-foreground">{titulo}</h2>
+        {accion && <div className="shrink-0 print:hidden">{accion}</div>}
+      </div>
       {children}
     </section>
   )

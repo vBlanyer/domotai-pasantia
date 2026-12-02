@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest"
-import { render, screen } from "@testing-library/react"
+import { describe, it, expect, vi } from "vitest"
+import { render, screen, fireEvent } from "@testing-library/react"
 import { MatrizAttack } from "./MatrizAttack"
 import { TECNICAS } from "@/attack"
 
@@ -74,5 +74,16 @@ describe("MatrizAttack", () => {
     expect(screen.getByText("Desarrollo de recursos")).toBeInTheDocument()
     expect(screen.getAllByText("fuera de alcance").length).toBeGreaterThan(0)
     expect(screen.getByText(/12 de 14/)).toBeInTheDocument()               // cobertura honesta
+  })
+
+  it("con onElegir, las celdas activas son botones que devuelven su ID de técnica y las inactivas no", () => {
+    const onElegir = vi.fn()
+    render(<MatrizAttack tecnicas={[{ tecnica: "T1110", n: 4 }]} onElegir={onElegir} />)
+    const activa = document.querySelector('[data-tecnica="T1110"]')!
+    expect(activa.tagName).toBe("BUTTON")
+    fireEvent.click(activa)
+    expect(onElegir).toHaveBeenCalledWith("T1110")
+    const inactiva = document.querySelector('[data-tecnica="T1548"]')!
+    expect(inactiva.tagName).toBe("DIV")
   })
 })
