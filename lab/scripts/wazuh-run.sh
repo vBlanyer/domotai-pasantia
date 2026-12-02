@@ -67,7 +67,12 @@ XML
       # que Wazuh detecte, además de la fuerza bruta, reconocimiento y servicio_expuesto.
       grep -q "id=\"100200\"" /var/ossec/etc/rules/local_rules.xml || cat /tmp/local_rules_banco.xml >> /var/ossec/etc/rules/local_rules.xml
       grep -q "sshd-banner-scan" /var/ossec/etc/decoders/local_decoder.xml || cat /tmp/local_decoder_banco.xml >> /var/ossec/etc/decoders/local_decoder.xml
+      # Desactivar vulnerability-detection: viene encendido de fabrica en la imagen oficial y
+      # descarga ~25 GB de bases CVE (queue/vd y queue/vd_updater) que el laboratorio no usa
+      # (no hay agentes Syscollector ni Indexer; el MDR escanea postura con Nmap).
+      sed -i "/<vulnerability-detection>/,/<\/vulnerability-detection>/s|<enabled>yes</enabled>|<enabled>no</enabled>|" /var/ossec/etc/ossec.conf
       /var/ossec/bin/wazuh-control restart >/dev/null 2>&1
+      rm -rf /var/ossec/queue/vd/* /var/ossec/queue/vd_updater/* 2>/dev/null || true
     '
     esperar_wazuh "$NAME"
     echo "Wazuh listo, recepcion de syslog activa. IP de gestion:"
