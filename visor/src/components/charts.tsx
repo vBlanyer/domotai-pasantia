@@ -65,16 +65,17 @@ export function Donut({ data, total, unidad, onElegir, tituloAccion }: {
   const oscuro = useTema().oscuro
   return (
     <div className="flex flex-col items-center gap-4 sm:flex-row sm:flex-wrap sm:justify-center">
-      <div className="relative aspect-square w-full max-w-[190px] min-w-[120px] shrink">
+      <div className="relative aspect-square w-full max-w-[190px] min-w-[120px] shrink [&_svg]:outline-none [&_svg_*]:outline-none [&_.recharts-wrapper]:outline-none">
         <ResponsiveContainer width="100%" height="100%">
-          <PieChart>
+          <PieChart accessibilityLayer={false}>
             <Pie data={data} dataKey="value" nameKey="name" innerRadius="66%" outerRadius="94%" paddingAngle={2} strokeWidth={0} isAnimationActive={false}
-              onClick={onElegir ? (entry) => {
-                const seg = entry as unknown as Segmento
+              rootTabIndex={-1}
+              onClick={onElegir ? (_entry, idx) => {
+                const seg = data[idx]
                 if (seg) onElegir(seg.clave ?? seg.name)
               } : undefined}
               className={onElegir ? "cursor-pointer" : undefined}>
-              {data.map((s, i) => <Cell key={i} fill={s.fill} className={onElegir ? "cursor-pointer" : undefined} />)}
+              {data.map((s, i) => <Cell key={i} fill={s.fill} className={onElegir ? "cursor-pointer outline-none" : "outline-none"} />)}
             </Pie>
             <Tooltip formatter={(v, n) => [String(v), String(n)]} {...tooltipEstilos(oscuro)} />
           </PieChart>
@@ -145,9 +146,9 @@ export function Tendencia({ data, onElegir }: { data: { dia: string; n: number }
   const oscuro = useTema().oscuro
   const { grid, texto, serie } = ejes(oscuro)
   return (
-    <div className={onElegir ? "cursor-pointer" : undefined} title={onElegir ? "Clic en un día para ver sus decisiones" : undefined}>
+    <div className={`[&_svg]:outline-none [&_svg_*]:outline-none [&_.recharts-wrapper]:outline-none ${onElegir ? "cursor-pointer" : ""}`} title={onElegir ? "Clic en un día para ver sus decisiones" : undefined}>
       <ResponsiveContainer width="100%" height={200}>
-        <AreaChart data={data} margin={{ left: -18, right: 10, top: 8, bottom: 0 }}
+        <AreaChart accessibilityLayer={false} data={data} margin={{ left: -18, right: 10, top: 8, bottom: 0 }}
           onClick={onElegir ? (st) => {
             const dia = st?.activeLabel
             if (dia) onElegir(String(dia))
