@@ -403,6 +403,12 @@ export function AltaEquipo({ d, equipo, pasoInicial, abrirPrompt, onCerrar, onCa
                   <label htmlFor="al-prompt" className="sr-only">Describe el equipo y qué se puede o no bloquear</label>
                   <textarea id="al-prompt" rows={3} maxLength={1500} value={textoPrompt}
                     onChange={(e) => setTextoPrompt(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault()
+                        if (!interpretando && textoPrompt.trim()) void interpretar()
+                      }
+                    }}
                     placeholder="Ej.: Solo bloquéame ataques que lleguen al puerto 80; a los demás puertos no bloquees nada, durante 30 minutos y nunca bloquees a 10.0.0.5."
                     className="w-full rounded-[7px] border border-border bg-card px-2.5 py-2 text-[12.5px] leading-snug outline-none focus:border-ring" />
                   <div className="flex flex-wrap items-center justify-between gap-2">

@@ -446,6 +446,12 @@ function AsistentePromptPerfil({ hayBorrador, onAplicar, onCerrar }: {
           rows={3}
           value={texto}
           onChange={(e) => setTexto(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault()
+              if (!cargando && texto.trim()) void interpretar()
+            }
+          }}
           placeholder="Ej.: Pon core-db y hsm con criticidad crítica en zona Core; web-banking depende de middleware."
           className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm outline-none focus:border-ring"
         />
