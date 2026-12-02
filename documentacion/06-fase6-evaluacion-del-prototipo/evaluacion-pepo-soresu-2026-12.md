@@ -1,7 +1,7 @@
 # Evaluación comparativa con servidor LLM privado (Pepo · `soresu-llm`)
 
 > **Fecha:** 01–02/12/2026 · **Rama:** `feat/conectividad-prompt-politica`
-> **Infraestructura medida:** servidor interno privado accesible por VPN (`https://10.8.0.8/v1`, modelo `soresu-llm`, `temperature=0`, `LLM_SLOTS=4`), consumido por el cliente nativo sin dependencias externas de [justificador_llm.py](../../prototipo/explicacion/justificador_llm.py), manteniendo el *embedder* local `bge-m3-q8.gguf` (`127.0.0.1:8082`).
+> **Infraestructura medida:** servidor interno privado accesible por VPN (`https://10.8.0.8/v1`), servido sobre **vLLM** (`system_fingerprint: vllm-0.1.dev18498+g7a33ba95f-6b16c63b`) tras un proxy compatible con la API de OpenAI (`nginx`). El endpoint publica los identificadores `soresu-llm` (alias utilizado en todas las pruebas; la API no expone el nombre de los pesos subyacentes) y `gemma4-26b`. Consumido a `temperature=0` y `LLM_SLOTS=4` por el cliente nativo sin dependencias externas de [justificador_llm.py](../../prototipo/explicacion/justificador_llm.py), manteniendo el *embedder* local `bge-m3-q8.gguf` (`127.0.0.1:8082`).
 > **Artefactos brutos:**
 > - Banco oficial del RAG (16 alertas, 35 fichas): [`evaluacion/resultados/rag-agentico-modelos/2026-12-01-pepo-soresu-llm.md`](../../evaluacion/resultados/rag-agentico-modelos/2026-12-01-pepo-soresu-llm.md)
 > - Campaña de escalación ReAct, reproducibilidad, prompt declarativo y concurrencia: [`evaluacion/resultados/rag-agentico-modelos/2026-12-02-pepo-soresu-campana.json`](../../evaluacion/resultados/rag-agentico-modelos/2026-12-02-pepo-soresu-campana.json)
@@ -88,3 +88,19 @@ Con 3 alertas de ataque y 1 prompt de Conectividad lanzados en paralelo:
 
 - **3 alertas simultáneas (`llm-7e:soresu-llm`)**: **`7,29 s` · `7,29 s` · `7,28 s`** (paralelismo efectivo en el servidor remoto, sin serialización en cola local `-np 1`).
 - **Prompt complejo bajo carga simultánea**: degradó limpiamente al intérprete determinista al superar la respuesta estructurada remota (`36,96 s`), sin bloquear ninguna alerta ni devolver error HTTP.
+
+---
+
+## 6. Comparativa directa: GPU local (RTX 5070 · 12 GB) frente a Pepo (`soresu-llm` · vLLM)
+
+| Dimensión | RTX 5070 local (12 GB · `Llama 3.1 8B Q4`) | Pepo (`soresu-llm` · vLLM privado VPN) |
+|---|---|---|
+| **Latencia por llamada** | **0,4 s** (~110 tokens/s, local sin red) | **2,8 s media** (máx. 12,2 s, con salto VPN) |
+| **Justificación en vivo + RAG** | **2,8 s** | **4,2–5,3 s** (7,3 s en paralelo con 3 alertas) |
+| **Agente ReAct de escalación** | **0 de 3** ciclos completos (cae al respaldo determinista) | **3 de 3 sin degradar** (6,3 s host · 13,0 s `fw-core` · 16,1 s `fw-edge`) |
+| **Recuperación RAG agéntica (`bge-m3`)** | **MRR 0,73** (banco 12 alertas / 32 fichas; fija 0,70) | **MRR 0,83 · Hit@1 0,69 · Top 3 1,00** (banco 16 alertas / 35 fichas; fija 0,68) |
+| **Anclaje de justificaciones** | **106/106** (18/18 con 0 contradicciones en `llm-4`) | **14/16** en prosa libre (`llm-6`, 2 a plantilla); **100 %** en estructurado (`llm-7e`) |
+| **Reproducibilidad (RNF-03, `temp=0`)** | **100 % bit a bit** (instancia dedicada + `cache_prompt: false`) | **100 % en política declarativa**; variable en prosa libre por *batching* compartido en vLLM |
+| **Privacidad (RNF-01)** | Total (local en el nodo) | Privada corporativa (dentro de VPN, sin SaaS externos) |
+| **Despliegue y concurrencia** | Requiere GPU local (12 GB limitan a ~8B; `-np 1`) | Sin GPU en el nodo MDR; concurrencia nativa (`LLM_SLOTS=4`); depende de la VPN |
+

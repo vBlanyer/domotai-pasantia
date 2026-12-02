@@ -648,8 +648,10 @@ pero nunca peor que la regla: cuando el modelo no producía una acción válida,
 escalada determinista y la amenaza quedaba contenida igual.
 
 Al final del trabajo se dispuso además de un servidor de inferencia privado de la empresa accesible
-por VPN (\textbf{Pepo}, sirviendo el modelo \texttt{soresu-llm} tras interfaz compatible OpenAI y
-con \texttt{temperature=0}), lo que permitió repetir exactamente los tres escenarios sobre
+por VPN (\textbf{Pepo}, ejecutado sobre \textbf{vLLM} tras un proxy compatible con la API de OpenAI;
+en \texttt{/v1/models} publica el alias \texttt{soresu-llm} ---empleado en todas las pruebas, sin
+exponer el nombre de los pesos subyacentes--- junto con \texttt{gemma4-26b}, con
+\texttt{temperature=0}), lo que permitió repetir exactamente los tres escenarios sobre
 infraestructura privada sin sacar datos a un tercero (RNF-01). \textbf{Pepo resolvió 3 de 3
 escenarios sin degradar al respaldo determinista}, con tiempos de 2,1 a 3,3\,s por paso del bucle:
 en el primer escenario (anfitrión alcanzable) contuvo en \texttt{web-banking} en 6,34\,s (3 pasos);
@@ -659,6 +661,16 @@ en 12,98\,s (5 pasos); y en el tercero (anfitrión y \texttt{fw-core} caídos) r
 completa \texttt{web-banking} $\to$ \texttt{fw-core} $\to$ \texttt{fw-edge} y contuvo en el borde en
 16,14\,s (6 pasos). Bajo carga concurrente de tres alertas simultáneas (\texttt{LLM\_SLOTS=4}), las
 tres justificaciones estructuradas con RAG terminaron en paralelo en 7,28--7,29\,s cada una.
+
+El contraste directo frente a la GPU local de escritorio (RTX~5070 de 12\,GB con Llama~3.1~8B~Q4)
+ilustra el intercambio entre latencia y capacidad: la GPU local es unas siete veces más rápida por
+llamada (0,4\,s frente a 2,8\,s de media por el salto VPN y el mayor tamaño del modelo en Pepo) y
+ofrece reproducibilidad bit a bit en prosa al correr dedicada con \texttt{cache\_prompt=false}, pero
+su límite de 12\,GB de VRAM acota el tamaño al rango de 8B, insuficiente para sostener el bucle
+ReAct (0 de 3); Pepo sacrifica esos dos segundos de red y la reproducibilidad en prosa por el
+\emph{batching} continuo de vLLM, pero elimina la necesidad de GPU en el servidor del MDR y entrega
+3 de 3 ciclos de escalación sin degradar, concurrencia nativa y el mejor resultado de recuperación
+agéntica de toda la evaluación.
 
 La conclusión es que \textbf{la limitación observada era del modelo, no del diseño}. Las barreras
 estructurales del agente ---el esquema que cierra el catálogo y los dispositivos de la cadena, la
