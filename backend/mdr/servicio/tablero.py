@@ -1315,8 +1315,10 @@ class _Manejador(BaseHTTPRequestHandler):
             if ruta == "/api/conectividad/paquete":   # paquete de alta de un equipo (solo la clave PÚBLICA)
                 from mdr.servicio import conectividad_web
                 q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                op_bd = self._operador_bd()
                 ops = getattr(s, "operadores", None)
-                quien = operador_de(ops, self.headers.get("Authorization")) if isinstance(ops, dict) and ops else None
+                quien = (op_bd["nombre"] if op_bd is not None else
+                         (operador_de(ops, self.headers.get("Authorization")) if isinstance(ops, dict) and ops else None))
                 codigo, resp = conectividad_web.paquete(s, (q.get("equipo") or [""])[0], (q.get("formato") or ["script"])[0], quien)
                 return self._responder(resp, codigo)
             if ruta == "/api/salud":

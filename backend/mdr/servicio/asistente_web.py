@@ -125,6 +125,8 @@ def _borrador(srv):
 
 
 def _puede(srv, operador):
+    if getattr(srv, "puente_db", None) is not None:
+        return bool(operador)
     return bool(operador) and (bool(getattr(srv, "operadores", None)) or os.environ.get("TRIAJE_ASISTENTE_ABIERTO") == "1")
 
 
