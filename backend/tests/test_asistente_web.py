@@ -328,6 +328,30 @@ class TestRevision23_11(_Base):
         _, est = self._req(srv, "GET", "/api/asistente")
         self.assertFalse(est["escaneando"])
 
+    def test_escanear_con_fusionar_conserva_equipos_anteriores(self):
+        srv = self._escaneado()
+        _, est1 = self._req(srv, "GET", "/api/asistente")
+        ips_antes = set(est1["borrador"]["equipos"].keys())
+        vivos2 = "<nmaprun><host><status state='up'/><address addr='10.30.0.10' addrtype='ipv4'/></host></nmaprun>"
+        det2 = ("<nmaprun><host><status state='up'/><address addr='10.30.0.10' addrtype='ipv4'/>"
+                "<ports><port protocol='tcp' portid='443'><state state='open'/><service name='https'/></port></ports></host></nmaprun>")
+        sal2 = "<nmaprun><host><status state='up'/><address addr='198.51.100.10' addrtype='ipv4'/></host></nmaprun>"
+        def correr2(args):
+            if args[0] == "ssh-keyscan":
+                return 0, ""
+            if "198.51.100.10" in args:
+                return 0, sal2
+            return (0, vivos2) if "-sn" in args else (0, det2)
+        srv.asistente_correr = correr2
+        st, _ = self._req(srv, "POST", "/api/asistente/escanear",
+                          {**PETICION, "rangos": ["10.30.0.0/24"], "fusionar": True})
+        self.assertEqual(st, 202)
+        est2 = self._esperar(srv)
+        ips_despues = set(est2["borrador"]["equipos"].keys())
+        self.assertIn("10.30.0.10", ips_despues)
+        self.assertTrue(ips_antes <= ips_despues)
+        self.assertIn("10.30.0.0/24", est2["descubrimiento"]["rangos"])
+
 
 class TestRutasEnElResumen(_Base):
     def test_el_resumen_dice_donde_instalar(self):
@@ -336,3 +360,17 @@ class TestRutasEnElResumen(_Base):
                                  "politica": "run/banco-nuevo/politica.yml"}
         _, est = self._req(srv, "GET", "/api/asistente")
         self.assertEqual(est["instalacion"]["perfil"], "run/banco-nuevo/perfil.yml")
+        self.assertEqual(est["max_rangos"], 16)
+
+    def test_sugerencias_rangos_devuelve_rutas_y_externo(self):
+        def correr(args):
+            if args[:3] == ["ip", "-4", "addr"]:
+                return 0, "2: eth1: <UP>\n    inet 10.99.0.10/24 scope global eth1\n"
+            if args[:3] == ["ip", "-4", "route"]:
+                return 0, "10.99.0.0/24 dev eth1 proto kernel src 10.99.0.10\n198.51.100.0/24 via 10.99.0.1 dev eth1\n"
+            return 1, ""
+        srv = self._srv(correr=correr)
+        st, r = self._req(srv, "GET", "/api/asistente/sugerencias-rangos")
+        self.assertEqual(st, 200)
+        self.assertIn("10.99.0.0/24", {x["rango"] for x in r["sugeridos"]})
+        self.assertEqual(r["externo_sugerido"], "198.51.100.1")

@@ -147,16 +147,31 @@ def resumen(srv, registros):
     _adoptar_importado(srv)
     base = _base(srv)
     try:
-        desc, borrador, aviso = _leer_desc(srv), _borrador(srv), None
+        d, borrador, aviso = _leer_desc(srv), _borrador(srv), None
     except IlegibleError as e:
-        desc, borrador, aviso = None, None, str(e)
-    return {**srv.asistente_estado, "descubrimiento": desc, "borrador": borrador, "aviso_lectura": aviso,
+        d, borrador, aviso = None, None, str(e)
+    return {**srv.asistente_estado, "descubrimiento": d, "borrador": borrador, "aviso_lectura": aviso,
             "instalacion": getattr(srv, "rutas_instalacion", None),
             "nombres_siem": ar.nombres_del_siem(registros, base),
+            "max_rangos": desc.MAX_RANGOS,
             "por_defecto": {"gestion": base.get("ip_gestion"), "rangos": list(base.get("redes_internas") or [])}}
 
 
-def _escanear(srv, peticion, operador):
+def sugerencias_rangos(srv, registros=()):
+    """GET /api/asistente/sugerencias-rangos: propone subredes desde rutas del MDR, SIEM y perfil."""
+    try:
+        ultimo = _leer_desc(srv)
+    except IlegibleError:
+        ultimo = None
+    return 200, desc.sugerir_rangos(
+        getattr(srv, "asistente_correr", None),
+        registros=registros,
+        perfil_base=_base(srv),
+        ultimo_desc=ultimo,
+    )
+
+
+def _escanear(srv, peticion, operador, fusionar=False):
     error = None
     try:
         gestion = _base(srv).get("ip_gestion")
@@ -165,12 +180,19 @@ def _escanear(srv, peticion, operador):
         # dos ficheros se escriben juntos bajo el lock: un guardado del borrador no se cuela entre ellos.
         with srv._asistente_lock:
             try:
+                prev_desc = _leer_desc(srv) if fusionar else None
+            except IlegibleError:
+                prev_desc = None
+            if fusionar and prev_desc is not None:
+                r = desc.fusionar_descubrimientos(prev_desc, r)
+            try:
                 previo = _borrador(srv)
             except IlegibleError:
                 previo = None
             _guardar(srv.ruta_asistente_desc, r)
             _guardar(srv.ruta_asistente_borrador, ar.conservar_trabajo(previo, ar.borrador_inicial(r)))
-        _auditar(srv, operador, "escaneo_fin", {"equipos": len(r["equipos"]), "traceroute": r["traceroute"]})
+        _auditar(srv, operador, "escaneo_fin",
+                 {"equipos": len(r["equipos"]), "traceroute": r["traceroute"], "fusionado": bool(fusionar)})
     except Exception as e:                        # el hilo nunca muere en silencio: el error se muestra
         error = str(e)[:500]
         try:
@@ -203,14 +225,17 @@ def post(srv, ruta, cuerpo, operador):
             if srv.asistente_estado["escaneando"]:
                 return 409, {"error": "ya hay un escaneo en marcha"}
             srv.asistente_estado = {"escaneando": True, "error": None}
+        fusionar = cuerpo.get("fusionar") is True
         try:
-            _auditar(srv, operador, "escaneo", {k: peticion[k] for k in ("rangos", "externo", "ritmo", "puertos")})
+            _auditar(srv, operador, "escaneo",
+                     {**{k: peticion[k] for k in ("rangos", "externo", "ritmo", "puertos")},
+                      **({"fusionar": True} if fusionar else {})})
         except Exception as e:
             # Sin rastro en la traza firmada no se escanea (fail-closed), y no se queda «en marcha» para siempre.
             with srv._asistente_lock:
                 srv.asistente_estado = {"escaneando": False, "error": None}
             return 500, {"error": f"no se pudo anotar el escaneo en la traza ({type(e).__name__}); no se escanea"}
-        threading.Thread(target=_escanear, args=(srv, peticion, operador), daemon=True).start()
+        threading.Thread(target=_escanear, args=(srv, peticion, operador, fusionar), daemon=True).start()
         return 202, {"escaneando": True}
     if ruta == "/api/asistente/borrador":
         with srv._asistente_lock:

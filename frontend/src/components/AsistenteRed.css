@@ -72,4 +72,15 @@
   overflow: auto; max-height: 560px; white-space: pre; }
 .asr-regla { margin: 0; background: color-mix(in srgb, var(--primary) 8%, var(--card)); border: 1px solid color-mix(in srgb, var(--primary) 35%, transparent);
   border-radius: var(--radius); padding: 12px 16px; font-size: 13px; line-height: 1.5; }
+.asr-sug { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 8px;
+  border: 1px dashed var(--border); background: color-mix(in srgb, var(--muted) 45%, var(--card)); }
+.asr-sug-chip { font-family: ui-monospace, monospace; font-size: 12px; border: 1px solid var(--border); background: var(--card);
+  color: var(--foreground); border-radius: 8px; padding: 4px 10px; display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.asr-sug-chip:hover { border-color: var(--primary); }
+.asr-sug-chip.en-lista { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, var(--card)); }
+.asr-sug-etq { font-family: inherit; font-size: 11px; color: var(--muted-foreground); }
+.asr-bloque { width: 100%; min-height: 76px; resize: vertical; font-family: ui-monospace, "JetBrains Mono", monospace; font-size: 12px; }
+.asr-pill { border: 1px solid var(--border); background: var(--muted); color: var(--foreground); border-radius: 999px;
+  padding: 2px 9px; font-family: ui-monospace, monospace; font-size: 11.5px; cursor: pointer; }
+.asr-pill:hover { border-color: var(--primary); }
 .asr-oculto { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

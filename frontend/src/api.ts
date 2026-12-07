@@ -472,10 +472,22 @@ export const AsistenteEstadoSchema = z.object({
   aviso_lectura: z.string().nullable().optional(),       // un fichero del asistente que no se puede leer, y por qué
   // de dónde lee ESTE MDR su perfil, postura y política (para «Siguientes pasos»)
   instalacion: z.object({ perfil: z.string(), postura: z.string(), politica: z.string() }).nullable().optional(),
+  max_rangos: z.number().optional(),
   por_defecto: z.object({ gestion: z.string().nullable(), rangos: z.array(z.string()) }),
 }).transform(({ error, ...resto }) => ({ ...resto, error_escaneo: error }))
 export type AsistenteEstado = z.output<typeof AsistenteEstadoSchema>
 export const getAsistente = () => pedir("/api/asistente", AsistenteEstadoSchema)
+const SugerenciaRangoSchema = z.object({
+  rango: z.string(), origen: z.string(), origenes: z.array(z.string()).optional(),
+  etiqueta: z.string(), hosts: z.number().optional(), recomendado: z.boolean(),
+})
+export const SugerenciasRangosSchema = z.object({
+  sugeridos: z.array(SugerenciaRangoSchema),
+  externo_sugerido: z.string().nullable().optional(),
+  notas: z.array(z.string()).optional(),
+})
+export type SugerenciasRangos = z.infer<typeof SugerenciasRangosSchema>
+export const getSugerenciasRangos = () => pedir("/api/asistente/sugerencias-rangos", SugerenciasRangosSchema)
 export const PropuestaRedSchema = z.object({
   perfil_yaml: z.string(), postura_json: z.string(), politica_yaml: z.string(),
   validacion: z.object({ errores: z.array(z.string()), avisos: z.array(z.string()) }), red: RedSchema,
@@ -484,6 +496,7 @@ export type PropuestaRed = z.infer<typeof PropuestaRedSchema>
 export const getPropuestaRed = () => pedir("/api/asistente/propuesta", PropuestaRedSchema)
 export type PeticionEscaneo = {
   rangos: string[]; externo: string; ritmo: "suave" | "normal"; puertos: "comunes" | number[]; autorizado: boolean
+  fusionar?: boolean
 }
 async function postAsistente(ruta: string, cuerpo: Record<string, unknown>): Promise<unknown> {
   const r = await fetch(BASE + ruta, {

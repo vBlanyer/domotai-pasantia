@@ -81,7 +81,7 @@ class TestArgumentos(unittest.TestCase):
 
     def test_entradas_hostiles_no_llegan_a_nmap(self):
         malas = [{"rangos": ["10.0.0.0/24 --script=x"]}, {"rangos": ["0.0.0.0/0"]}, {"rangos": ["8.8.8.0/24"]},
-                 {"rangos": ["10.0.0.0/16"]}, {"rangos": [f"10.0.{i}.0/24" for i in range(9)]}, {"rangos": []},
+                 {"rangos": ["10.0.0.0/16"]}, {"rangos": [f"10.0.{i}.0/24" for i in range(d.MAX_RANGOS + 1)]}, {"rangos": []},
                  {"rangos": "10.0.0.0/24"}, {"externo": "10.0.0.0/24"}, {"externo": "-oX"}, {"ritmo": "loco"},
                  {"puertos": "22;rm"}, {"puertos": [0]}, {"puertos": ["22"]}, {"puertos": list(range(1, 102))}]
         for cambio in malas:
@@ -347,3 +347,56 @@ class TestHuellaDeLosSaltosFueraDeRango(unittest.TestCase):
         self.assertNotIn("10.100.0.10", escaneadas)                   # el propio MDR no
         self.assertEqual(set(r["huellas_saltos"]), {"10.100.0.1", "10.0.0.254"})
         self.assertNotIn("10.100.0.1", {e["ip"] for e in r["equipos"]})   # siguen sin ser equipos escaneados
+
+
+class TestSugerenciasYFusion(unittest.TestCase):
+    def test_extraer_rangos_de_rutas_distingue_gestion_otra_red_y_superred(self):
+        addr = (
+            "1: lo: <LOOPBACK,UP>\n    inet 127.0.0.1/8 scope host lo\n"
+            "2: eth0@if70: <BROADCAST,UP>\n    inet 172.20.20.7/24 scope global eth0\n"
+            "85: eth1@if84: <BROADCAST,UP>\n    inet 10.100.0.10/24 scope global eth1\n"
+        )
+        route = (
+            "default via 172.20.20.1 dev eth0\n"
+            "10.0.0.0/8 via 10.100.0.1 dev eth1\n"
+            "10.100.0.0/24 dev eth1 proto kernel scope link src 10.100.0.10\n"
+            "172.20.20.0/24 dev eth0 proto kernel scope link src 172.20.20.7\n"
+            "198.51.100.0/24 via 10.100.0.1 dev eth1\n"
+        )
+        res = d.extraer_rangos_de_rutas(addr, route, ip_gestion="10.100.0.10")
+        por_r = {x["rango"]: x for x in res["sugeridos"]}
+        self.assertIn("10.100.0.0/24", por_r)
+        self.assertTrue(por_r["10.100.0.0/24"]["recomendado"])
+        self.assertIn("172.20.20.0/24", por_r)
+        self.assertFalse(por_r["172.20.20.0/24"]["recomendado"])
+        self.assertEqual(res["externo_sugerido"], "198.51.100.1")
+        self.assertTrue(any("10.0.0.0/8" in n for n in res["notas"]))
+
+    def test_rangos_desde_registros_agrupa_ips_del_siem_y_perfil(self):
+        regs = [
+            {"ip_origen": "198.51.100.10", "alerta": {"agent": {"ip": "10.10.0.10"}, "data": {"srcip": "10.20.0.5"}}},
+            {"ip_destino": "10.10.0.15"},
+        ]
+        perfil = {"redes_internas": ["10.100.0.0/24"], "activos": {"db": {"ip": "10.50.0.10"}}}
+        res = d.rangos_desde_registros(regs, perfil)
+        rangos = {x["rango"] for x in res}
+        self.assertEqual(rangos, {"10.10.0.0/24", "10.20.0.0/24", "10.50.0.0/24", "10.100.0.0/24"})
+        siem_10 = next(x for x in res if x["rango"] == "10.10.0.0/24" and x["origen"] == "siem")
+        self.assertEqual(siem_10["hosts"], 2)
+
+    def test_fusionar_descubrimientos_conserva_equipos_previos_y_actualiza_nuevos(self):
+        prev = {
+            "version": 1, "fecha": "t1", "operador": "ana", "gestion": "10.100.0.10", "origen": "consola",
+            "autorizado": True, "rangos": ["10.10.0.0/24"], "externo": "198.51.100.10", "ritmo": "suave",
+            "puertos": "comunes", "equipos": [{"ip": "10.10.0.10", "puertos": [{"puerto": 80}]}],
+            "salida": ["10.100.0.1"], "huellas_saltos": {"10.100.0.1": "SHA256:a"}, "traceroute": True,
+        }
+        nuevo = {
+            **prev, "fecha": "t2", "rangos": ["10.20.0.0/24"],
+            "equipos": [{"ip": "10.20.0.10", "puertos": [{"puerto": 443}]}],
+            "huellas_saltos": {"10.0.0.254": "SHA256:b"},
+        }
+        f = d.fusionar_descubrimientos(prev, nuevo)
+        self.assertEqual(f["rangos"], ["10.10.0.0/24", "10.20.0.0/24"])
+        self.assertEqual([e["ip"] for e in f["equipos"]], ["10.10.0.10", "10.20.0.10"])
+        self.assertEqual(set(f["huellas_saltos"]), {"10.100.0.1", "10.0.0.254"})

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
-  useSondeo, getAsistente, escanearRed, guardarBorrador, getPropuestaRed,
+  useSondeo, getAsistente, getSugerenciasRangos, escanearRed, guardarBorrador, getPropuestaRed,
   interpretarPromptPerfil, guardarBorradorDesdePerfil,
   type AsistenteEstado, type BorradorRed, type EquipoBorrador, type PropuestaRed, type FalloCon, type Fallo,
-  type CampoRechazado, type PropuestaPromptPerfil,
+  type CampoRechazado, type PropuestaPromptPerfil, type SugerenciasRangos,
 } from "@/api"
 import { MapaRed } from "@/components/MapaRed"
 import "./AsistenteRed.css"
@@ -54,16 +54,70 @@ function porIp(a: string, b: string) {
   return n(a).localeCompare(n(b))
 }
 
+function esPrivadaCliente(o: [number, number, number, number]): boolean {
+  const [a, b] = o
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127)
+}
+
+function normalizarCidr(ipStr: string, prefijo: number): string | null {
+  const partes = ipStr.split(".").map(Number)
+  if (partes.length !== 4 || partes.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null
+  if (!Number.isInteger(prefijo) || prefijo < 0 || prefijo > 32) return null
+  const num = (((partes[0] << 24) >>> 0) | (partes[1] << 16) | (partes[2] << 8) | partes[3]) >>> 0
+  const mask = prefijo === 0 ? 0 : (0xffffffff << (32 - prefijo)) >>> 0
+  const red = (num & mask) >>> 0
+  const oct: [number, number, number, number] = [(red >>> 24) & 255, (red >>> 16) & 255, (red >>> 8) & 255, red & 255]
+  if (!esPrivadaCliente(oct)) return null
+  return `${oct.join(".")}/${prefijo}`
+}
+
+/** Extrae rangos IPv4 privados de texto libre, listas, salidas de `ip route` o notación con llaves
+ *  como `10.{10,20,30}.0.0/24`. Las IPs privadas sueltas sin máscara se agrupan a `/24`. */
+export function extraerRangosTexto(texto: string): { validos: string[]; descartados: string[] } {
+  // Expandir llaves tipo 10.{10,20,30}.0.0/24
+  const expandido = texto.replace(/(\d{1,3}(?:\.\d{1,3})*\.)\{([\d,\s]+)\}(\.[\d./]+)/g, (_, pre, lista, post) =>
+    String(lista).split(",").map((x) => x.trim()).filter(Boolean).map((x) => `${pre}${x}${post}`).join(" "),
+  )
+  const validos: string[] = []
+  const descartados: string[] = []
+  const ya = new Set<string>()
+  const añadir = (cidr: string) => {
+    if (!ya.has(cidr)) { ya.add(cidr); validos.push(cidr) }
+  }
+  // 1) CIDRs explícitos (x.x.x.x/n)
+  const sinCidr = expandido.replace(/\b(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})\b/g, (m, ip, pStr) => {
+    const pref = Number(pStr)
+    const norm = normalizarCidr(ip, pref)
+    if (!norm) { descartados.push(`${m} (no privada)`); return " " }
+    if (pref < 22) { descartados.push(`${norm} (más amplia que /22)`); return " " }
+    if (pref > 30) { descartados.push(`${norm} (máscara /${pref})`); return " " }
+    añadir(norm)
+    return " "
+  })
+  // 2) IPs privadas sueltas (sin máscara) -> agrupar a /24
+  for (const m of sinCidr.matchAll(/\b(\d{1,3}(?:\.\d{1,3}){3})\b/g)) {
+    const norm = normalizarCidr(m[1], 24)
+    if (norm) añadir(norm)
+  }
+  return { validos, descartados }
+}
+
 function Escanear({ est }: { est: AsistenteEstado }) {
   const [rangos, setRangos] = useState<string[] | null>(null)
   const [nuevo, setNuevo] = useState("")
-  const [externo, setExterno] = useState("")
+  const [pegarAbierto, setPegarAbierto] = useState(false)
+  const [textoPegado, setTextoPegado] = useState("")
+  const [notaExtraccion, setNotaExtraccion] = useState<string | null>(null)
+  const [sugerencias, setSugerencias] = useState<SugerenciasRangos | null>(null)
+  const [detectando, setDetectando] = useState(false)
+  const [externo, setExterno] = useState(() => est.descubrimiento?.externo ?? "")
   const [ritmo, setRitmo] = useState<"suave" | "normal">("suave")
   const [lista, setLista] = useState<string | null>(null)
   const [autorizado, setAutorizado] = useState(false)
+  const [fusionar, setFusionar] = useState(false)
   const [fallo, setFallo] = useState<string | null>(null)
   const actuales = rangos ?? est.por_defecto.rangos
-  const MAX_RANGOS = 8
+  const MAX_RANGOS = est.max_rangos ?? 16
   const excesoRangos = actuales.length > MAX_RANGOS
   const rangoAmplio = actuales.find((r) => {
     const m = /\/(\d+)$/.exec(r.trim())
@@ -76,12 +130,67 @@ function Escanear({ est }: { est: AsistenteEstado }) {
   const errorPuertos = lista === null ? null : malPuerto !== undefined ? `«${malPuerto}» no es un puerto: números del 1 al 65535 separados por comas, sin intervalos`
     : fichas.length === 0 ? "escribe al menos un puerto" : fichas.length > 100 ? "como mucho 100 puertos" : null
   const listo = autorizado && actuales.length > 0 && !excesoRangos && !rangoAmplio && externo.trim() !== "" && !est.escaneando && !errorPuertos
+  const equiposPrevios = est.borrador ? Object.keys(est.borrador.equipos).length : 0
+
+  const incorporarTexto = (crudo: string, limpiarInput: () => void) => {
+    const t = crudo.trim()
+    if (!t) return
+    const { validos, descartados } = extraerRangosTexto(t)
+    if (validos.length > 0) {
+      const nuevos = validos.filter((r) => !actuales.includes(r))
+      const caben = nuevos.slice(0, Math.max(0, MAX_RANGOS - actuales.length))
+      if (caben.length) setRangos([...actuales, ...caben])
+      const omitidosCupo = nuevos.length - caben.length
+      const partes: string[] = []
+      if (caben.length) partes.push(`+${caben.length} rango${caben.length === 1 ? "" : "s"} añadido${caben.length === 1 ? "" : "s"}`)
+      else partes.push("esos rangos ya estaban en la lista")
+      if (omitidosCupo > 0) partes.push(`${omitidosCupo} fuera del límite de ${MAX_RANGOS}`)
+      if (descartados.length) partes.push(`descartados: ${descartados.slice(0, 3).join(", ")}`)
+      setNotaExtraccion(partes.join(" · "))
+      limpiarInput()
+      return
+    }
+    // Entrada simple literal (por compatibilidad si escribió un CIDR no estándar o para que el aviso local lo marque)
+    if (!actuales.includes(t) && !/\s/.test(t)) {
+      setRangos([...actuales, t])
+      setNotaExtraccion(descartados.length ? `Aviso: ${descartados[0]}` : null)
+      limpiarInput()
+    } else if (descartados.length) {
+      setNotaExtraccion(`No se añadió ninguno: ${descartados.slice(0, 3).join(", ")}`)
+    } else {
+      setNotaExtraccion("No se encontraron rangos IPv4 privados válidos (ej. 10.30.0.0/24).")
+    }
+  }
+
+  const detectar = async () => {
+    setDetectando(true); setFallo(null); setNotaExtraccion(null)
+    try {
+      const res = await getSugerenciasRangos()
+      if ("error" in res) {
+        setFallo(res.error)
+        return
+      }
+      setSugerencias(res)
+      if (!externo.trim() && res.externo_sugerido) setExterno(res.externo_sugerido)
+    } catch (e) {
+      setFallo((e as Error).message)
+    } finally {
+      setDetectando(false)
+    }
+  }
+
+  const recomendadasPendientes = (sugerencias?.sugeridos ?? [])
+    .filter((s) => s.recomendado && !actuales.includes(s.rango))
+    .map((s) => s.rango)
 
   const escanear = async () => {
     setFallo(null)
     const puertos = lista === null ? "comunes" : fichas.map(Number)
     try {
-      await escanearRed({ rangos: actuales, externo: externo.trim(), ritmo, puertos, autorizado })
+      await escanearRed({
+        rangos: actuales, externo: externo.trim(), ritmo, puertos, autorizado,
+        ...(fusionar ? { fusionar: true } : {}),
+      })
     } catch (e) {
       setFallo((e as Error).message)
     }
@@ -91,12 +200,97 @@ function Escanear({ est }: { est: AsistenteEstado }) {
       <section className="asr-tarjeta" aria-labelledby="asr-que">
         <h2 id="asr-que">Qué escanear</h2>
         <div className="asr-campo">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="asr-etq">Rangos de la red del cliente</span>
-            <span className={`asr-mono text-xs ${excesoRangos ? "font-semibold text-critico" : "text-muted-foreground"}`}>
-              {actuales.length} / {MAX_RANGOS} rangos
-            </span>
+            <div className="flex items-center gap-2">
+              <button type="button" className="asr-sec" disabled={detectando} onClick={detectar}>
+                {detectando ? "Detectando…" : "Detectar subredes"}
+              </button>
+              <button type="button" className="asr-sec" onClick={() => setPegarAbierto((v) => !v)}>
+                {pegarAbierto ? "Cerrar pegado" : "Pegar lista / texto"}
+              </button>
+              {actuales.length > 0 && (
+                <button type="button" className="asr-sec" onClick={() => { setRangos([]); setNotaExtraccion(null) }}>
+                  Limpiar
+                </button>
+              )}
+              <span className={`asr-mono text-xs ${excesoRangos ? "font-semibold text-critico" : "text-muted-foreground"}`}>
+                {actuales.length} / {MAX_RANGOS} rangos
+              </span>
+            </div>
           </div>
+          {sugerencias && (
+            <div className="asr-sug" role="region" aria-label="Subredes detectadas">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium">
+                  Subredes detectadas ({sugerencias.sugeridos.length}) — pulsa para añadir o quitar:
+                </span>
+                {recomendadasPendientes.length > 0 && (
+                  <button
+                    type="button"
+                    className="asr-sec"
+                    onClick={() => {
+                      const caben = recomendadasPendientes.slice(0, Math.max(0, MAX_RANGOS - actuales.length))
+                      if (caben.length) setRangos([...actuales, ...caben])
+                    }}
+                  >
+                    + Añadir recomendadas ({recomendadasPendientes.length})
+                  </button>
+                )}
+              </div>
+              {sugerencias.sugeridos.length > 0 ? (
+                <div className="asr-chips">
+                  {sugerencias.sugeridos.map((s) => {
+                    const yaEsta = actuales.includes(s.rango)
+                    return (
+                      <button
+                        key={s.rango}
+                        type="button"
+                        className={`asr-sug-chip${yaEsta ? " en-lista" : ""}`}
+                        onClick={() => {
+                          if (yaEsta) setRangos(actuales.filter((x) => x !== s.rango))
+                          else if (actuales.length < MAX_RANGOS) setRangos([...actuales, s.rango])
+                        }}
+                      >
+                        <span>{yaEsta ? "✓ " : "+ "}{s.rango}</span>
+                        <span className="asr-sug-etq">{s.etiqueta}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              ) : (
+                <p className="asr-ayuda">No se detectaron subredes privadas /22–/24 todavía en rutas ni alertas.</p>
+              )}
+              {(sugerencias.notas ?? []).map((n) => (
+                <p key={n} className="asr-ayuda">{n}</p>
+              ))}
+            </div>
+          )}
+          {pegarAbierto && (
+            <div className="asr-sug">
+              <label className="asr-etq" htmlFor="asr-pegar-bloque">
+                Pega rangos, una tabla de VLANs, la salida de <code>ip route</code> o notación <code>10.&#123;10,20,30&#125;.0.0/24</code>
+              </label>
+              <textarea
+                id="asr-pegar-bloque"
+                className="asr-input asr-bloque"
+                placeholder={"10.10.0.0/24, 10.20.0.0/24\n10.{30,40,50,60}.0.0/24"}
+                value={textoPegado}
+                onChange={(e) => setTextoPegado(e.target.value)}
+              />
+              <div className="asr-fila">
+                <button
+                  type="button"
+                  className="asr-primario"
+                  disabled={!textoPegado.trim()}
+                  onClick={() => incorporarTexto(textoPegado, () => { setTextoPegado(""); setPegarAbierto(false) })}
+                >
+                  Extraer y añadir rangos
+                </button>
+                <span className="asr-ayuda">Extrae automáticamente los CIDR privados (/22–/24) y convierte IPs sueltas a /24.</span>
+              </div>
+            </div>
+          )}
           <div className="asr-chips">
             {actuales.map((r) => (
               <span key={r} className="asr-chip">{r}
@@ -106,11 +300,30 @@ function Escanear({ est }: { est: AsistenteEstado }) {
           </div>
           <div className="asr-fila">
             <label className="asr-oculto" htmlFor="asr-nuevo">Añadir rango</label>
-            <input id="asr-nuevo" className="asr-input asr-mono" placeholder="10.30.0.0/24" value={nuevo} onChange={(e) => setNuevo(e.target.value)} />
-            <button type="button" className="asr-sec" disabled={!nuevo.trim() || actuales.length >= MAX_RANGOS}
-              onClick={() => { if (!actuales.includes(nuevo.trim())) setRangos([...actuales, nuevo.trim()]); setNuevo("") }}>+ Añadir rango</button>
+            <input
+              id="asr-nuevo"
+              className="asr-input asr-mono flex-1 min-w-[220px]"
+              placeholder="10.30.0.0/24 o varios: 10.{10,20,30}.0.0/24 (Enter)"
+              value={nuevo}
+              onChange={(e) => setNuevo(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault()
+                  incorporarTexto(nuevo, () => setNuevo(""))
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="asr-sec"
+              disabled={!nuevo.trim() || actuales.length >= MAX_RANGOS}
+              onClick={() => incorporarTexto(nuevo, () => setNuevo(""))}
+            >
+              + Añadir rango
+            </button>
           </div>
-          <p className="asr-ayuda">Pasan a ser las <b>redes internas</b> del perfil. Solo redes privadas, de /22 como mucho y hasta {MAX_RANGOS} rangos por escaneo.</p>
+          {notaExtraccion && <p className="asr-ayuda">{notaExtraccion}</p>}
+          <p className="asr-ayuda">Pasan a ser las <b>redes internas</b> del perfil. Acepta varios separados por comas o espacios, <code>10.&#123;10,20&#125;.0.0/24</code> o texto pegado. Solo redes privadas, de /22 como mucho y hasta {MAX_RANGOS} rangos por escaneo.</p>
           {excesoRangos && (
             <p className="asr-error" role="alert">
               Máximo {MAX_RANGOS} rangos por escaneo: quita {actuales.length - MAX_RANGOS} rango{actuales.length - MAX_RANGOS === 1 ? "" : "s"} antes de escanear.
@@ -129,7 +342,17 @@ function Escanear({ est }: { est: AsistenteEstado }) {
         </div>
         <div className="asr-campo">
           <label className="asr-etq" htmlFor="asr-externo">Dirección de fuera para trazar la salida</label>
-          <input id="asr-externo" className="asr-input asr-mono" placeholder="198.51.100.10" value={externo} onChange={(e) => setExterno(e.target.value)} />
+          <div className="asr-fila">
+            <input id="asr-externo" className="asr-input asr-mono flex-1 min-w-[160px]" placeholder="198.51.100.10" value={externo} onChange={(e) => setExterno(e.target.value)} />
+            {sugerencias?.externo_sugerido && externo !== sugerencias.externo_sugerido && (
+              <button type="button" className="asr-pill" onClick={() => setExterno(sugerencias.externo_sugerido!)}>
+                {sugerencias.externo_sugerido}
+              </button>
+            )}
+            {externo !== "1.1.1.1" && (
+              <button type="button" className="asr-pill" onClick={() => setExterno("1.1.1.1")}>1.1.1.1</button>
+            )}
+          </div>
           <p className="asr-ayuda">El traceroute hacia ella muestra por qué cortafuegos se sale a internet.</p>
         </div>
         <fieldset className="asr-campo">
@@ -174,8 +397,16 @@ function Escanear({ est }: { est: AsistenteEstado }) {
             <li><b>Por dónde se llega:</b> un traceroute a cada equipo y hacia fuera.</li>
             <li><b>Quién es quién:</b> la huella SSH de cada equipo, para reconocer las interfaces de un mismo cortafuegos.</li>
           </ol>
+          {equiposPrevios > 0 && (
+            <label className="asr-check">
+              <input type="checkbox" checked={fusionar} onChange={(e) => setFusionar(e.target.checked)} />
+              Añadir al escaneo actual (conserva los {equiposPrevios} equipos ya descubiertos)
+            </label>
+          )}
           <div className="asr-fila">
-            <button type="button" className="asr-primario" disabled={!listo} onClick={escanear}>Escanear</button>
+            <button type="button" className="asr-primario" disabled={!listo} onClick={escanear}>
+              {fusionar ? "Escanear y añadir" : "Escanear"}
+            </button>
             <span className="asr-ayuda">Tarda unos minutos a ritmo suave.</span>
           </div>
           {est.escaneando && <p className="asr-estado" role="status">Escaneando… la página se actualiza sola al terminar.</p>}

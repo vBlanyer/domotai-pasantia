@@ -24,7 +24,7 @@ import xml.etree.ElementTree as ET
 
 from mdr.accion import conector
 
-MAX_RANGOS = 8
+MAX_RANGOS = 16
 PREFIJO_MINIMO = 22
 MAX_PUERTOS = 100
 PLAZO_EQUIPO = "120s"
@@ -279,3 +279,217 @@ def descubrir(peticion, correr, gestion, operador, ahora, origen="consola"):
             "puertos": peticion["puertos"], "equipos": equipos, "salida": salida,
             "huellas_saltos": {s: huellas[s] for s in saltos_fuera if s in huellas},
             "traceroute": any(e["saltos"] is not None for e in equipos) or salida is not None}
+
+
+def fusionar_descubrimientos(previo, nuevo):
+    """Combina un escaneo nuevo sobre uno anterior conservando equipos de subredes ya escaneadas.
+    Si una IP se vuelve a escanear, prevalece la entrada nueva."""
+    if not isinstance(previo, dict):
+        return nuevo
+    rangos = []
+    for r in list(previo.get("rangos") or []) + list(nuevo.get("rangos") or []):
+        if r not in rangos:
+            rangos.append(r)
+    por_ip = {e["ip"]: e for e in (previo.get("equipos") or []) if isinstance(e, dict) and e.get("ip")}
+    for e in (nuevo.get("equipos") or []):
+        if isinstance(e, dict) and e.get("ip"):
+            por_ip[e["ip"]] = e
+    equipos = sorted(por_ip.values(), key=lambda e: tuple(int(p) for p in e["ip"].split(".")))
+    huellas_saltos = {**(previo.get("huellas_saltos") or {}), **(nuevo.get("huellas_saltos") or {})}
+    return {
+        **nuevo,
+        "rangos": rangos,
+        "equipos": equipos,
+        "salida": nuevo.get("salida") if nuevo.get("salida") is not None else previo.get("salida"),
+        "huellas_saltos": huellas_saltos,
+        "traceroute": bool(nuevo.get("traceroute") or previo.get("traceroute")),
+    }
+
+
+def _clave_red(rango):
+    try:
+        net = ipaddress.IPv4Network(rango, strict=False)
+        return (int(net.network_address), net.prefixlen)
+    except ValueError:
+        return (0, 0)
+
+
+def extraer_rangos_de_rutas(salida_addr, salida_route, ip_gestion=None):
+    """Extrae subredes privadas (/22–/30) y posible IP externa desde `ip -4 addr` e `ip -4 route`.
+    Función pura: no ejecuta órdenes."""
+    import re
+    dev_gestion = None
+    conectadas = []  # (dev, net, ip)
+    dev_actual = None
+    for linea in (salida_addr or "").splitlines():
+        m_dev = re.match(r"^\d+:\s+([^:@\s]+)", linea)
+        if m_dev:
+            dev_actual = m_dev.group(1)
+            continue
+        m_ip = re.search(r"\binet\s+(\d+\.\d+\.\d+\.\d+)/(\d+)", linea)
+        if m_ip and dev_actual and dev_actual != "lo":
+            ip_s, pref = m_ip.group(1), int(m_ip.group(2))
+            if ip_gestion and ip_s == ip_gestion:
+                dev_gestion = dev_actual
+            try:
+                net = ipaddress.IPv4Network(f"{ip_s}/{pref}", strict=False)
+            except ValueError:
+                continue
+            conectadas.append((dev_actual, net, ip_s))
+
+    sugeridos = {}
+    notas = []
+    externo_sugerido = None
+
+    for dev, net, ip_s in conectadas:
+        if not _de_cliente(net) or net.prefixlen < PREFIJO_MINIMO or net.prefixlen > 30:
+            continue
+        rango = str(net)
+        es_gestion = (ip_gestion and ip_s == ip_gestion) or (dev_gestion and dev == dev_gestion)
+        recomendado = True if (not dev_gestion or es_gestion) else False
+        etiqueta = f"interfaz {dev} (gestión)" if es_gestion else (
+            f"interfaz {dev} (otra red)" if dev_gestion else f"interfaz {dev}"
+        )
+        sugeridos[rango] = {
+            "rango": rango, "origen": "ruta", "etiqueta": etiqueta,
+            "hosts": 1, "recomendado": recomendado,
+        }
+
+    for linea in (salida_route or "").splitlines():
+        partes = linea.strip().split()
+        if not partes:
+            continue
+        destino = partes[0]
+        if destino == "default":
+            continue
+        dev = partes[partes.index("dev") + 1] if "dev" in partes and partes.index("dev") + 1 < len(partes) else None
+        via = partes[partes.index("via") + 1] if "via" in partes and partes.index("via") + 1 < len(partes) else None
+        try:
+            net = ipaddress.IPv4Network(destino if "/" in destino else f"{destino}/32", strict=False)
+        except ValueError:
+            continue
+        if _de_cliente(net):
+            if net.prefixlen < PREFIJO_MINIMO:
+                via_txt = f" vía {via}" if via else ""
+                nota = (f"Ruta agregada {net}{via_txt}: demasiado amplia para escanear directa "
+                        f"(usa las subredes /24 detectadas del SIEM o pega las VLANs concretas).")
+                if nota not in notas:
+                    notas.append(nota)
+            elif net.prefixlen <= 30:
+                rango = str(net)
+                if rango not in sugeridos:
+                    recomendado = True if (not dev_gestion or not dev or dev == dev_gestion) else False
+                    etiqueta = f"ruta vía {via}" if via else (f"interfaz {dev}" if dev else "ruta local")
+                    sugeridos[rango] = {
+                        "rango": rango, "origen": "ruta", "etiqueta": etiqueta,
+                        "hosts": 0, "recomendado": recomendado,
+                    }
+        elif externo_sugerido is None and net.prefixlen <= 30:
+            try:
+                cand = next(net.hosts())
+            except StopIteration:
+                cand = net.network_address
+            if _externo_valido(cand):
+                externo_sugerido = str(cand)
+
+    return {
+        "sugeridos": sorted(sugeridos.values(), key=lambda x: _clave_red(x["rango"])),
+        "externo_sugerido": externo_sugerido,
+        "notas": notas,
+    }
+
+
+def _ips_de_registro(reg):
+    if not isinstance(reg, dict):
+        return []
+    ips = []
+    for k in ("ip", "ip_origen", "origen", "srcip", "ip_destino", "dstip", "activo_ip", "objetivo"):
+        v = reg.get(k)
+        if isinstance(v, str) and _de_cliente_ip(v):
+            ips.append(v)
+    alerta = reg.get("alerta")
+    if isinstance(alerta, dict):
+        ag = alerta.get("agent")
+        if isinstance(ag, dict) and isinstance(ag.get("ip"), str) and _de_cliente_ip(ag["ip"]):
+            ips.append(ag["ip"])
+        data = alerta.get("data")
+        if isinstance(data, dict):
+            for k in ("srcip", "dstip"):
+                v = data.get(k)
+                if isinstance(v, str) and _de_cliente_ip(v):
+                    ips.append(v)
+    return ips
+
+
+def rangos_desde_registros(registros=(), perfil_base=None):
+    """Agrupa en /24 las IPs privadas vistas en alertas/trazas del SIEM y en el perfil activo."""
+    por_red_siem = {}
+    for reg in (registros or ()):
+        for ip in _ips_de_registro(reg):
+            red = str(ipaddress.IPv4Network(f"{ip}/24", strict=False))
+            por_red_siem.setdefault(red, set()).add(ip)
+
+    por_red_perfil = {}
+    if isinstance(perfil_base, dict):
+        for r in (perfil_base.get("redes_internas") or []):
+            try:
+                net = ipaddress.IPv4Network(str(r), strict=False)
+            except ValueError:
+                continue
+            if _de_cliente(net) and PREFIJO_MINIMO <= net.prefixlen <= 30:
+                por_red_perfil.setdefault(str(net), set())
+        for info in (perfil_base.get("activos") or {}).values():
+            if not isinstance(info, dict):
+                continue
+            ip = info.get("ip")
+            if isinstance(ip, str) and _de_cliente_ip(ip):
+                red = str(ipaddress.IPv4Network(f"{ip}/24", strict=False))
+                por_red_perfil.setdefault(red, set()).add(ip)
+
+    out = []
+    for red, ips in sorted(por_red_siem.items(), key=lambda kv: _clave_red(kv[0])):
+        n = len(ips)
+        out.append({
+            "rango": red, "origen": "siem",
+            "etiqueta": f"{n} IP{'s' if n != 1 else ''} vista{'s' if n != 1 else ''} en alertas/SIEM",
+            "hosts": n, "recomendado": True,
+        })
+    for red, ips in sorted(por_red_perfil.items(), key=lambda kv: _clave_red(kv[0])):
+        n = len(ips)
+        etq = f"perfil ({n} activo{'s' if n != 1 else ''})" if n else "perfil actual"
+        out.append({
+            "rango": red, "origen": "perfil", "etiqueta": etq,
+            "hosts": n, "recomendado": True,
+        })
+    return out
+
+
+def sugerir_rangos(correr, registros=(), perfil_base=None, ultimo_desc=None):
+    """Combina detección pasiva (rutas del nodo MDR + IPs vistas en SIEM + perfil) sin escanear."""
+    ip_gestion = (perfil_base or {}).get("ip_gestion") if isinstance(perfil_base, dict) else None
+    rc_a, out_a = correr(["ip", "-4", "addr", "show"]) if correr else (1, "")
+    rc_r, out_r = correr(["ip", "-4", "route", "show"]) if correr else (1, "")
+    de_rutas = extraer_rangos_de_rutas(out_a if rc_a == 0 else "", out_r if rc_r == 0 else "", ip_gestion=ip_gestion)
+    de_datos = rangos_desde_registros(registros, perfil_base)
+
+    combinados = {}
+    for item in (*de_datos, *de_rutas["sugeridos"]):
+        r = item["rango"]
+        if r not in combinados:
+            combinados[r] = {**item, "origenes": [item["origen"]]}
+        else:
+            prev = combinados[r]
+            if item["origen"] not in prev["origenes"]:
+                prev["origenes"].append(item["origen"])
+            if item["etiqueta"] not in prev["etiqueta"]:
+                prev["etiqueta"] = f"{prev['etiqueta']} · {item['etiqueta']}"
+            prev["hosts"] = max(prev.get("hosts", 0), item.get("hosts", 0))
+            prev["recomendado"] = bool(prev.get("recomendado") or item.get("recomendado"))
+
+    externo = (
+        (ultimo_desc.get("externo") if isinstance(ultimo_desc, dict) else None)
+        or de_rutas.get("externo_sugerido")
+        or "1.1.1.1"
+    )
+    lista = sorted(combinados.values(), key=lambda x: (not x["recomendado"], _clave_red(x["rango"])))
+    return {"sugeridos": lista, "externo_sugerido": externo, "notas": de_rutas["notas"]}

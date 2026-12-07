@@ -1308,6 +1308,11 @@ class _Manejador(BaseHTTPRequestHandler):
                 from mdr.servicio import asistente_web
                 pend = s.estado.decisiones_pendientes() if getattr(s, "async_web", False) else []
                 return self._responder(asistente_web.resumen(s, list(_registros_cacheados(s.ruta_traza)) + pend))
+            if ruta == "/api/asistente/sugerencias-rangos":   # detección pasiva (rutas locales + SIEM + perfil)
+                from mdr.servicio import asistente_web
+                pend = s.estado.decisiones_pendientes() if getattr(s, "async_web", False) else []
+                codigo, resp = asistente_web.sugerencias_rangos(s, list(_registros_cacheados(s.ruta_traza)) + pend)
+                return self._responder(resp, codigo)
             if ruta == "/api/asistente/propuesta":   # perfil, postura y política propuestos; NO escribe nada
                 from mdr.servicio import asistente_web
                 codigo, resp = asistente_web.propuesta(s, estado_red, list(_registros_cacheados(s.ruta_traza)))

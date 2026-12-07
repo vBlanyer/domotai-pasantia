@@ -3,7 +3,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react"
 
 const h = vi.hoisted(() => ({
   est: {} as unknown, escanear: vi.fn(), guardar: vi.fn(), propuesta: vi.fn(),
-  interpretarPerfil: vi.fn(), guardarDesdePerfil: vi.fn(),
+  interpretarPerfil: vi.fn(), guardarDesdePerfil: vi.fn(), sugerencias: vi.fn(),
 }))
 vi.mock("@/api", async (orig) => ({
   ...(await orig<typeof import("@/api")>()),
@@ -11,11 +11,12 @@ vi.mock("@/api", async (orig) => ({
   escanearRed: (...a: unknown[]) => h.escanear(...a),
   guardarBorrador: (...a: unknown[]) => h.guardar(...a),
   getPropuestaRed: () => h.propuesta(),
+  getSugerenciasRangos: () => h.sugerencias(),
   interpretarPromptPerfil: (...a: unknown[]) => h.interpretarPerfil(...a),
   guardarBorradorDesdePerfil: (...a: unknown[]) => h.guardarDesdePerfil(...a),
 }))
 vi.mock("@/components/MapaRed", () => ({ MapaRed: () => <div data-testid="mapa">mapa</div> }))
-import { AsistenteRed } from "./AsistenteRed"
+import { AsistenteRed, extraerRangosTexto } from "./AsistenteRed"
 
 const eq = (o: Record<string, unknown>) => ({
   incluido: true, nombre: "", zona: "Zona 10.20.0.0/24", papel: "servidor", criticidad: "media", no_tocar: false,
@@ -47,6 +48,15 @@ beforeEach(() => {
   h.escanear.mockReset(); h.escanear.mockResolvedValue(undefined)
   h.guardar.mockReset(); h.guardar.mockResolvedValue({ borrador: BORRADOR, rechazados: [] })
   h.propuesta.mockReset(); h.propuesta.mockResolvedValue(PROP())
+  h.sugerencias.mockReset(); h.sugerencias.mockResolvedValue({
+    sugeridos: [
+      { rango: "10.10.0.0/24", origen: "siem", etiqueta: "2 IPs vistas en alertas/SIEM", hosts: 2, recomendado: true },
+      { rango: "10.30.0.0/24", origen: "ruta", etiqueta: "interfaz eth1 (gestión)", hosts: 1, recomendado: true },
+      { rango: "172.20.20.0/24", origen: "ruta", etiqueta: "interfaz eth0 (otra red)", hosts: 1, recomendado: false },
+    ],
+    externo_sugerido: "198.51.100.1",
+    notas: ["Ruta agregada 10.0.0.0/8 vía 10.100.0.1"],
+  })
   h.est = ESTADO
 })
 
@@ -108,6 +118,45 @@ describe("AsistenteRed · Escanear (menores del 23/11)", () => {
     h.est = { ...ESTADO, borrador: null, descubrimiento: null }
     render(<AsistenteRed />)
     expect(screen.getByText(/puede generar alertas en el SIEM/i)).toBeInTheDocument()
+  })
+
+  it("extraerRangosTexto soporta listas, llaves, ip route e IPs sueltas descartando públicas y /16", () => {
+    const r = extraerRangosTexto("10.{10,20}.0.0/24, 10.30.0.5/24\n8.8.8.0/24 10.0.0.0/16\nhost 192.168.50.12")
+    expect(r.validos).toEqual(["10.10.0.0/24", "10.20.0.0/24", "10.30.0.0/24", "192.168.50.0/24"])
+    expect(r.descartados.length).toBe(2)
+  })
+
+  it("añade múltiples rangos con Enter y notación con llaves", () => {
+    h.est = { ...ESTADO, borrador: null, descubrimiento: null }
+    render(<AsistenteRed />)
+    const inp = screen.getByLabelText("Añadir rango")
+    fireEvent.change(inp, { target: { value: "10.{30,40}.0.0/24" } })
+    fireEvent.keyDown(inp, { key: "Enter" })
+    expect(screen.getByRole("button", { name: "Quitar 10.30.0.0/24" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Quitar 10.40.0.0/24" })).toBeInTheDocument()
+  })
+
+  it("Detectar subredes muestra sugerencias, rellena externo y añade recomendadas en un clic", async () => {
+    h.est = { ...ESTADO, borrador: null, descubrimiento: null }
+    render(<AsistenteRed />)
+    fireEvent.click(screen.getByRole("button", { name: "Detectar subredes" }))
+    expect(await screen.findByText(/Subredes detectadas \(3\)/)).toBeInTheDocument()
+    expect((screen.getByLabelText(/Dirección de fuera/) as HTMLInputElement).value).toBe("198.51.100.1")
+    fireEvent.click(screen.getByRole("button", { name: /\+ Añadir recomendadas \(2\)/ }))
+    expect(screen.getByRole("button", { name: "Quitar 10.10.0.0/24" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "Quitar 10.30.0.0/24" })).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Quitar 172.20.20.0/24" })).not.toBeInTheDocument()
+  })
+
+  it("permite fusionar un nuevo escaneo sobre el borrador existente", async () => {
+    render(<AsistenteRed />)
+    fireEvent.click(screen.getByRole("tab", { name: /Escanear/i }))
+    fireEvent.click(await screen.findByLabelText(/Añadir al escaneo actual/))
+    fireEvent.click(screen.getByLabelText(/autorización por escrito/))
+    fireEvent.click(screen.getByRole("button", { name: "Escanear y añadir" }))
+    await waitFor(() => expect(h.escanear).toHaveBeenCalledWith(expect.objectContaining({
+      externo: "198.51.100.10", fusionar: true, autorizado: true,
+    })))
   })
 })
 
