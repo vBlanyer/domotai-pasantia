@@ -158,8 +158,11 @@ es_puerto() {
   return 0
 }
 es_proto() { [ "$1" = "tcp" ] || [ "$1" = "udp" ]; }
+# shellcheck disable=SC2329
 es_puerto_tcp() { case "$1" in */tcp) es_puerto "${1%/tcp}" ;; *) return 1 ;; esac; }
+# shellcheck disable=SC2329
 es_puerto_udp() { case "$1" in */udp) es_puerto "${1%/udp}" ;; *) return 1 ;; esac; }
+# shellcheck disable=SC2329
 es_puerto_proto() { case "$1" in */tcp) es_puerto "${1%/tcp}" ;; */udp) es_puerto "${1%/udp}" ;; *) return 1 ;; esac; }
 es_tasa() { _casa "$1" '[0-9]{1,5}/(second|minute|hour|sec|min)'; }
 es_iface() { _casa "$1" '[A-Za-z0-9][A-Za-z0-9._-]{0,14}'; }
