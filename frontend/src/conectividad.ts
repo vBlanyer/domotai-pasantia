@@ -60,7 +60,12 @@ export function estadoEquipo(e: EquipoConectividad, ahora = Date.now()): EstadoE
 }
 
 function estadoPorPrueba(e: EquipoConectividad, ahora: number): EstadoEquipo {
-  if (e.protegido) return { id: "protegido", texto: "no se contiene", sub: "protegido: canal de gestión del MDR", tono: "neutro" }
+  if (e.protegido) {
+    if (e.motivo_protegido === "no_tocar") {
+      return { id: "protegido", texto: "protegido · no tocar", sub: "fuera de la cadena SSH; defiende el perímetro", tono: "neutro" }
+    }
+    return { id: "protegido", texto: "no se contiene", sub: "protegido: canal de gestión del MDR", tono: "neutro" }
+  }
   if (e.alta === "pendiente") return { id: "alta_pendiente", texto: "alta pendiente", sub: "esperando el paquete en el equipo", tono: "neutro" }
   const p = e.ultima_prueba
   if (p) {

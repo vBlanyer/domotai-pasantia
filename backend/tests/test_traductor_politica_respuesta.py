@@ -149,6 +149,36 @@ class TestTraductorPoliticaRespuesta(unittest.TestCase):
         self.assertEqual(res["ajustes_politica_base"]["si_afecta_a_un_servicio"], "con_analista")
         self.assertEqual([c["clave"] for c in res["cambios_en_vivo"]], ["web-banking"])
 
+    def test_por_defecto_con_analista_enruta_familias_auto_a_politica_v2(self):
+        base = _perfil_banco()
+        base["continuidad"] = {"impacto_localizado": "humano_siempre", "umbral_confianza": 0.9}
+        propuesta = {
+            "cambios": [
+                {"dimension": "familia", "clave": "acceso_credenciales", "automatizacion": "automatica_si_confianza", "motivo": "auto"},
+                {"dimension": "zona", "clave": "Core", "automatizacion": "humano_siempre", "motivo": "endurecer"},
+            ],
+            "politica_base": {
+                "certeza_minima": 0.85,
+                "por_defecto": None,
+                "si_afecta_a_un_servicio": None,
+                "equipos_propios": None,
+                "administradores_agregar": [],
+                "socios_criticos_agregar": [],
+            },
+            "resumen": "Abrir fuerza bruta y endurecer Core",
+        }
+        res = tpr.validar_y_compilar(
+            propuesta, base, base, self.cat,
+            resumen_familias=tablero.politica_resumen(self.cat, base),
+        )
+        # Solo Core va en vivo; fuerza bruta pasa a politica-v2.yml abriendo por_defecto
+        # y dejando con analista el resto de familias configurables no solicitadas.
+        self.assertEqual([c["clave"] for c in res["cambios_en_vivo"]], ["Core"])
+        self.assertEqual(res["ajustes_politica_base"]["por_defecto"], "si_hay_certeza")
+        self.assertEqual(res["ajustes_politica_base"]["por_tipo_de_ataque"]["acceso_credenciales"], "si_hay_certeza")
+        self.assertEqual(res["ajustes_politica_base"]["por_tipo_de_ataque"]["reconocimiento"], "con_analista")
+        self.assertIn("por_defecto: si_hay_certeza", res["propuesta_politica_yaml"])
+
 
 if __name__ == "__main__":
     unittest.main()

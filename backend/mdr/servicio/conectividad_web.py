@@ -84,19 +84,26 @@ def _inventario(srv):
 
 def _equipos(srv):
     from mdr.servicio.tablero import _red_segura
-    gestion = (srv.perfil or {}).get("ip_gestion")
-    r, _ = _red_segura(srv.perfil)
+    perfil = srv.perfil or {}
+    gestion = perfil.get("ip_gestion")
+    activos = perfil.get("activos") or {}
+    r, _ = _red_segura(perfil)
     inventario = _inventario(srv)["equipos"]
     out = []
     for n, v in r["nodos"].items():
         if v.get("ip") and v.get("tipo") != "externo":
             i = inventario.get(n) or {}
+            act_info = activos.get(n) if isinstance(activos.get(n), dict) else {}
+            es_gestion = v.get("ip") == gestion or v.get("tipo") == "gestion"
+            es_no_tocar = (not es_gestion) and bool(act_info.get("no_tocar"))
+            motivo_prot = "gestion" if es_gestion else ("no_tocar" if es_no_tocar else None)
             out.append({"nombre": n, "ip": v.get("ip"), "zona": v.get("zona"), "tipo": v.get("tipo"), "funcion": v.get("funcion"),
-                        "protegido": v.get("ip") == gestion or v.get("tipo") == "gestion", "alta": "activo" if i.get("nuevo") else None, **_reglas_vista(i)})
+                        "protegido": es_gestion or es_no_tocar, "motivo_protegido": motivo_prot,
+                        "alta": "activo" if i.get("nuevo") else None, **_reglas_vista(i)})
     for n, i in sorted(inventario.items()):
         if i.get("nuevo") and i.get("estado") != "activo":
             out.append({"nombre": n, "ip": i.get("ip"), "zona": i.get("zona"), "tipo": "host", "funcion": i.get("funcion"),
-                        "protegido": False, "alta": "pendiente", "criticidad": i.get("criticidad"),
+                        "protegido": False, "motivo_protegido": None, "alta": "pendiente", "criticidad": i.get("criticidad"),
                         "depende_de": i.get("depende_de") or [], "interfaz": i.get("interfaz"), **_reglas_vista(i)})
     return out
 

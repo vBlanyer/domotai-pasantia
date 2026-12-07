@@ -331,6 +331,8 @@ def validar_y_compilar(propuesta, perfil_base, perfil_efectivo, catalogo,
     advertencias = []
     para_politica_base = {"por_tipo_de_ataque": {}, "por_zona": {}, "por_equipo": {}}
     vistos = set()
+    base_por_defecto_humano = ((perfil_base or {}).get("continuidad") or {}).get("impacto_localizado") == "humano_siempre"
+    familias_auto_pedidas = set()
 
     for item in (p.get("cambios") or [])[:40]:
         if not isinstance(item, dict):
@@ -379,16 +381,25 @@ def validar_y_compilar(propuesta, perfil_base, perfil_efectivo, catalogo,
                 descartados.append({"dimension": dim, "clave": clave, "automatizacion": val, "motivo": msg})
                 continue
 
-        # Freno duro 3: precedencia politica.yml (la consola solo endurece, nunca afloja)
-        if perfilm.cambio_afloja(perfil_base or {}, ps.DIMENSIONES[dim], clave, val):
-            msg = (f"«{clave}» está fijado con analista en politica.yml: la consola en vivo no puede abrirlo; "
-                   f"se incluye en la propuesta descargable de politica.yml para aprobación de Seguridad.")
+        # Freno duro 3: precedencia politica.yml (la consola solo endurece, nunca afloja).
+        # También aplica si `por_defecto` en politica.yml está en `con_analista` (impacto_localizado=humano_siempre):
+        # abrir una familia/zona/activo a automático en vivo no surtiría efecto hasta aprobar una nueva politica.yml.
+        afloja_por_defecto = base_por_defecto_humano and val == "automatica_si_confianza"
+        if perfilm.cambio_afloja(perfil_base or {}, ps.DIMENSIONES[dim], clave, val) or afloja_por_defecto:
+            if afloja_por_defecto:
+                msg = (f"«{clave}» no puede automatizarse en vivo porque politica.yml tiene `por_defecto: con_analista`: "
+                       f"se incluye en la propuesta descargable de politica.yml para aprobación de Seguridad.")
+            else:
+                msg = (f"«{clave}» está fijado con analista en politica.yml: la consola en vivo no puede abrirlo; "
+                       f"se incluye en la propuesta descargable de politica.yml para aprobación de Seguridad.")
             advertencias.append(msg)
             descartados.append({"dimension": dim, "clave": clave, "automatizacion": val, "motivo": msg})
             etq = _etq_valor(val)
             if etq:
                 sec_pe = {"familia": "por_tipo_de_ataque", "zona": "por_zona", "activo": "por_equipo"}[dim]
                 para_politica_base[sec_pe][clave] = etq
+                if dim == "familia" and etq == "si_hay_certeza":
+                    familias_auto_pedidas.add(clave)
             continue
 
         # Simular validación contra perfil.validar
@@ -446,6 +457,21 @@ def validar_y_compilar(propuesta, perfil_base, perfil_efectivo, catalogo,
     for sec_pe, entradas in para_politica_base.items():
         if entradas:
             ajustes_base[sec_pe] = entradas
+
+    # Si politica.yml actual tiene `por_defecto: con_analista` y el operador pidió automatizar
+    # familias concretas, abrir `por_defecto: si_hay_certeza` en la propuesta v2 manteniendo explícitamente
+    # `con_analista` el resto de familias configurables no solicitadas (evita abrir más de lo pedido).
+    if base_por_defecto_humano and familias_auto_pedidas and ajustes_base.get("por_defecto") != "con_analista":
+        ajustes_base["por_defecto"] = "si_hay_certeza"
+        mapa_fam = ajustes_base.setdefault("por_tipo_de_ataque", {})
+        for fam in ctx["familias"]:
+            if fam not in ctx["familias_bloqueadas"] and fam not in mapa_fam:
+                mapa_fam[fam] = "con_analista"
+        advertencias.append(
+            "Tu politica.yml vigente tiene `por_defecto: con_analista`, lo que bloquea toda automatización. "
+            "La propuesta de politica.yml cambia `por_defecto` a `si_hay_certeza` y mantiene `con_analista` "
+            "el resto de tipos de ataque no solicitados."
+        )
 
     if ajustes_base:
         advertencias.append(

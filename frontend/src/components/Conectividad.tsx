@@ -58,7 +58,7 @@ const MANIOBRAS: { id: OperacionManiobra; t: string; necesitaIp?: boolean; neces
 
 type Asistente = { equipo: EquipoConectividad | null; paso?: 1 | 2 | 3 | 4; abrirPrompt?: boolean } | null
 
-function Inspector({ d, e, onCambio, onAsistente }: { d: Datos; e: EquipoConectividad; onCambio: () => void; onAsistente: (a: Asistente) => void }) {
+function Inspector({ d, e, onCambio, onAsistente }: { d: Datos; e: EquipoConectividad; onCambio: () => void | Promise<void>; onAsistente: (a: Asistente) => void }) {
   const toast = useToast()
   const est = estadoEquipo(e)
   const reg = reglasDe(e)
@@ -272,7 +272,16 @@ function Inspector({ d, e, onCambio, onAsistente }: { d: Datos; e: EquipoConecti
         </Seccion>
       )}
 
-      {!pendiente && (
+      {e.protegido && e.motivo_protegido === "no_tocar" && (
+        <Seccion titulo="Equipo protegido (no tocar)">
+          <p className="text-[13px]">
+            Marcado fuera de la cadena de contención en el perfil de red: el MDR no entra por SSH ni instala reglas locales en este equipo. Si sufre un ataque, la contención se aplica en su cortafuegos perimetral.
+          </p>
+          <p className="mt-1.5 text-xs text-muted-foreground">No requiere aprovisionamiento y no genera alertas en Estado de servicios.</p>
+        </Seccion>
+      )}
+
+      {!pendiente && !(e.protegido && e.motivo_protegido === "no_tocar") && (
         <Seccion titulo="Cómo entra el conector" extra={cambiado && editable ? <span>cambios sin guardar</span> : null}>
           <div className="grid grid-cols-[100px_1fr] items-center gap-x-2.5 gap-y-1.5 text-[13px]">
             <span className="text-muted-foreground">Plano</span>
@@ -295,7 +304,7 @@ function Inspector({ d, e, onCambio, onAsistente }: { d: Datos; e: EquipoConecti
         </Seccion>
       )}
 
-      {!sinFijar && <Seccion titulo="Clave del host fijada" extra={!e.protegido && e.huella_fijada && (puede ? <Boton className="h-6 px-2 text-xs" onClick={leer} disabled={ocupado !== null}>Volver a leer del equipo</Boton> : null)}>
+      {!sinFijar && !(e.protegido && e.motivo_protegido === "no_tocar") && <Seccion titulo="Clave del host fijada" extra={!e.protegido && e.huella_fijada && (puede ? <Boton className="h-6 px-2 text-xs" onClick={leer} disabled={ocupado !== null}>Volver a leer del equipo</Boton> : null)}>
         <p className="font-mono text-xs [overflow-wrap:anywhere]">{e.huella_fijada ?? <span className="font-sans text-aviso">sin fijar{pendiente ? ": se fija al verificar el alta" : ": dalo de alta desde «Añadir equipo» o ejecuta su paquete"}</span>}</p>
         {host?.coincide && <p className="mt-1 text-xs text-ok">El equipo presenta la misma clave que la fijada.</p>}
         <p className="mt-1 text-xs text-muted-foreground">El conector rechaza la conexión si el equipo presenta otra clave. Cambiarla exige confirmarla aquí.</p>
@@ -363,7 +372,7 @@ function Inspector({ d, e, onCambio, onAsistente }: { d: Datos; e: EquipoConecti
         </Seccion>
       )}
 
-      {!pendiente && (
+      {!pendiente && !(e.protegido && e.motivo_protegido === "no_tocar") && (
         <Seccion titulo="Prueba de conexión" extra={prueba?.en ? <span>{fecha(prueba.en)} · {prueba.usuario}@:{prueba.puerto}{prueba.por ? ` · ${prueba.por}` : ""}</span> : null}>
           {prueba ? <Pasos p={prueba} /> : <p className="text-xs text-muted-foreground">Aún no se ha probado.</p>}
         </Seccion>
@@ -422,20 +431,22 @@ export function Conectividad() {
   const [d, setD] = useState<Datos | Fallo | undefined>()
   const [sel, setSel] = useState<string | null>(null)
   const [defecto, setDefecto] = useState<string | null>(null)
-  const [version, setVersion] = useState(0)
   const [asistente, setAsistente] = useState<Asistente>(null)
   const [rotar, setRotar] = useState(false)
   const [probando, setProbando] = useState<string | null>(null)
   const [tipoClave, setTipoClave] = useState<"ed25519" | "rsa">("ed25519")
   const [generando, setGenerando] = useState(false)
-  const recargar = () => setVersion((v) => v + 1)
+  const recargar = async () => {
+    const r = await getConectividad()
+    setD(r)
+  }
   useEffect(() => {
     let vivo = true
     const pedir = () => getConectividad().then((r) => { if (vivo) setD(r) })
     pedir()
     const id = setInterval(pedir, 30000)
     return () => { vivo = false; clearInterval(id) }
-  }, [version])
+  }, [])
 
   if (!d) return <Cargando />
   if ("error" in d) return <SinConexion causa={d.causa} />
@@ -473,8 +484,8 @@ export function Conectividad() {
       const res = await probarEquipo(e.nombre)
       if (res.status !== 200 || !(res.datos as { ok?: boolean }).ok) fallos += 1
     }
+    await recargar()
     setProbando(null)
-    recargar()
     toast({ type: fallos ? "error" : "success", title: fallos ? `${fallos} de ${contenibles.length} equipos con problemas` : `Los ${contenibles.length} equipos verificados` })
   }
 
@@ -562,7 +573,16 @@ export function Conectividad() {
                       (est.tono === "critico" || reg.tono === "critico") && !activo && "bg-critico/5")}>
                     <td className="px-3 py-2"><button type="button" className="text-left font-semibold whitespace-nowrap" aria-label={`Ver ${e.nombre}`}>{e.nombre}</button>
                       <span className="block text-[11.5px] text-muted-foreground">{[e.ip, e.zona].filter(Boolean).join(" · ")}</span></td>
-                    {e.protegido ? <td colSpan={4} className="px-3 py-2 text-xs text-muted-foreground">Canal de gestión del MDR: no se contiene ni se configura desde aquí.</td> : <>
+                    {e.protegido ? (
+                      <td colSpan={4} className="px-3 py-2 text-xs text-muted-foreground">
+                        {e.motivo_protegido === "no_tocar" ? (
+                          <span className="inline-flex flex-wrap items-center gap-2">
+                            <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">Protegido · no tocar</span>
+                            <span>Fuera de la cadena SSH: la contención actúa en el cortafuegos perimetral.</span>
+                          </span>
+                        ) : "Canal de gestión del MDR: no se contiene ni se configura desde aquí."}
+                      </td>
+                    ) : <>
                       <td className="px-3 py-2">{papelTexto(e, d.papeles) ?? <span className="text-muted-foreground">sin papel</span>}
                         {e.backend && e.backend !== "linux_iptables" && (
                           <span className="ml-1.5 rounded bg-muted px-1 py-0.5 font-mono text-[10.5px] text-muted-foreground">{e.backend.replace("linux_", "")}</span>

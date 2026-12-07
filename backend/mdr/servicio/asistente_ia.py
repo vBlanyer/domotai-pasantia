@@ -480,7 +480,7 @@ def recopilar_contexto(srv, ahora_dt=None):
         },
         "contenciones_activas": [
             {
-                "objetivo": c.get("objetivo"),
+                "objetivo": c.get("objetivo") or (f"equipo entero ({c.get('activo')})" if c.get("activo") else "equipo entero"),
                 "activo": c.get("activo"),
                 "nodo": c.get("nodo"),
                 "accion": c.get("accion_id"),

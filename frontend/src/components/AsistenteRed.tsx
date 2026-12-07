@@ -63,6 +63,8 @@ function Escanear({ est }: { est: AsistenteEstado }) {
   const [autorizado, setAutorizado] = useState(false)
   const [fallo, setFallo] = useState<string | null>(null)
   const actuales = rangos ?? est.por_defecto.rangos
+  const MAX_RANGOS = 8
+  const excesoRangos = actuales.length > MAX_RANGOS
   const rangoAmplio = actuales.find((r) => {
     const m = /\/(\d+)$/.exec(r.trim())
     return m !== null && Number(m[1]) < 22
@@ -73,7 +75,7 @@ function Escanear({ est }: { est: AsistenteEstado }) {
   const malPuerto = fichas.find((x) => !/^\d{1,5}$/.test(x) || Number(x) < 1 || Number(x) > 65535)
   const errorPuertos = lista === null ? null : malPuerto !== undefined ? `«${malPuerto}» no es un puerto: números del 1 al 65535 separados por comas, sin intervalos`
     : fichas.length === 0 ? "escribe al menos un puerto" : fichas.length > 100 ? "como mucho 100 puertos" : null
-  const listo = autorizado && actuales.length > 0 && !rangoAmplio && externo.trim() !== "" && !est.escaneando && !errorPuertos
+  const listo = autorizado && actuales.length > 0 && !excesoRangos && !rangoAmplio && externo.trim() !== "" && !est.escaneando && !errorPuertos
 
   const escanear = async () => {
     setFallo(null)
@@ -89,7 +91,12 @@ function Escanear({ est }: { est: AsistenteEstado }) {
       <section className="asr-tarjeta" aria-labelledby="asr-que">
         <h2 id="asr-que">Qué escanear</h2>
         <div className="asr-campo">
-          <span className="asr-etq">Rangos de la red del cliente</span>
+          <div className="flex items-center justify-between gap-2">
+            <span className="asr-etq">Rangos de la red del cliente</span>
+            <span className={`asr-mono text-xs ${excesoRangos ? "font-semibold text-critico" : "text-muted-foreground"}`}>
+              {actuales.length} / {MAX_RANGOS} rangos
+            </span>
+          </div>
           <div className="asr-chips">
             {actuales.map((r) => (
               <span key={r} className="asr-chip">{r}
@@ -100,10 +107,15 @@ function Escanear({ est }: { est: AsistenteEstado }) {
           <div className="asr-fila">
             <label className="asr-oculto" htmlFor="asr-nuevo">Añadir rango</label>
             <input id="asr-nuevo" className="asr-input asr-mono" placeholder="10.30.0.0/24" value={nuevo} onChange={(e) => setNuevo(e.target.value)} />
-            <button type="button" className="asr-sec" disabled={!nuevo.trim()}
+            <button type="button" className="asr-sec" disabled={!nuevo.trim() || actuales.length >= MAX_RANGOS}
               onClick={() => { if (!actuales.includes(nuevo.trim())) setRangos([...actuales, nuevo.trim()]); setNuevo("") }}>+ Añadir rango</button>
           </div>
-          <p className="asr-ayuda">Pasan a ser las <b>redes internas</b> del perfil. Solo redes privadas, de /22 como mucho.</p>
+          <p className="asr-ayuda">Pasan a ser las <b>redes internas</b> del perfil. Solo redes privadas, de /22 como mucho y hasta {MAX_RANGOS} rangos por escaneo.</p>
+          {excesoRangos && (
+            <p className="asr-error" role="alert">
+              Máximo {MAX_RANGOS} rangos por escaneo: quita {actuales.length - MAX_RANGOS} rango{actuales.length - MAX_RANGOS === 1 ? "" : "s"} antes de escanear.
+            </p>
+          )}
           {rangoAmplio && (
             <p className="asr-error" role="alert">
               «{rangoAmplio}» es más amplio que /22: quítalo y añade las subredes concretas (/22–/24) que quieras escanear.
@@ -424,7 +436,7 @@ function AsistentePromptPerfil({ hayBorrador, onAplicar, onCerrar }: {
           <h2 className="m-0">Asistente por prompt · Perfil de red (perfil.yml)</h2>
           <p className="asr-ayuda">
             Describe zonas, criticidades, dependencias en cascada o equipos «no tocar». {hayBorrador
-              ? "Trabaja sobre el borrador actual sin escribir el perfil vivo."
+              ? "Trabaja sobre el borrador actual sin escribir el perfil vivo. Consejo: rellena antes los nombres SIEM de la tabla (o indica las IPs en el prompt) para un mapeo exacto."
               : "Aunque no haya escaneo previo, puede partir de tu perfil.yml activo para proponer un borrador revisable."}
           </p>
         </div>

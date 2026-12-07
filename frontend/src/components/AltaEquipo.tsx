@@ -100,7 +100,7 @@ function Etiqueta({ id, texto, ayuda, children }: { id: string; texto: string; a
 
 export function AltaEquipo({ d, equipo, pasoInicial, abrirPrompt, onCerrar, onCambio }: {
   d: Datos; equipo?: EquipoConectividad | null; pasoInicial?: Paso; abrirPrompt?: boolean
-  onCerrar: () => void; onCambio: () => void
+  onCerrar: () => void; onCambio: () => void | Promise<void>
 }) {
   const toast = useToast()
   const primeraVez = !!equipo && equipo.alta !== "pendiente" && !equipo.huella_fijada && !equipo.protegido
@@ -307,7 +307,7 @@ export function AltaEquipo({ d, equipo, pasoInicial, abrirPrompt, onCerrar, onCa
       const p = await probarConexion(nombre, {})
       setOcupado(false)
       if (p.status === 200) setPrueba(p.datos as unknown as PruebaConexion)
-      onCambio()
+      await onCambio()
       if (p.status === 200 && (p.datos as { ok?: boolean }).ok) {
         toast({ type: "success", title: `${nombre} dado de alta`, description: "Verificado: el motor ya puede contener en él." }); onCerrar()
       } else setError(p.status === 200 ? "la prueba no pasa: revisa sus pasos" : String(p.datos.error ?? `HTTP ${p.status}`))
@@ -316,7 +316,7 @@ export function AltaEquipo({ d, equipo, pasoInicial, abrirPrompt, onCerrar, onCa
     const r = await darDeAlta(nombre, esApi ? null : (host?.presentada ?? null))
     setOcupado(false)
     if (r.datos.prueba) setPrueba(r.datos.prueba as PruebaConexion)
-    onCambio()
+    await onCambio()
     if (r.status === 200) { toast({ type: "success", title: `${nombre} dado de alta`, description: "El motor ya puede contener en él." }); onCerrar() }
     else setError(String(r.datos.error ?? `HTTP ${r.status}`))
   }

@@ -494,7 +494,12 @@ export function Politicas() {
       {difs.length > 0 && (
         <section aria-label="Cambios de consola pendientes" className="pol-drift">
           <p><b>{difs.length === 1 ? "1 cambio hecho en la consola" : `${difs.length} cambios hechos en la consola`}</b>{" "}
-            endurecen la política y aún no están en el fichero. Si Seguridad los aprueba, exporta la propuesta; si no, vuelve cada uno a la política.</p>
+            modifican la postura operativa y aún no están en el fichero. Si Seguridad los aprueba, exporta la propuesta; si no, vuelve cada uno a la política.</p>
+          {difs.some((d) => d.despues === AUTO) && resumenPolitica(est).solo.length === 0 && (
+            <p role="status" className="mt-1.5 rounded border border-aviso/40 bg-aviso/10 px-2.5 py-1.5 text-xs text-aviso">
+              <b>Aviso de gobernanza:</b> tu <code className="font-mono">politica.yml</code> vigente tiene <code className="font-mono">por_defecto: con_analista</code>, por lo que las reglas marcadas como «si hay certeza» en consola no automatizan hasta aprobar e instalar la propuesta <code className="font-mono">politica-v{(Number(version) || 1) + 1}.yml</code> con <code className="font-mono">por_defecto: si_hay_certeza</code>.
+            </p>
+          )}
           <ul>
             {difs.map((d) => (
               <li key={`${d.dimension}:${d.clave}`}>

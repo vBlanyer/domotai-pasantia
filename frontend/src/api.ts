@@ -774,7 +774,7 @@ export const ConectividadSchema = z.object({
   clave: z.object({ huella: z.string(), tipo: z.string().nullable().optional(), publica: z.string().nullable().optional() }).nullable(),
   equipos: z.array(z.object({
     nombre: z.string(), ip: z.string(), zona: z.string().nullable().optional(), tipo: z.string().nullable().optional(),
-    funcion: z.string().nullable().optional(), protegido: z.boolean(), puerto: z.number(), usuario: z.string(),
+    funcion: z.string().nullable().optional(), protegido: z.boolean(), motivo_protegido: z.string().nullable().optional(), puerto: z.number(), usuario: z.string(),
     ajustado: z.boolean(), huella_fijada: z.string().nullable().optional(), ultima_prueba: PruebaSchema.nullable().optional(),
     // la última contención real en este equipo falló (fase 3 del plan de fallos): resta confianza
     operativo: z.object({

@@ -343,6 +343,8 @@ def perfil_desde_borrador(b):
             activo["funcion"] = e["funcion"]
         if e.get("interfaz"):
             activo["interfaz"] = e["interfaz"]
+        if e.get("no_tocar"):
+            activo["no_tocar"] = True
         deps = [n for n in (_nombre_dep(b, d) for d in e["depende_de"]) if n]
         if deps:
             activo["depende_de"] = deps

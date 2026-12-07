@@ -114,6 +114,30 @@ class TestConectividadWeb(_Base):
                                                                    "funcion": "auditor"}}}}
         _, est = self._req(srv, "GET", "/api/conectividad", token="tok")
         self.assertTrue(self._eq(est, "auditor")["protegido"])
+        self.assertEqual(self._eq(est, "auditor")["motivo_protegido"], "gestion")
+
+    def test_nodos_no_tocar_son_protegidos_y_no_cuentan_como_sin_aprovisionar(self):
+        srv = self._srv({"tok": "ana"})
+        srv.perfil = {
+            "ip_gestion": "10.0.30.3",
+            "activos": {
+                "web": {"ip": "10.0.10.10"},
+                "hsm": {"ip": "10.0.60.10", "no_tocar": True},
+                "monitor": {"ip": "10.0.30.3"},
+            },
+            "topologia": {
+                "fw-core": {"rol": "firewall_perimetral", "ip": "10.0.0.1"},
+                "web": {"rol": "host_victima", "ip": "10.0.10.10", "gateway": "fw-core"},
+            },
+            "red": {"zonas": {"DMZ": ["web"], "Core": ["hsm"], "Gestion": ["monitor"]}},
+        }
+        _, est = self._req(srv, "GET", "/api/conectividad", token="tok")
+        hsm = self._eq(est, "hsm")
+        web = self._eq(est, "web")
+        self.assertTrue(hsm["protegido"])
+        self.assertEqual(hsm["motivo_protegido"], "no_tocar")
+        self.assertFalse(web["protegido"])
+        self.assertIsNone(web["motivo_protegido"])
 
     def test_sin_operador_es_solo_lectura_y_no_guarda(self):
         with mock.patch.dict(os.environ, {}, clear=False):
