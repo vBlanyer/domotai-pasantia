@@ -1,3 +1,4 @@
+import copy
 import json
 import os
 import tempfile
@@ -120,6 +121,33 @@ class TestTraductorPoliticaRespuesta(unittest.TestCase):
             finally:
                 srv.shutdown()
                 srv.server_close()
+
+    def test_normaliza_politica_base_y_omite_noop(self):
+        base = _perfil_banco()
+        efectivo = copy.deepcopy(base)
+        efectivo.setdefault("politicas_por_zona", {})["Core"] = {"automatizacion": "humano_siempre"}
+        propuesta = {
+            "cambios": [
+                {"dimension": "zona", "clave": "Core", "automatizacion": "humano_siempre", "motivo": "sin cambio"},
+                {"dimension": "activo", "clave": "web-banking", "automatizacion": "humano_siempre", "motivo": "nuevo"},
+            ],
+            "politica_base": {
+                "certeza_minima": 0.85,
+                "por_defecto": "automatica_si_confianza",
+                "si_afecta_a_un_servicio": "humano_siempre",
+                "equipos_propios": None,
+                "administradores_agregar": [],
+                "socios_criticos_agregar": [],
+            },
+            "resumen": "Abrir por defecto con certeza 0.85",
+        }
+        res = tpr.validar_y_compilar(
+            propuesta, base, efectivo, self.cat,
+            resumen_familias=tablero.politica_resumen(self.cat, efectivo),
+        )
+        self.assertEqual(res["ajustes_politica_base"]["por_defecto"], "si_hay_certeza")
+        self.assertEqual(res["ajustes_politica_base"]["si_afecta_a_un_servicio"], "con_analista")
+        self.assertEqual([c["clave"] for c in res["cambios_en_vivo"]], ["web-banking"])
 
 
 if __name__ == "__main__":
