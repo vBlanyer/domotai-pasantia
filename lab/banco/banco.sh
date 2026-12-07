@@ -22,8 +22,8 @@
 #   sh lab/banco/banco.sh mdr-nuevo       el MDR como en un cliente NUEVO: perfil minimo y traza propia en
 #                                         run/banco-nuevo/; la red se describe con el asistente de red
 #   sh lab/banco/banco.sh aprovisionar    minimo privilegio del conector en los nodos del banco
-#                                         (hace falta despues de cada 'up': containerlab recrea
-#                                         los contenedores y el usuario/sudoers no sobreviven)
+#                                         (catalogo completo; añade --por-papel [inv.yml] o fija
+#                                         TRIAJE_INVENTARIO para recortar por papel de mdr-nuevo)
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 RAIZ=$(cd "$HERE/../.." && pwd)
@@ -259,12 +259,20 @@ case "${1:-up}" in
     # de cada 'up' porque containerlab recrea los contenedores (usuario 'triaje' y sudoers no
     # sobreviven). fw-core y fw-edge no estan en lab.banco.red (no tienen servicio HTTP propio
     # que auditar), por eso van con su IP conocida (ver lab/banco/verificaciones.md V1).
+    # Por defecto aprovisiona con el catalogo completo (compatible con bancario.yml y reiniciar.sh);
+    # pasa --por-papel [ruta] o TRIAJE_INVENTARIO=<ruta> para recortar por papel (mdr-nuevo).
     export TRIAJE_NODO_GESTION=clab-banco-mdr-siem
-    if [ -z "${TRIAJE_INVENTARIO+x}" ] && [ -f "$RAIZ/run/banco-nuevo/inventario-operativo.yml" ]; then
-      export TRIAJE_INVENTARIO="$RAIZ/run/banco-nuevo/inventario-operativo.yml"
-      echo "== Aprovisionando minimo privilegio por papel (inventario-operativo.yml) desde mdr-siem =="
+    if [ "${2:-}" = "--por-papel" ]; then
+      export TRIAJE_INVENTARIO="${3:-$RAIZ/run/banco-nuevo/inventario-operativo.yml}"
+      [ -f "$TRIAJE_INVENTARIO" ] || { echo "No existe el inventario: $TRIAJE_INVENTARIO" >&2; exit 1; }
+    fi
+    if [ -n "${TRIAJE_INVENTARIO:-}" ]; then
+      echo "== Aprovisionando minimo privilegio por papel ($TRIAJE_INVENTARIO) desde mdr-siem =="
     else
       echo "== Aprovisionando minimo privilegio (conector desde mdr-siem) =="
+      if [ -f "$RAIZ/run/banco-nuevo/inventario-operativo.yml" ]; then
+        echo "   (nota: si usas 'banco.sh mdr-nuevo', usa 'banco.sh aprovisionar --por-papel' o Conectividad)"
+      fi
     fi
     FALLOS=""
     for par in $(red nodos) fw-core:10.0.0.1 fw-core:10.100.0.1 fw-edge:10.0.0.254; do

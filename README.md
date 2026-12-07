@@ -20,7 +20,7 @@ recomendado para una primera prueba. El **completo** levanta la demo en vivo.
 
 ```bash
 # a. Las suites del núcleo deben dar OK (≈80 s en total)
-PYTHONPATH=.:backend python3 -m unittest discover -s backend/tests       # 1782 tests
+PYTHONPATH=.:backend python3 -m unittest discover -s backend/tests       # 1811 tests
 PYTHONPATH=.:backend python3 -m unittest discover -s evaluacion/tests    # 70 tests
 
 # b. Reproduce la evaluación frente al baseline de Wazuh (determinista, sin modelo)
@@ -46,6 +46,7 @@ sh lab/banco/banco.sh aprovisionar       # mínimo privilegio del conector — O
 
 # arrancar el daemon (lee las alertas de Wazuh y decide; --web levanta el frontend)
 export TRIAJE_NODO_GESTION=clab-banco-mdr-siem
+export TRIAJE_SALUD_CONTENEDOR=clab-banco-mdr-siem:/var/log/banco/salud.jsonl
 export PYTHONPATH=".:backend"
 docker exec clab-red-cliente-wazuh sh -c 'tail -n0 -F /var/ossec/logs/alerts/alerts.json' \
   | python3 -m mdr.servicio.stream - backend/mdr/perfiles/bancario.yml \
@@ -73,13 +74,13 @@ En otra terminal, **lanza ataques** por menú: `sh lab/banco/banco.sh atacar`. A
 
 | Componente | Dónde | Estado |
 |------------|-------|--------|
-| **Motor de triaje** (ingesta → clasifica → política → perfil de cliente → traza → acción con validación humana) | [`backend/mdr/`](backend/mdr/) | Funcional, **1782 tests** |
+| **Motor de triaje** (ingesta → clasifica → política → perfil de cliente → traza → acción con validación humana) | [`backend/mdr/`](backend/mdr/) | Funcional, **1811 tests** |
 | **Justificador con LLM real + RAG** (LLM local o remoto Pepo/`soresu-llm`; recuperación aumentada local con embedder bge-m3 sobre corpus de MITRE/D3FEND/reglas/descartes, dependiente de la clase decidida) | [`backend/mdr/explicacion/justificador_llm.py`](backend/mdr/explicacion/justificador_llm.py), [`backend/mdr/explicacion/rag.py`](backend/mdr/explicacion/rag.py) | Funcional (GPU local o Pepo) |
 | **Daemon en tiempo real** (agrupa en incidentes; valida con el analista; `--sin-llm`/`--con-llm`/`--agente`; healthcheck `/healthz`) | [`backend/mdr/servicio/stream.py`](backend/mdr/servicio/stream.py) | Funcional |
-| **Consola web** (16 vistas en el menú: Panel, Consola, Aprobaciones, Contenciones activas + *kill switch*, Decisiones, Incidentes, **Red**, Ubicaciones, Watchlist, Trazas, **Asistente IA**, Informe en PDF, Políticas de respuesta, Asistente de red, Conectividad v2 y Estado de servicios) | [`backend/mdr/servicio/tablero.py`](backend/mdr/servicio/tablero.py), [`frontend/`](frontend/) | Funcional, **589 tests** (React/TS) |
+| **Consola web** (17 vistas en el menú: Panel, Consola, Aprobaciones, Contenciones activas + *kill switch*, Decisiones, Incidentes, **Red**, Ubicaciones, Watchlist, Trazas, **Asistente IA**, Informe en PDF, Políticas de respuesta, Asistente de red, Conectividad v2, Operadores y Estado de servicios) | [`backend/mdr/servicio/tablero.py`](backend/mdr/servicio/tablero.py), [`frontend/`](frontend/) | Funcional, **593 tests** (React/TS) |
 | **Agente de mitigación** (ReAct: contiene en el host, escala al cortafuegos solo si falla; respeta el filtro del perfil) | [`backend/mdr/explicacion/agente_mitigacion.py`](backend/mdr/explicacion/agente_mitigacion.py) | Funcional, salida restringida por esquema; experimental |
-| **Laboratorio** (Containerlab: red de cliente con Wazuh, auditor Nmap, objetivos; banco de 14 nodos con lanzador de las 10 familias; laboratorio portátil sin Containerlab; demo de geolocalización) | [`lab/`](lab/) | Ejecutable, **157 tests** del banco + 14 del portátil + 12 de la demo |
-| **Despliegue en producción** (instalar.sh, `mdr configurar · analista · estado · escanear · instalar-geoip · validar-politica`, política de la empresa en `politica.yml`, servicio systemd, paquete del cliente) | [`deploy/`](deploy/), [`bin/mdr`](bin/mdr) | Funcional; manual de producción |
+| **Laboratorio** (Containerlab: red de cliente con Wazuh, auditor Nmap, objetivos; banco de 14 nodos con lanzador de las 10 familias; oficina; laboratorio portátil sin Containerlab; demo de geolocalización) | [`lab/`](lab/) | Ejecutable, **196 tests** del banco + 9 de la oficina + 14 del portátil + 12 de la demo |
+| **Despliegue en producción** (instalar.sh, `mdr configurar · analista · operador-db · bd-estado · estado · escanear · instalar-geoip · validar-politica`, política de la empresa en `politica.yml`, PostgreSQL + RBAC por token, servicio systemd, paquete del cliente) | [`deploy/`](deploy/), [`bin/mdr`](bin/mdr) | Funcional; manual de producción |
 | **Dataset etiquetado** (813 alertas VP/FP/PROPIA/no_soportada; particionado 396/417 a priori por campaña) | [`lab/dataset/`](lab/dataset/) | Cerrado, **40 tests** |
 | **Marco de evaluación** (métricas contra el baseline de Wazuh) | [`evaluacion/`](evaluacion/) | Funcional, **70 tests**; campaña ejecutada |
 | **Endurecimiento a producción** (persistencia al reiniciar, supervisión systemd + `/healthz`, retención de traza, *kill switch*, receptor de alertas por red con lista blanca, validador del *ruleset* del cliente) | [`deploy/`](deploy/), [`backend/mdr/`](backend/mdr/) | Hecho; ver [guía de integración](docs/04-fase4-diseno-de-arquitectura/integracion-en-produccion.md) |

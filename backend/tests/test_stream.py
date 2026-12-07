@@ -757,6 +757,19 @@ class TestLecturaInteractiva(unittest.TestCase):
         finally:
             builtins.open = orig
 
+    def test_lector_terminal_no_abre_tty_con_fichero_y_stdin_cerrado(self):
+        # cuando las alertas vienen de un fichero y stdin no es tty (p. ej. --una-vez </dev/null),
+        # no debe abrir /dev/tty para evitar bloquearse esperando el teclado en terminales interactivas
+        self.assertIs(stream._lector_terminal("alerta.jsonl", stdin_es_tty=False), input)
+
+    def test_main_help_termina_sin_esperar_fichero(self):
+        from contextlib import redirect_stdout
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = stream.main(["--help"])
+        self.assertEqual(rc, 0)
+        self.assertIn("--web", buf.getvalue())
+
 
 class TestStream(unittest.TestCase):
     def test_linea_decision_muestra_encaminamiento(self):

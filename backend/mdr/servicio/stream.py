@@ -1707,7 +1707,32 @@ def _leer_interactivo():
         return linea.rstrip("\n")
     return _leer
 
+
+def _lector_terminal(ruta, stdin_es_tty=None):
+    """Elige /dev/tty solo si las alertas llegan por stdin (`-`) o stdin es un terminal interactivo.
+    Si las alertas vienen de un fichero y stdin está cerrado/redirigido (p. ej. `--una-vez </dev/null`
+    o tests), devuelve `input` para respetar EOF sin bloquearse esperando el teclado."""
+    if stdin_es_tty is None:
+        try:
+            stdin_es_tty = bool(sys.stdin and sys.stdin.isatty())
+        except Exception:
+            stdin_es_tty = False
+    return _leer_interactivo() if (ruta == "-" or stdin_es_tty) else input
+
+
+def _uso():
+    return (
+        "Uso: python3 -m mdr.servicio.stream [ruta|-] [perfil.yml] [hallazgos.json] [opciones]\n"
+        "Opciones: --web [puerto]  --con-llm | --sin-llm  --agente  --sin-lab  --una-vez\n"
+        "          --salida <traza.jsonl>  --ventana-agrupacion <s>  --sin-supresion\n"
+        "          --escuchar <host:puerto>  --permitir <ips>  --tls-cert/--tls-clave/--tls-ca\n"
+    )
+
+
 def main(argv):
+    if any(a in ("-h", "--help") for a in argv):
+        print(_uso(), end="")
+        return 0
     from mdr.motor import perfil as perfilm
     from mdr.accion import catalogo as catm, conector
     cfg = ajustar_modo_llm(parsear_args(argv))
@@ -1789,7 +1814,7 @@ def main(argv):
                 estado.anotar_linea(linea)
         threading.Thread(target=_cargar_geo, daemon=True).start()
     else:
-        escribir_fn, leer_fn = print, _leer_interactivo()   # comportamiento actual (terminal)
+        escribir_fn, leer_fn = print, _lector_terminal(cfg["ruta"])   # terminal (o input si stdin cerrado)
     if fallos.interruptor("TRIAJE_MEMORIA_FALLOS"):        # fase 5 del plan de fallos
         from mdr.accion import memoria_fallos
         from mdr.servicio import conectividad_web
