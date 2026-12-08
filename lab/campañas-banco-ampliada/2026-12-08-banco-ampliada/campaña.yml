@@ -1,0 +1,141 @@
+id: 2026-12-08-banco-ampliada
+fecha: '2026-12-08'
+familia: todas
+familias: todas
+proposito: evaluación ampliada en el banco (10 familias + negativos reales); verdad
+  declarada
+diseno: docs/06-fase6-evaluacion-del-prototipo/evaluacion-banco-2026-12-ampliada.md
+auditor:
+  ips:
+  - 10.100.0.20
+  cuando: 2026-12-08T18:28:20+0000
+legitimos:
+  ips:
+  - 10.100.0.10
+  - 10.100.0.20
+verdad:
+- origen: 198.51.100.60
+  desde: '2026-12-08T18:24:15'
+  hasta: '2026-12-08T18:28:20'
+  etiqueta: VP
+  motivo: 'BD1: fuerza bruta externa contra web-banking'
+- origen: 198.51.100.64
+  desde: '2026-12-08T18:24:15'
+  hasta: '2026-12-08T18:28:20'
+  etiqueta: VP
+  motivo: 'BD2: segunda fuerza bruta externa contra web-banking'
+- origen: 10.200.0.10
+  desde: '2026-12-08T18:24:15'
+  hasta: '2026-12-08T18:28:20'
+  etiqueta: VP
+  motivo: 'BA1: fuerza bruta interna desde taquilla (10.200.0.10)'
+- origen: 10.40.0.10
+  desde: '2026-12-08T18:24:15'
+  hasta: '2026-12-08T18:28:20'
+  etiqueta: VP
+  motivo: 'BK1: fuerza bruta crítica desde middleware comprometido (10.40.0.10)'
+- origen: 198.51.100.61
+  desde: '2026-12-08T18:24:15'
+  hasta: '2026-12-08T18:28:20'
+  etiqueta: VP
+  motivo: 'BRC1: reconocimiento SSH externo contra web-banking'
+- origen: 198.51.100.65
+  desde: '2026-12-08T18:24:15'
+  hasta: '2026-12-08T18:28:20'
+  etiqueta: VP
+  motivo: 'BRC2: segundo reconocimiento SSH externo contra web-banking'
+- origen: 198.51.100.62
+  desde: '2026-12-08T18:24:15'
+  hasta: '2026-12-08T18:28:20'
+  etiqueta: VP
+  motivo: 'BTN: conexiones al telnet expuesto en atm'
+- origen: 198.51.100.63
+  desde: '2026-12-08T18:24:15'
+  hasta: '2026-12-08T18:28:20'
+  etiqueta: VP
+  motivo: 'BEX1: inyección SQL externa contra web-banking'
+- origen: 198.51.100.67
+  desde: '2026-12-08T18:24:15'
+  hasta: '2026-12-08T18:28:20'
+  etiqueta: VP
+  motivo: 'BEX2: segunda inyección SQL externa contra web-banking'
+- origen: 198.51.100.66
+  desde: '2026-12-08T18:24:15'
+  hasta: '2026-12-08T18:28:20'
+  etiqueta: VP
+  motivo: 'BINT1: fuerza bruta seguida de acceso consumado contra web-banking'
+- familia: abuso_de_cuenta
+  activo: web-banking
+  desde: '2026-12-08T18:24:15'
+  hasta: '2026-12-08T18:28:20'
+  etiqueta: VP
+  motivo: 'BCTA1: ataque de host (abuso_de_cuenta) en web-banking'
+- familia: abuso_de_cuenta
+  activo: middleware
+  desde: '2026-12-08T18:24:15'
+  hasta: '2026-12-08T18:28:20'
+  etiqueta: VP
+  motivo: 'BCTA2: ataque de host (abuso_de_cuenta) en middleware'
+- familia: integridad_fichero
+  activo: web-banking
+  desde: '2026-12-08T18:24:15'
+  hasta: '2026-12-08T18:28:20'
+  etiqueta: VP
+  motivo: 'BFIM1: ataque de host (integridad_fichero) en web-banking'
+- familia: integridad_fichero
+  activo: core-db
+  desde: '2026-12-08T18:24:15'
+  hasta: '2026-12-08T18:28:20'
+  etiqueta: VP
+  motivo: 'BFIM2: ataque de host (integridad_fichero) en core-db'
+- familia: denegacion_servicio
+  activo: web-banking
+  desde: '2026-12-08T18:24:15'
+  hasta: '2026-12-08T18:28:20'
+  etiqueta: VP
+  motivo: 'BDOS1: ataque de host (denegacion_servicio) en web-banking'
+- familia: denegacion_servicio
+  activo: api-movil
+  desde: '2026-12-08T18:24:15'
+  hasta: '2026-12-08T18:28:20'
+  etiqueta: VP
+  motivo: 'BDOS2: ataque de host (denegacion_servicio) en api-movil'
+- familia: exfiltracion
+  activo: web-banking
+  desde: '2026-12-08T18:24:15'
+  hasta: '2026-12-08T18:28:20'
+  etiqueta: VP
+  motivo: 'BEXF1: ataque de host (exfiltracion) en web-banking'
+- familia: exfiltracion
+  activo: core-db
+  desde: '2026-12-08T18:24:15'
+  hasta: '2026-12-08T18:28:20'
+  etiqueta: VP
+  motivo: 'BEXF2: ataque de host (exfiltracion) en core-db'
+- familia: malware
+  activo: web-banking
+  desde: '2026-12-08T18:24:15'
+  hasta: '2026-12-08T18:28:20'
+  etiqueta: VP
+  motivo: 'BMAL1: ataque de host (malware) en web-banking'
+- familia: malware
+  activo: middleware
+  desde: '2026-12-08T18:24:15'
+  hasta: '2026-12-08T18:28:20'
+  etiqueta: VP
+  motivo: 'BMAL2: ataque de host (malware) en middleware'
+- origen: 198.51.100.70
+  desde: '2026-12-08T18:24:15'
+  hasta: '2026-12-08T18:28:20'
+  etiqueta: FP
+  motivo: 'BL1: técnico externo legítimo no declarado contra api-movil'
+- origen: 10.200.0.11
+  desde: '2026-12-08T18:24:15'
+  hasta: '2026-12-08T18:28:20'
+  etiqueta: FP
+  motivo: 'BL2: empleado de taquilla legítimo contra web-banking'
+- origen: 10.200.0.13
+  desde: '2026-12-08T18:24:15'
+  hasta: '2026-12-08T18:28:20'
+  etiqueta: FP
+  motivo: 'BL3: segundo empleado de taquilla legítimo contra api-movil'

@@ -1,0 +1,8 @@
+# Partición de la evaluación AMPLIADA del laboratorio del banco (10 familias + negativos reales).
+# Separada del conjunto canónico (particion.yml) y de la corrida inicial de 45 alertas (particion-banco.yml).
+#   PYTHONPATH=.:backend python3 -m lab.dataset.construir \
+#       lab/campañas-banco-ampliada lab/dataset/particion-banco-ampliada.yml \
+#       lab/dataset/resoluciones.yml lab/dataset/etiquetado-banco-ampliada.jsonl
+entrenamiento: []
+evaluacion:
+  - 2026-12-08-banco-ampliada
