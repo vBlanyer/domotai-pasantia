@@ -2,14 +2,14 @@
   "clasificacion_prototipo": {
     "matriz": {
       "vp": 78,
-      "fp": 12,
-      "vn": 36,
+      "fp": 3,
+      "vn": 45,
       "fn": 0
     },
-    "precision": 0.8666666666666667,
+    "precision": 0.9629629629629629,
     "recall": 1.0,
-    "f1": 0.9285714285714286,
-    "tasa_fp": 0.25
+    "f1": 0.9811320754716981,
+    "tasa_fp": 0.0625
   },
   "baseline": {
     "optimo": {
@@ -132,8 +132,8 @@
   },
   "operacion": {
     "cobertura": 0.7619047619047619,
-    "tasa_escalado": 0.3253968253968254,
-    "ms_medio_clasificar": 0.38896138889073867
+    "tasa_escalado": 0.25396825396825395,
+    "ms_medio_clasificar": 0.31009794434390237
   },
   "continuidad": {
     "disruptivas_indebidas": 0,

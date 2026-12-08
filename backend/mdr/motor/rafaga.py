@@ -43,25 +43,38 @@ def _instante(alerta):
     return dt
 
 
+def _cuenta_para_rafaga(alerta):
+    """Solo las alertas de familias registradas en `familias.yml` engordan una ráfaga de ataque.
+    Sesiones SSH exitosas o ruido de plataforma (`otra`, `plataforma`) no deben hacer parecer
+    fuerza bruta a un administrador que entra a varios servidores en un minuto. Si la alerta no
+    declara `familia` (p. ej. sintéticas en tests), cuenta normalmente."""
+    fam = alerta.get("familia")
+    if not fam:
+        return True
+    from mdr.motor import familias as reg_fams
+    return fam in reg_fams.registro()
+
+
 def contar_en_lote(alertas, ventana_s=VENTANA_S, solo_pasado=False):
     """Anota en cada alerta cuantas del mismo origen hay a menos de `ventana_s` segundos (ella
     incluida), mirando hacia atras y hacia delante: en un lote cerrado se conoce toda la rafaga.
     Con `solo_pasado`, solo hacia atras: es lo que ve el daemon en vivo cuando llega cada alerta."""
     por_origen = collections.defaultdict(list)
     for a in alertas:
-        if a.get("origen_ip"):
+        if a.get("origen_ip") and _cuenta_para_rafaga(a):
             por_origen[a["origen_ip"]].append(a)
     for a in alertas:
         t = _instante(a)
-        vecinas = por_origen.get(a.get("origen_ip"), [a])
-        if t is None:
+        vecinas = por_origen.get(a.get("origen_ip"), [])
+        if t is None or not vecinas:
             a[CAMPO] = 1
             continue
         # En lote la ventana es bidireccional (±ventana_s): una alerta ve tambien las que llegaron
         # despues. solo_pasado cuenta como el daemon en vivo, que solo tiene las anteriores.
-        a[CAMPO] = sum(1 for g in vecinas if _instante(g) is not None
-                       and (0 <= (t - _instante(g)).total_seconds() <= ventana_s if solo_pasado
-                            else abs((_instante(g) - t).total_seconds()) <= ventana_s))
+        c = sum(1 for g in vecinas if _instante(g) is not None
+                and (0 <= (t - _instante(g)).total_seconds() <= ventana_s if solo_pasado
+                     else abs((_instante(g) - t).total_seconds()) <= ventana_s))
+        a[CAMPO] = max(c, 1)
     return alertas
 
 
@@ -80,6 +93,8 @@ class Ventana:
         origen, t = alerta.get("origen_ip"), _instante(alerta)
         if not origen or t is None:
             return 1
+        if not _cuenta_para_rafaga(alerta):
+            return self.contar(origen, ahora=t)
         cola = self._por_origen.get(origen)
         if cola is None:
             cola = collections.deque()

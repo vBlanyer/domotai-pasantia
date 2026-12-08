@@ -42,6 +42,13 @@ class TestLote(unittest.TestCase):
         rafaga.contar_en_lote(lote, ventana_s=60)
         self.assertEqual([x[rafaga.CAMPO] for x in lote], [2, 2])
 
+    def test_sesiones_normales_no_engordan_rafaga_de_admin(self):
+        # 8 sesiones SSH válidas ('otra') + 2 fallos de contraseña ('acceso_credenciales') = ráfaga 2, no 10
+        lote = [{**_a("10.100.0.10", i, "5715"), "familia": "otra"} for i in range(8)]
+        lote += [{**_a("10.100.0.10", 20 + i, "5760"), "familia": "acceso_credenciales"} for i in range(2)]
+        rafaga.contar_en_lote(lote, ventana_s=60)
+        self.assertEqual(lote[-1][rafaga.CAMPO], 2)
+
 
 class TestVentana(unittest.TestCase):
     def test_desliza_con_el_reloj_de_las_alertas(self):
@@ -50,6 +57,13 @@ class TestVentana(unittest.TestCase):
         self.assertEqual(v.registrar(_a("a", 30)), 2)
         self.assertEqual(v.registrar({"origen_ip": "a", "timestamp": "2026-09-11T10:01:29.000+0000"}), 2)  # la de :00 salio (89 s); la de :30 queda (59 s)
         self.assertEqual(v.contar("a"), 2); self.assertEqual(v.contar("b"), 0)
+
+    def test_ventana_en_vivo_ignora_familias_no_soportadas(self):
+        v = rafaga.Ventana(60)
+        for i in range(8):
+            self.assertEqual(v.registrar({**_a("10.100.0.10", i, "5715"), "familia": "otra"}), 0)
+        self.assertEqual(v.registrar({**_a("10.100.0.10", 10, "5760"), "familia": "acceso_credenciales"}), 1)
+        self.assertEqual(v.contar("10.100.0.10"), 1)
 
 
 class TestArbol(unittest.TestCase):
