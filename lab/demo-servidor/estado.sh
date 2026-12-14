@@ -52,6 +52,17 @@ if [ -s "$RUN/token" ]; then
 else
   fallo "sin token: docker exec $SRV mdr analista baja blanyer && sh lab/demo-servidor/levantar.sh"
 fi
+# Los equipos aceptan la clave del conector: recrear el banco borra el aprovisionamiento, y la última prueba
+# de Conectividad (abajo) seguiría diciendo «verificada»
+PUB=$(en_srv 'cat /var/lib/mdr/conector/clave.pub 2>/dev/null')
+for n in fw-edge core-db middleware; do
+  if [ -n "$PUB" ] && docker exec "clab-banco-$n" sh -c "test -x /usr/local/sbin/mdr-accion &&
+       grep -qxF '$PUB' \"\$(getent passwd triaje | cut -d: -f6)/.ssh/authorized_keys\"" 2>/dev/null; then
+    ok "$n acepta la clave del conector de $SRV"
+  else
+    fallo "$n no tiene la clave del conector de $SRV (¿banco recreado?): sh lab/demo-servidor/levantar.sh"
+  fi
+done
 # Contención: la última prueba de Conectividad del propio MDR (sin abrir conexiones: una comprobación por
 # SSH desde aquí aparecería en la consola como actividad desconocida)
 if [ -s "$RUN/token" ]; then
