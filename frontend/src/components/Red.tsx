@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react"
-import { getRed, getTrazas, getWatchlist, useSondeo, type Red as RedDatos, type WatchEntrada, type Decision, type CompromisoActivo } from "@/api"
+import { getRed, getTrazas, getWatchlist, useSondeo, type Red as RedDatos, type WatchEntrada, type Decision } from "@/api"
 import { Cargando, SinConexion } from "@/components/bits"
 import { MapaRed, ESTADO_VISUAL } from "@/components/MapaRed"
 import { PanelEquipo } from "@/components/PanelEquipo"
 import { CompromisoBadge } from "@/components/CompromisoPanel"
-import { origenesDe, cascadaDe } from "@/red"
+import { origenesDe, cascadaDe, podarCompromisosLocales, aplicarCompromisosLocales, type CompromisoLocal } from "@/red"
 import { cn } from "@/lib/utils"
 
 type Capa = "ataques" | "cascada" | "dependencias"
@@ -115,19 +115,20 @@ export function Red({ equipoInicial = null, onVerDecisiones, onVerAtacante, onVe
   const [soloActividad, setSoloActividad] = useState(false)
   const [plegadas, setPlegadas] = useState<Set<string>>(new Set())
   const [busca, setBusca] = useState("")
-  const [compLocal, setCompLocal] = useState<Record<string, CompromisoActivo>>({})
+  const [compLocal, setCompLocal] = useState<Record<string, CompromisoLocal>>({})
+  // cada sondeo nuevo poda lo local que el servidor ya refleja (o que caducó): luego manda el servidor
+  useEffect(() => {
+    if (red && !("error" in red)) setCompLocal((prev) => {
+      if (Object.keys(prev).length === 0) return prev
+      const quedan = podarCompromisosLocales(prev, red.nodos, Date.now())
+      return Object.keys(quedan).length === Object.keys(prev).length ? prev : quedan
+    })
+  }, [red])
   const trazasArr: Decision[] = Array.isArray(trazas) ? trazas : []
   const origenes = useMemo(() => origenesDe(Array.isArray(trazas) ? trazas : [], 4), [trazas])
   if (!red) return <Cargando />
   if ("error" in red) return <SinConexion />
-  const redVista: RedDatos = Object.keys(compLocal).length === 0 ? red : {
-    ...red,
-    nodos: red.nodos.map((n) => {
-      const ov = compLocal[n.nombre]
-      if (!ov) return n
-      return { ...n, compromiso: ov.estado === "normal" ? null : ov }
-    }),
-  }
+  const redVista: RedDatos = Object.keys(compLocal).length === 0 ? red : { ...red, nodos: aplicarCompromisosLocales(red.nodos, compLocal) }
   const nodo = redVista.nodos.find((n) => n.nombre === sel)
   // La ventana filtrada completa (hasta 500) para que las gráficas por dispositivo no queden
   // truncadas; la lista de eventos del panel ya acota su propio render.
@@ -188,7 +189,7 @@ export function Red({ equipoInicial = null, onVerDecisiones, onVerAtacante, onVe
           {nodo
             ? <PanelEquipo nodo={nodo} eventos={eventos} todos={trazasArr} watchlist={watchlist}
                 compromiso={nodo.compromiso ?? null}
-                onCompromisoActualizado={(reg) => setCompLocal((prev) => ({ ...prev, [reg.activo]: reg }))}
+                onCompromisoActualizado={(reg) => setCompLocal((prev) => ({ ...prev, [reg.activo]: { reg, t: Date.now() } }))}
                 onVerDecisiones={() => onVerDecisiones(nodo.nombre)}
                 onVerOrigen={(texto) => onVerDecisiones(null, texto)}
                 onVerAtacante={onVerAtacante} />

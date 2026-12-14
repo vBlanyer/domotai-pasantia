@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest"
-import { disposicion, DIM } from "./red"
-import type { Red } from "./api"
+import { disposicion, DIM, podarCompromisosLocales, aplicarCompromisosLocales } from "./red"
+import type { Red, CompromisoActivo } from "./api"
 
 const nodo = (nombre: string, tipo = "servidor", zona: string | null = null) => ({
   nombre, tipo, zona, actividad: { objetivo: 0, origen: 0, contuvo_aqui: 0, pendientes: 0, estado: "sin_actividad" },
@@ -186,5 +186,26 @@ describe("disposicion con una red ramificada", () => {
   it("una zona sin enlaces cuelga del último cortafuegos, como siempre", () => {
     const d = disposicion({ ...TIENDAS, zonas: [...TIENDAS.zonas, { nombre: "Suelta", nodos: [] }] })
     expect(d.ramas.find((r) => r.nombre === "Suelta")!.desde).toBe("fw-tiendas")
+  })
+})
+
+describe("corrección local del compromiso en Red (revisión final, punto 8)", () => {
+  const reg = (estado: string) => ({ activo: "middleware", estado }) as CompromisoActivo
+  const nodo = (estado?: string) => ({ nombre: "middleware", compromiso: estado ? reg(estado) : null })
+  it("mientras el servidor no se ha puesto al día, manda lo que acaba de hacer el operador", () => {
+    const locales = { middleware: { reg: reg("vigilancia"), t: 1000 } }
+    const quedan = podarCompromisosLocales(locales, [nodo("posiblemente_comprometido")], 3000)
+    expect(Object.keys(quedan)).toEqual(["middleware"])
+    expect(aplicarCompromisosLocales([nodo("posiblemente_comprometido")], quedan)[0].compromiso?.estado).toBe("vigilancia")
+  })
+  it("en cuanto el servidor coincide, se descarta: un cambio posterior del servidor (reapertura) se ve", () => {
+    const locales = { middleware: { reg: reg("vigilancia"), t: 1000 } }
+    expect(podarCompromisosLocales(locales, [nodo("vigilancia")], 2000)).toEqual({})
+    expect(aplicarCompromisosLocales([nodo("posiblemente_comprometido")], {})[0].compromiso?.estado).toBe("posiblemente_comprometido")
+  })
+  it("un cierre (normal) coincide con un nodo sin compromiso; y nada dura más de 10 s", () => {
+    expect(podarCompromisosLocales({ middleware: { reg: reg("normal"), t: 1000 } }, [nodo()], 2000)).toEqual({})
+    expect(aplicarCompromisosLocales([nodo("vigilancia")], { middleware: { reg: reg("normal"), t: 1 } })[0].compromiso).toBeNull()
+    expect(podarCompromisosLocales({ middleware: { reg: reg("vigilancia"), t: 1000 } }, [nodo("posiblemente_comprometido")], 11_001)).toEqual({})
   })
 })

@@ -1,4 +1,4 @@
-import type { Red, Decision, NodoRed } from "@/api"
+import type { Red, Decision, NodoRed, CompromisoActivo } from "@/api"
 
 // Medidas del mapa en unidades del viewBox del SVG (escala con el ancho disponible).
 export const DIM = {
@@ -275,4 +275,32 @@ export function resumenRama(nodos: NodoRed[]): { texto: string; borde: string } 
   if (partes.length === 1) partes.push("tranquila")
   const borde = caidos ? "stroke-enrutado" : atacados ? "stroke-critico" : esperan ? "stroke-aviso" : "stroke-border"
   return { texto: partes.join(" · "), borde }
+}
+
+// Lo que el operador acaba de registrar en la ficha de un equipo (Red) se pinta al momento, hasta que el
+// sondeo del servidor coincide con ello —o como mucho 10 s—: a partir de ahí manda el servidor, y un cambio
+// suyo posterior (una reapertura, un vencimiento) se ve.
+export type CompromisoLocal = { reg: CompromisoActivo; t: number }
+const VIDA_LOCAL_MS = 10_000
+const estadoVisto = (c: { estado: string } | null | undefined) => (c && c.estado !== "normal" ? c.estado : "normal")
+
+export function podarCompromisosLocales<N extends { nombre: string; compromiso?: { estado: string } | null }>(
+  locales: Record<string, CompromisoLocal>, nodos: N[], ahora: number,
+): Record<string, CompromisoLocal> {
+  const quedan: Record<string, CompromisoLocal> = {}
+  for (const [activo, l] of Object.entries(locales)) {
+    const n = nodos.find((x) => x.nombre === activo)
+    const alDia = n !== undefined && estadoVisto(n.compromiso) === estadoVisto(l.reg)
+    if (!alDia && ahora - l.t <= VIDA_LOCAL_MS) quedan[activo] = l
+  }
+  return quedan
+}
+
+export function aplicarCompromisosLocales<N extends { nombre: string; compromiso?: CompromisoActivo | null }>(
+  nodos: N[], locales: Record<string, CompromisoLocal>,
+): N[] {
+  return nodos.map((n) => {
+    const l = locales[n.nombre]
+    return l ? { ...n, compromiso: l.reg.estado === "normal" ? null : l.reg } : n
+  })
 }
