@@ -139,10 +139,12 @@ until en_srv 'curl -sf http://127.0.0.1:8787/healthz >/dev/null'; do
   sleep 1
 done
 
-# --- 10. Conectividad: el MDR prueba cada equipo contenible (lo que haría el analista en la consola) ---
+# --- 10. Conectividad: el MDR prueba cada equipo no protegido (lo que haría el analista en la consola) ---
 TOKEN=$(cat "$RUN/token")
-for e in $(python3 -c "import yaml,sys;t=yaml.safe_load(open(sys.argv[1]))['topologia'];print(' '.join(k for k,v in t.items() if isinstance(v,dict) and v.get('ip')))" "$RUN/perfil.yml"); do
-  r=$(en_srv "curl -s -X POST -H 'Authorization: Bearer $TOKEN' -H 'Content-Type: application/json' \
+EQUIPOS=$(en_srv "curl -s -H 'Authorization: Bearer $TOKEN' http://127.0.0.1:8787/api/conectividad" \
+  | python3 -c "import json,sys;print(' '.join(e['nombre'] for e in json.load(sys.stdin)['equipos'] if not e.get('protegido')))")
+for e in $EQUIPOS; do
+  r=$(en_srv "curl -s -X POST -H 'Authorization: Bearer $TOKEN' -H 'Content-Type: application/json' \\
         -d '{\"equipo\":\"$e\"}' http://127.0.0.1:8787/api/conectividad/probar")
   case "$r" in
     *'"estado": "verificada"'*|*'reintentar_en'*) ;;
@@ -150,3 +152,11 @@ for e in $(python3 -c "import yaml,sys;t=yaml.safe_load(open(sys.argv[1]))['topo
   esac
 done
 paso "MDR instalado y configurado en $SRV"
+
+# --- 11. Wazuh envía las alertas al servidor por la red (como el SIEM de un cliente) ---
+if ! docker exec "$WAZUH" sh -c 'ps -eo args | grep -v grep | grep -q reenviar-alertas'; then
+  docker cp "$AQUI/reenviar-alertas.sh" "$WAZUH:/usr/local/bin/reenviar-alertas.sh"
+  docker exec "$WAZUH" chmod 755 /usr/local/bin/reenviar-alertas.sh
+  docker exec -d "$WAZUH" /usr/local/bin/reenviar-alertas.sh "$IP_SRV" 6514
+  paso "Wazuh reenvía las alertas a $SRV:6514"
+fi

@@ -52,16 +52,23 @@ if [ -s "$RUN/token" ]; then
 else
   fallo "sin token: docker exec $SRV mdr analista baja blanyer && sh lab/demo-servidor/levantar.sh"
 fi
-# Contención: la clave del conector entra y el envoltorio deja ejecutar un comando del catálogo
-SSH_CONECTOR="ssh -n -i /var/lib/mdr/conector/clave -o IdentitiesOnly=yes -o BatchMode=yes \
-  -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/var/lib/mdr/conector/known_hosts -o ConnectTimeout=5"
-for par in fw-edge:10.0.0.254 core-db:10.50.0.10; do
-  n=${par%%:*}; ip=${par##*:}
-  if en_srv "sudo -u triaje $SSH_CONECTOR triaje@$ip 'sudo -n /usr/local/sbin/mdr-accion iptables -L -n || sudo -n /usr/local/sbin/mdr-accion ss -tunap' >/dev/null 2>&1"; then
-    ok "el conector contiene en $n ($ip)"
-  else
-    fallo "el conector no puede actuar en $n ($ip): sh lab/demo-servidor/levantar.sh"
-  fi
-done
+# Contención: la última prueba de Conectividad del propio MDR (sin abrir conexiones: una comprobación por
+# SSH desde aquí aparecería en la consola como actividad desconocida)
+if [ -s "$RUN/token" ]; then
+  conect=$(en_srv "curl -s -H 'Authorization: Bearer $(cat "$RUN/token")' http://127.0.0.1:8787/api/conectividad" 2>/dev/null)
+  for n in fw-edge core-db middleware; do
+    if printf "%s" "$conect" | python3 -c "import json,sys;d=json.load(sys.stdin);e=next(e for e in d['equipos'] if e['nombre']=='$n');sys.exit(0 if (e.get('ultima_prueba') or {}).get('estado')=='verificada' else 1)" 2>/dev/null; then
+      ok "el conector contiene en $n (verificado en Conectividad)"
+    else
+      fallo "el conector no está verificado en $n: sh lab/demo-servidor/levantar.sh"
+    fi
+  done
+fi
+
+if docker exec clab-red-cliente-wazuh sh -c 'ps -eo args | grep -v grep | grep -q reenviar-alertas'; then
+  ok "Wazuh reenvía las alertas a $SRV"
+else
+  fallo "el reenvío de alertas no está en marcha: sh lab/demo-servidor/levantar.sh"
+fi
 
 exit $FALLOS
