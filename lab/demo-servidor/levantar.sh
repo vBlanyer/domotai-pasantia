@@ -56,3 +56,97 @@ docker exec "$GESTION" sh -c "sysctl -qw net.ipv4.ip_forward=1
   iptables -t nat -C POSTROUTING -s $IP_SRV -o eth1 -j MASQUERADE 2>/dev/null \
     || iptables -t nat -A POSTROUTING -s $IP_SRV -o eth1 -j MASQUERADE"
 paso "$SRV listo en la red del laboratorio"
+
+# --- 4. El paquete del MDR (el de producción, desde el último commit; no se publica) ---
+VERSION=$(git -C "$RAIZ" describe --tags --always | sed "s/^v//")
+PAQUETE="$RAIZ/dist/mdr-$VERSION.tar.gz"
+if [ ! -f "$PAQUETE" ]; then
+  paso "generando el paquete mdr-$VERSION"
+  (cd "$RAIZ" && sh deploy/empaquetar.sh "$VERSION" >/dev/null)
+fi
+CAMBIO=0
+if [ "$(en_srv 'cat /opt/mdr/VERSION 2>/dev/null' || true)" != "$VERSION" ]; then
+  paso "instalando mdr-$VERSION en $SRV con instalar.sh"
+  docker cp "$PAQUETE" "$SRV:/root/"
+  en_srv "cd /root && tar -xzf mdr-$VERSION.tar.gz && cd mdr-$VERSION && ./instalar.sh" | sed 's/^/   /'
+  CAMBIO=1
+fi
+
+# --- 5. El perfil y la postura del cliente (la red del banco y su último escaneo) ---
+# (sin los comentarios que remiten al repositorio del laboratorio: el cliente no lo tiene)
+sed '/^[[:space:]]*#.*lab\//d' "$RAIZ/backend/mdr/perfiles/bancario.yml" > "$RUN/perfil.yml"
+docker cp "$RUN/perfil.yml" "$SRV:/etc/mdr/perfil.yml"
+docker cp "$RAIZ/lab/campañas/2026-09-22-banco-hallazgos/hallazgos.json" "$SRV:/var/lib/mdr/postura.json"
+en_srv 'chown root:triaje /etc/mdr/perfil.yml && chmod 0640 /etc/mdr/perfil.yml
+  chown triaje:triaje /var/lib/mdr/postura.json && chmod 0600 /var/lib/mdr/postura.json'
+
+# --- 6. mdr configurar: alertas por la red, permitidas solo desde Wazuh ---
+IP_WAZUH=$(docker inspect -f '{{(index .NetworkSettings.Networks "clab").IPAddress}}' "$WAZUH")
+[ -n "$IP_WAZUH" ] || die "no encuentro la IP de Wazuh ($WAZUH)"
+if ! en_srv "grep -qx 'TRIAJE_PERMITIR=$IP_WAZUH' /etc/mdr/triaje.env 2>/dev/null"; then
+  paso "mdr configurar (alertas por la red desde $IP_WAZUH)"
+  # perfil [Enter] · alertas por la red [2] · puerto [Enter = 6514] · IP del SIEM · sin TLS · sin bases DB-IP
+  printf '\n2\n\n%s\n\n\n\n' "$IP_WAZUH" | docker exec -i "$SRV" mdr configurar | sed 's/^/   /'
+  CAMBIO=1
+fi
+
+# --- 7. El conector: su clave en el servidor, dada de alta en los equipos junto a la del laboratorio ---
+NODOS="web-banking api-movil swift-alliance middleware core-db hsm atm taquilla fw-core fw-edge"
+for n in $NODOS; do
+  if ! docker exec "clab-banco-$n" test -x /usr/local/sbin/mdr-accion 2>/dev/null; then
+    paso "el banco no está aprovisionado ($n): banco.sh aprovisionar"
+    sh "$RAIZ/lab/banco/banco.sh" aprovisionar >/dev/null
+    break
+  fi
+done
+en_srv 'install -d -o triaje -g triaje -m 700 /var/lib/mdr/conector
+  [ -f /var/lib/mdr/conector/clave ] || sudo -u triaje ssh-keygen -q -t ed25519 -N "" -C mdr-conector -f /var/lib/mdr/conector/clave'
+PUB=$(en_srv 'cat /var/lib/mdr/conector/clave.pub')
+for n in $NODOS; do
+  docker exec "clab-banco-$n" sh -c "f=\$(getent passwd triaje | cut -d: -f6)/.ssh/authorized_keys
+    grep -qxF '$PUB' \"\$f\" || echo '$PUB' >> \"\$f\""
+done
+IPS="$(cd "$RAIZ" && python3 -m lab.banco.red nodos | tr ' ' '\n' | cut -d: -f2) 10.0.0.1 10.100.0.1 10.0.0.254"
+en_srv ": > /tmp/kh; for ip in $(echo $IPS); do ssh-keyscan -T 5 \$ip 2>/dev/null >> /tmp/kh; done
+  install -o triaje -g triaje -m 600 /tmp/kh /var/lib/mdr/conector/known_hosts && rm -f /tmp/kh"
+
+# --- 8. El analista: cuenta SSH limitada al túnel y token de la consola ---
+[ -f "$RUN/analista" ] || ssh-keygen -q -t ed25519 -N "" -C blanyer-demo -f "$RUN/analista"
+if ! en_srv 'mdr analista lista' | grep -qx blanyer; then
+  paso "mdr analista alta blanyer"
+  docker cp "$RUN/analista.pub" "$SRV:/root/blanyer.pub"
+  salida=$(en_srv 'mdr analista alta blanyer --clave-ssh /root/blanyer.pub')
+  echo "$salida" | grep -E '^  [0-9a-f]{40,}$' | tr -d ' ' > "$RUN/token"
+  chmod 600 "$RUN/token"
+  [ -s "$RUN/token" ] || die "no se pudo leer el token de la salida de mdr analista"
+fi
+
+# --- 9. Bases de países y organizaciones: las de muestra del laboratorio, en el formato de DB-IP Lite ---
+if ! en_srv 'test -f /var/lib/mdr/dbip-country-lite.csv.gz && test -f /var/lib/mdr/dbip-asn-lite.csv.gz'; then
+  paso "mdr instalar-geoip / instalar-asn (bases de muestra)"
+  gzip -c "$RAIZ/lab/geo_demo/geoip-muestra.csv" > "$RUN/dbip-country-lite.csv.gz"
+  gzip -c "$RAIZ/lab/geo_demo/asn-muestra.csv" > "$RUN/dbip-asn-lite.csv.gz"
+  docker cp "$RUN/dbip-country-lite.csv.gz" "$SRV:/root/"
+  docker cp "$RUN/dbip-asn-lite.csv.gz" "$SRV:/root/"
+  en_srv 'mdr instalar-geoip /root/dbip-country-lite.csv.gz && mdr instalar-asn /root/dbip-asn-lite.csv.gz' | sed 's/^/   /'
+  CAMBIO=1
+fi
+
+[ "$CAMBIO" = 0 ] || en_srv 'systemctl restart mdr-triaje'
+i=0
+until en_srv 'curl -sf http://127.0.0.1:8787/healthz >/dev/null'; do
+  i=$((i + 1)); [ "$i" -le 30 ] || die "la consola no responde: docker exec $SRV journalctl -u mdr-triaje -n 30"
+  sleep 1
+done
+
+# --- 10. Conectividad: el MDR prueba cada equipo contenible (lo que haría el analista en la consola) ---
+TOKEN=$(cat "$RUN/token")
+for e in $(python3 -c "import yaml,sys;t=yaml.safe_load(open(sys.argv[1]))['topologia'];print(' '.join(k for k,v in t.items() if isinstance(v,dict) and v.get('ip')))" "$RUN/perfil.yml"); do
+  r=$(en_srv "curl -s -X POST -H 'Authorization: Bearer $TOKEN' -H 'Content-Type: application/json' \
+        -d '{\"equipo\":\"$e\"}' http://127.0.0.1:8787/api/conectividad/probar")
+  case "$r" in
+    *'"estado": "verificada"'*|*'reintentar_en'*) ;;
+    *) echo "   aviso: $e no queda verificado: $(echo "$r" | cut -c1-160)" ;;
+  esac
+done
+paso "MDR instalado y configurado en $SRV"
