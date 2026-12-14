@@ -1,5 +1,6 @@
 """Interfaz de análisis (clasificar/justificar) con implementación baseline determinista."""
 import re
+from datetime import datetime
 from mdr.motor.postura import postura_de, resumen_otros_expuestos
 from mdr.motor import actores, familias, servicios
 
@@ -105,9 +106,15 @@ def enriquecer(alerta, hallazgos, perfil):
 
 
 def _hora_corta(ts):
-    """`2026-12-14T09:10:09-0600` -> `09:10` (la hora tal como la escribió el registro); otro texto, tal cual."""
-    m = re.match(r"\d{4}-\d{2}-\d{2}[T ](\d{2}:\d{2})", str(ts))
-    return m.group(1) if m else str(ts)
+    """`2026-12-14T15:57:36Z` -> `09:57` en la hora local del servidor, la misma que las líneas de la consola
+    (los registros mezclan UTC y la zona de Wazuh). Sin zona se toma tal cual; si no es una fecha, el texto."""
+    s = str(ts).strip()
+    s = s[:-1] + "+00:00" if s.endswith("Z") else re.sub(r"([+-]\d{2})(\d{2})$", r"\1:\2", s)
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        return str(ts)
+    return (dt.astimezone() if dt.tzinfo else dt).strftime("%H:%M")
 
 
 def aviso_compromiso(contexto, clase, accion_final=None):
