@@ -354,6 +354,46 @@ class TestQuienSeMarcaYQuienSeDesmarca(unittest.TestCase):
             self.assertEqual(reg["historial"][-1]["evento"], "anulado_por_reclasificacion")
 
 
+class TestReaperturaConTarjetaPendiente(unittest.TestCase):
+    """Visto en vivo (14/12): la FIM repetida durante la vigilancia se plegaba sobre la tarjeta FIM
+    original, aún pendiente, y el equipo no se reabría."""
+
+    def _fim(self, n):
+        return json.dumps({"id": f"f{n}", "timestamp": f"2026-12-14T10:0{n}:00+0000",
+                           "rule": {"id": "100400", "level": 10, "groups": ["syscheck"]},
+                           "agent": {"name": "middleware"}, "predecoder": {"hostname": "middleware"},
+                           "full_log": "ossec-fim[1200]: integridad: checksum de '/etc/x' cambiado"})
+
+    def test_fim_durante_la_vigilancia_reabre_aunque_su_tarjeta_siga_pendiente(self):
+        with tempfile.TemporaryDirectory() as td:
+            ruta_comp = os.path.join(td, "compromisos.json")
+            estado = tablero.EstadoTablero()
+            from mdr.servicio import identificador
+            # un solo numerador, como en el daemon (dos ejecutar() repetirían el id 0001)
+            kw = dict(salida_traza=io.StringIO(), escribir=lambda *_: None, estado_web=estado,
+                      ruta_compromisos=ruta_comp, perfil_fn=lambda: stream.perfil_con_vigilancia(PERFIL, None, ruta_comp),
+                      numerador=identificador.Numerador(identificador.prefijo_de(PERFIL)))
+            stream.ejecutar([self._fim(1), None], HALLAZGOS, PERFIL, "banco", CATALOGO, lambda *_: (0, "ok"), **kw)
+            self.assertEqual(compromisos.cargar(ruta=ruta_comp)["middleware"]["estado"], "posiblemente_comprometido")
+            compromisos.transicionar("middleware", "remediar", nota="limpio", criterio="erradicado",
+                                     verificaciones=["OBS_PROCESOS"], perfil=PERFIL, ruta=ruta_comp)
+            self.assertEqual(compromisos.cargar(ruta=ruta_comp)["middleware"]["estado"], "vigilancia")
+            stream.ejecutar([self._fim(2), None], HALLAZGOS, PERFIL, "banco", CATALOGO, lambda *_: (0, "ok"), **kw)
+            reg = compromisos.cargar(ruta=ruta_comp)["middleware"]
+            self.assertEqual(reg["estado"], "posiblemente_comprometido")
+            self.assertEqual(reg["reaperturas"], 1)
+
+    def test_sin_vigilancia_la_repeticion_se_suma_a_su_tarjeta(self):
+        with tempfile.TemporaryDirectory() as td:
+            ruta_comp = os.path.join(td, "compromisos.json")
+            estado = tablero.EstadoTablero()
+            kw = dict(salida_traza=io.StringIO(), escribir=lambda *_: None, estado_web=estado,
+                      ruta_compromisos=ruta_comp, perfil_fn=lambda: stream.perfil_con_vigilancia(PERFIL, None, ruta_comp))
+            stream.ejecutar([self._fim(1), self._fim(2), None], HALLAZGOS, PERFIL, "banco", CATALOGO,
+                            lambda *_: (0, "ok"), **kw)
+            self.assertEqual(len(estado.decisiones_pendientes()), 1)
+
+
 class TestApiRbacYPersistenciaDb(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

@@ -555,11 +555,14 @@ def perfil_con_vigilancia(perfil, ruta_watchlist, ruta_compromisos=None, puente_
     return out
 
 
-def _alerta_toca_comprometido(alerta, perfil):
-    """True si el activo destino o la IP origen pertenecen a un equipo comprometido o en vigilancia."""
+def _alerta_toca_comprometido(alerta, perfil, estados=None):
+    """True si el activo destino o la IP origen pertenecen a un equipo comprometido o en vigilancia
+    (`estados` acota a esos estados del equipo, p. ej. {"vigilancia"})."""
     mapa = (perfil or {}).get("activos_comprometidos")
     if not isinstance(mapa, dict) or not mapa:
         return False
+    if estados is not None:
+        mapa = {k: v for k, v in mapa.items() if (v or {}).get("estado") in estados}
     activo = (alerta or {}).get("activo")
     if activo and activo in mapa:
         return True
@@ -1209,7 +1212,10 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
             inc["representante"][rafaga.CAMPO] = ventana_rafaga.contar(inc["representante"].get("origen_ip"))
             inc["representante"][rafaga.CAMPO_LARGO] = ventana_larga.contar(inc["representante"].get("origen_ip"))
             clave = _clave_supresion(inc)
-            if suprimir and estado_web is not None:
+            if (suprimir and estado_web is not None
+                    # un equipo en vigilancia ya se remedió después de esa tarjeta: la señal nueva tiene
+                    # que decidirse (y reabrirlo), no sumarse a la tarjeta de antes de la remediación
+                    and not _alerta_toca_comprometido(inc["representante"], perfil_fn(), {"vigilancia"})):
                 # Ya espera al analista: se suma a su tarjeta sin triar ni ejecutar otra vez (antes
                 # cada repetición repetía el SSH contra el host caído antes de deduplicar). También sin
                 # IP de origen (FIM, DoS, malware): la cola ya las sumaba a su tarjeta, pero después de
