@@ -221,11 +221,13 @@ def _ip_de_activo(activo, perfil):
 
 
 def _activo_por_ip(ip, perfil):
-    """Si `ip` corresponde a un activo/dispositivo inventariado del perfil, devuelve su nombre."""
+    """Si `ip` corresponde a un activo interno inventariado del perfil, devuelve su nombre."""
     if not ip or not isinstance(perfil, dict):
         return None
     quien = actores.quien_es(ip, perfil)
-    if quien and quien.get("tipo") in ("activo_interno", "dispositivo_red") and quien.get("nombre"):
+    # Solo un activo interno: un dispositivo de red (firewall, router) reenvía tráfico ajeno y figura
+    # como origen sin haber originado nada (D3 del plan de compromisos).
+    if quien and quien.get("tipo") == "activo_interno" and quien.get("nombre"):
         return quien["nombre"]
     return None
 
@@ -409,6 +411,57 @@ def registrar_desde_decision(decision, alerta=None, perfil=None, ruta=None, puen
         if modificado:
             _escribir_mapa(mapa, ruta=ruta, puente_db=puente_db, operador="sistema", ts=ts_ahora)
 
+    if escribir_traza is not None:
+        for c in cambios:
+            escribir_traza(c["evento_traza"])
+    return cambios
+
+
+def anular_por_reclasificacion(id_decision, operador=None, ruta=None, puente_db=None,
+                               escribir_traza=None, ahora=None):
+    """El analista reclasificó como falso positivo la decisión `id_decision`: retira su señal.
+
+    Por cada equipo con un disparador de esa decisión: lo quita; si no le queda ninguna señal (ni un
+    marcado manual) y sigue en `posiblemente_comprometido`, vuelve a `normal`
+    (`anulado_por_reclasificacion`); si no, conserva el estado y anota `senal_retirada` (otras señales,
+    o un analista que ya lo investiga, siguen mandando). Devuelve los cambios como
+    `registrar_desde_decision`."""
+    if not id_decision:
+        return []
+    ts_ahora = ahora or ahora_iso()
+    operador_limpio = _limpiar(operador, 96) or "operador"
+    cambios = []
+    with _LOCK:
+        mapa = _leer_mapa(ruta=ruta, puente_db=puente_db)
+        _aplicar_vencimientos(mapa, ahora=ts_ahora)
+        for activo, prev in list(mapa.items()):
+            if not isinstance(prev, dict):
+                continue
+            disps = list(prev.get("disparadores") or [])
+            restantes = [d for d in disps if d.get("id_decision") != id_decision]
+            if len(restantes) == len(disps):
+                continue
+            est_prev = prev.get("estado") or "normal"
+            hist = list(prev.get("historial") or [])
+            desde = str(prev.get("desde") or "")
+            manual = any(h.get("evento") == "marcado_manual" and str(h.get("ts") or "") >= desde for h in hist)
+            if not restantes and not manual and est_prev == "posiblemente_comprometido":
+                evento, est_nuevo, cerrado_en = "anulado_por_reclasificacion", "normal", ts_ahora
+            else:
+                evento, est_nuevo, cerrado_en = "senal_retirada", est_prev, prev.get("cerrado_en")
+            nota = f"Decisión {id_decision} reclasificada como falso positivo"
+            hist.append({"ts": ts_ahora, "evento": evento, "estado_anterior": est_prev, "estado_nuevo": est_nuevo,
+                         "operador": operador_limpio, "id_decision": id_decision, "nota": nota})
+            reg = {**prev, "estado": est_nuevo, "actualizado_en": ts_ahora, "cerrado_en": cerrado_en,
+                   "ultimo_operador": operador_limpio, "disparadores": restantes,
+                   "historial": hist[-_TOPE_HISTORIAL:]}
+            mapa[activo] = reg
+            ev_traza = _evento_traza(activo=activo, evento=evento, estado_anterior=est_prev, estado_nuevo=est_nuevo,
+                                     ts=ts_ahora, operador=operador_limpio, nota=nota, id_decision=id_decision)
+            cambios.append({"activo": activo, "estado_anterior": est_prev, "estado_nuevo": est_nuevo,
+                            "evento": evento, "registro": reg, "evento_traza": ev_traza})
+        if cambios:
+            _escribir_mapa(mapa, ruta=ruta, puente_db=puente_db, operador=operador_limpio, ts=ts_ahora)
     if escribir_traza is not None:
         for c in cambios:
             escribir_traza(c["evento_traza"])

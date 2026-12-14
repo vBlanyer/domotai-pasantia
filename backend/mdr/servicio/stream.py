@@ -1004,6 +1004,15 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
             return
         try:
             from mdr.servicio import compromisos
+            if (decision.get("veredicto_humano") == "reclasificar"
+                    and str(decision.get("clase_reclasificada") or "").startswith("fp_")):
+                # el analista dijo «falso positivo»: se retira la señal que esa decisión dio (D2)
+                for c in compromisos.anular_por_reclasificacion(
+                        decision.get("id_decision"), operador=decision.get("veredicto_por"),
+                        ruta=ruta_compromisos, puente_db=puente_db, escribir_traza=escribir_traza):
+                    if c["evento"] == "anulado_por_reclasificacion":
+                        escribir(f"✓ Compromiso anulado: {validacion.texto_terminal(c.get('activo'))}")
+                return
             cambios = compromisos.registrar_desde_decision(
                 decision, alerta=alerta, perfil=perfil_fn(),
                 ruta=ruta_compromisos, puente_db=puente_db, escribir_traza=escribir_traza,

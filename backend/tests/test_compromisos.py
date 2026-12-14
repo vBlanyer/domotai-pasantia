@@ -1,4 +1,5 @@
 """Pruebas del ciclo de vida de equipos posiblemente comprometidos (post-explotación) y sus 4 medidas lógicas."""
+import io
 import json
 import os
 import tempfile
@@ -228,6 +229,105 @@ class TestMedidasLogicasMotorYStream(unittest.TestCase):
                 )
             self.assertEqual(res["suprimidas"], 0)
             self.assertEqual(res["incidentes"], 2)
+
+
+class TestQuienSeMarcaYQuienSeDesmarca(unittest.TestCase):
+    """D2 (reclasificar como FP desmarca; rechazar no) y D3 (lateral solo desde activos internos)."""
+
+    def _decision_lateral(self, origen_ip):
+        return {"id_decision": "L-1", "clase": "vp_intento_acceso", "activo": "core-db",
+                "timestamp": "2026-12-14T10:00:00Z", "contexto": {"origen_ip": origen_ip}}
+
+    def test_lateral_no_marca_dispositivos_de_red(self):
+        disp = compromisos.detectar_disparadores(self._decision_lateral("10.10.0.1"), perfil=PERFIL)   # fw-borde
+        self.assertNotIn("fw-borde", [d["activo"] for d in disp])
+
+    def test_lateral_marca_activo_interno(self):
+        disp = compromisos.detectar_disparadores(self._decision_lateral("10.20.0.20"), perfil=PERFIL)  # middleware
+        d = next(d for d in disp if d["activo"] == "middleware")
+        self.assertEqual(d["motivo"], "movimiento_lateral_interno")
+
+    def _marcar_por(self, ruta, *ids):
+        for i, id_dec in enumerate(ids):
+            compromisos.registrar_desde_decision(
+                {"id_decision": id_dec, "clase": "vp_exfiltracion", "activo": "web-banking",
+                 "timestamp": f"2026-12-14T10:0{i}:00Z"}, perfil=PERFIL, ruta=ruta, ahora=f"2026-12-14T10:0{i}:05Z")
+
+    def test_reclasificar_fp_desmarca_si_era_la_unica_senal(self):
+        with tempfile.TemporaryDirectory() as td:
+            ruta = os.path.join(td, "c.json")
+            self._marcar_por(ruta, "D-1")
+            trazas = []
+            cambios = compromisos.anular_por_reclasificacion("D-1", operador="laura", ruta=ruta,
+                                                             escribir_traza=trazas.append, ahora="2026-12-14T11:00:00Z")
+            reg = compromisos.cargar(ruta=ruta)["web-banking"]
+            self.assertEqual(reg["estado"], "normal")
+            self.assertEqual(reg["historial"][-1]["evento"], "anulado_por_reclasificacion")
+            self.assertEqual(reg["cerrado_en"], "2026-12-14T11:00:00Z")
+            self.assertEqual([c["estado_nuevo"] for c in cambios], ["normal"])
+            self.assertEqual(trazas[0]["tipo"], "compromiso_activo")
+            self.assertEqual(trazas[0]["id_decision_origen"], "D-1")
+            self.assertEqual(trazas[0]["operador"], "laura")
+
+    def test_reclasificar_fp_con_mas_senales_no_desmarca(self):
+        with tempfile.TemporaryDirectory() as td:
+            ruta = os.path.join(td, "c.json")
+            self._marcar_por(ruta, "D-1", "D-2")
+            cambios = compromisos.anular_por_reclasificacion("D-1", ruta=ruta, ahora="2026-12-14T11:00:00Z")
+            reg = compromisos.cargar(ruta=ruta)["web-banking"]
+            self.assertEqual(reg["estado"], "posiblemente_comprometido")
+            self.assertFalse(any(d.get("id_decision") == "D-1" for d in reg["disparadores"]))
+            self.assertEqual(reg["historial"][-1]["evento"], "senal_retirada")
+            self.assertEqual([c["evento"] for c in cambios], ["senal_retirada"])
+
+    def test_reclasificar_fp_no_desmarca_un_marcado_manual(self):
+        with tempfile.TemporaryDirectory() as td:
+            ruta = os.path.join(td, "c.json")
+            compromisos.transicionar("web-banking", "marcar", nota="lo vi yo", operador="ana", perfil=PERFIL,
+                                     ruta=ruta, ahora="2026-12-14T09:00:00Z")
+            self._marcar_por(ruta, "D-1")
+            compromisos.anular_por_reclasificacion("D-1", ruta=ruta, ahora="2026-12-14T11:00:00Z")
+            self.assertEqual(compromisos.cargar(ruta=ruta)["web-banking"]["estado"], "posiblemente_comprometido")
+
+    def test_anular_una_decision_que_no_marco_nada_no_cambia_nada(self):
+        with tempfile.TemporaryDirectory() as td:
+            ruta = os.path.join(td, "c.json")
+            self._marcar_por(ruta, "D-1")
+            self.assertEqual(compromisos.anular_por_reclasificacion("D-9", ruta=ruta), [])
+            self.assertEqual(compromisos.cargar(ruta=ruta)["web-banking"]["estado"], "posiblemente_comprometido")
+
+    def _stream_web_exfil(self, td):
+        """Una exfiltración desde web-banking que va a Aprobaciones (PERFIL retiene); devuelve (estado, pid, ruta)."""
+        ruta_comp = os.path.join(td, "compromisos.json")
+        linea = json.dumps({"id": "e1", "timestamp": "2026-12-14T10:05:00+0000",
+                            "rule": {"id": "100700", "level": 12, "groups": ["ids", "attack", "c2"]},
+                            "agent": {"name": "web-banking"}, "predecoder": {"hostname": "web-banking"},
+                            "data": {"srcip": "10.10.0.10", "dstip": "203.0.113.66"}})
+        estado = tablero.EstadoTablero()
+        stream.ejecutar([linea, None], HALLAZGOS, PERFIL, "banco", CATALOGO, lambda *_: (0, "ok"),
+                        salida_traza=io.StringIO(), escribir=lambda *_: None, estado_web=estado,
+                        ruta_compromisos=ruta_comp, perfil_fn=lambda: stream.perfil_con_vigilancia(PERFIL, None, ruta_comp))
+        pend = estado.decisiones_pendientes()
+        self.assertEqual(len(pend), 1)
+        self.assertEqual(compromisos.cargar(ruta=ruta_comp)["web-banking"]["estado"], "posiblemente_comprometido")
+        return estado, pend[0]["id"], ruta_comp
+
+    def test_rechazar_no_desmarca(self):
+        with tempfile.TemporaryDirectory() as td:
+            estado, pid, ruta_comp = self._stream_web_exfil(td)
+            self.assertTrue(estado.resolver_decision(pid, "2", operador="laura"))   # rechazar
+            self.assertEqual(compromisos.cargar(ruta=ruta_comp)["web-banking"]["estado"], "posiblemente_comprometido")
+
+    def test_reclasificar_fp_en_stream_desmarca(self):
+        with tempfile.TemporaryDirectory() as td:
+            estado, pid, ruta_comp = self._stream_web_exfil(td)
+            self.assertTrue(estado.resolver_decision(pid, "3", operador="laura"))   # reclasificar -> clases
+            clases = estado.ver_decision(pid)["clases"]
+            i = next(n for n, c in enumerate(clases, 1) if c.startswith("fp_"))
+            self.assertTrue(estado.resolver_decision(pid, str(i), operador="laura"))
+            reg = compromisos.cargar(ruta=ruta_comp)["web-banking"]
+            self.assertEqual(reg["estado"], "normal")
+            self.assertEqual(reg["historial"][-1]["evento"], "anulado_por_reclasificacion")
 
 
 class TestApiRbacYPersistenciaDb(unittest.TestCase):
