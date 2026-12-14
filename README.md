@@ -20,7 +20,7 @@ recomendado para una primera prueba. El **completo** levanta la demo en vivo.
 
 ```bash
 # a. Las suites del núcleo deben dar OK (≈80 s en total)
-PYTHONPATH=.:backend python3 -m unittest discover -s backend/tests       # 1850 tests
+PYTHONPATH=.:backend python3 -m unittest discover -s backend/tests       # 1860 tests
 PYTHONPATH=.:backend python3 -m unittest discover -s evaluacion/tests    # 71 tests
 
 # b. Reproduce la evaluación frente al baseline de Wazuh (determinista, sin modelo)
@@ -74,10 +74,10 @@ En otra terminal, **lanza ataques** por menú: `sh lab/banco/banco.sh atacar`. A
 
 | Componente | Dónde | Estado |
 |------------|-------|--------|
-| **Motor de triaje** (ingesta → clasifica → política → perfil de cliente → traza → acción con validación humana) | [`backend/mdr/`](backend/mdr/) | Funcional, **1850 tests** |
+| **Motor de triaje** (ingesta → clasifica → política → perfil de cliente → traza → acción con validación humana) | [`backend/mdr/`](backend/mdr/) | Funcional, **1860 tests** |
 | **Justificador con LLM real + RAG** (LLM local o remoto Pepo/`soresu-llm`; recuperación aumentada local con embedder bge-m3 sobre corpus de MITRE/D3FEND/reglas/descartes, dependiente de la clase decidida) | [`backend/mdr/explicacion/justificador_llm.py`](backend/mdr/explicacion/justificador_llm.py), [`backend/mdr/explicacion/rag.py`](backend/mdr/explicacion/rag.py) | Funcional (GPU local o Pepo) |
 | **Daemon en tiempo real** (agrupa en incidentes; valida con el analista; `--sin-llm`/`--con-llm`/`--agente`; healthcheck `/healthz`) | [`backend/mdr/servicio/stream.py`](backend/mdr/servicio/stream.py) | Funcional |
-| **Consola web** (17 vistas en el menú: Panel, Consola, Aprobaciones, Contenciones activas + *kill switch*, Decisiones, Incidentes, **Red**, Ubicaciones, Watchlist, Trazas, **Asistente IA**, Informe en PDF, Políticas de respuesta, Asistente de red, Conectividad v2, Operadores y Estado de servicios) | [`backend/mdr/servicio/tablero.py`](backend/mdr/servicio/tablero.py), [`frontend/`](frontend/) | Funcional, **611 tests** (React/TS) |
+| **Consola web** (17 vistas en el menú: Panel, Consola, Aprobaciones, Contenciones activas + *kill switch*, Decisiones, Incidentes, **Red**, Ubicaciones, Watchlist, Trazas, **Asistente IA**, Informe en PDF, Políticas de respuesta, Asistente de red, Conectividad v2, Operadores y Estado de servicios) | [`backend/mdr/servicio/tablero.py`](backend/mdr/servicio/tablero.py), [`frontend/`](frontend/) | Funcional, **614 tests** (React/TS) |
 | **Agente de mitigación** (ReAct: contiene en el host, escala al cortafuegos solo si falla; respeta el filtro del perfil) | [`backend/mdr/explicacion/agente_mitigacion.py`](backend/mdr/explicacion/agente_mitigacion.py) | Funcional, salida restringida por esquema; experimental |
 | **Laboratorio** (Containerlab: red de cliente con Wazuh, auditor Nmap, objetivos; banco de 14 nodos con lanzador de las 10 familias; oficina; laboratorio portátil sin Containerlab; demo de geolocalización) | [`lab/`](lab/) | Ejecutable, **196 tests** del banco + 9 de la oficina + 14 del portátil + 12 de la demo |
 | **Despliegue en producción** (instalar.sh, `mdr configurar · analista · operador-db · bd-estado · estado · escanear · instalar-geoip · validar-politica`, política de la empresa en `politica.yml`, PostgreSQL + RBAC por token, servicio systemd, paquete del cliente) | [`deploy/`](deploy/), [`bin/mdr`](bin/mdr) | Funcional; manual de producción |
