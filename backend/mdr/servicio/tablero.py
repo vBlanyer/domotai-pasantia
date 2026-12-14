@@ -194,6 +194,14 @@ class EstadoTablero:
                           file=sys.stderr)
         return pid
 
+    def jubilar_claves(self, claves):
+        """Las tarjetas en cola con alguna de `claves` dejan de recoger repeticiones (su clave se aparta):
+        lo que llegue después se decide aparte. Para un equipo remediado mientras su tarjeta esperaba."""
+        with self._lock:
+            for p in self._cola.values():
+                if p.get("clave") in claves:
+                    p["clave"] = ("antes_de_remediar", p["id"], p.get("clave"))
+
     def sumar_repeticion(self, claves, n=1):
         """Si hay en cola una decisión con alguna de `claves`, suma `n` repeticiones a su contador y
         devuelve su id_decision (el `sN` que se trazará al resolverla); si no, None. El daemon lo

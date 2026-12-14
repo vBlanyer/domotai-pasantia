@@ -382,6 +382,14 @@ class TestReaperturaConTarjetaPendiente(unittest.TestCase):
             reg = compromisos.cargar(ruta=ruta_comp)["middleware"]
             self.assertEqual(reg["estado"], "posiblemente_comprometido")
             self.assertEqual(reg["reaperturas"], 1)
+            # la decisión que reabre tiene su propia tarjeta y está en la traza (revisión final, punto 1)
+            origen = reg["disparadores"][-1]["id_decision"]
+            self.assertIn(origen, [p["decision"]["id_decision"] for p in estado.decisiones_pendientes()])
+            traza_txt = kw["salida_traza"].getvalue()
+            self.assertIn(f'"id_decision": "{origen}"', traza_txt)
+            # y una tercera FIM se suma a la tarjeta nueva, no a la de antes de remediar
+            stream.ejecutar([self._fim(3), None], HALLAZGOS, PERFIL, "banco", CATALOGO, lambda *_: (0, "ok"), **kw)
+            self.assertEqual(len(estado.decisiones_pendientes()), 2)
 
     def test_sin_vigilancia_la_repeticion_se_suma_a_su_tarjeta(self):
         with tempfile.TemporaryDirectory() as td:

@@ -1213,9 +1213,11 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
             inc["representante"][rafaga.CAMPO_LARGO] = ventana_larga.contar(inc["representante"].get("origen_ip"))
             clave = _clave_supresion(inc)
             if (suprimir and estado_web is not None
-                    # un equipo en vigilancia ya se remedió después de esa tarjeta: la señal nueva tiene
-                    # que decidirse (y reabrirlo), no sumarse a la tarjeta de antes de la remediación
-                    and not _alerta_toca_comprometido(inc["representante"], perfil_fn(), {"vigilancia"})):
+                    and _alerta_toca_comprometido(inc["representante"], perfil_fn(), {"vigilancia"})):
+                # un equipo en vigilancia ya se remedió después de esa tarjeta: la señal nueva tiene que
+                # decidirse en su propia tarjeta (y reabrirlo), no sumarse a la de antes de la remediación
+                estado_web.jubilar_claves({clave, ("escalada", *clave)})
+            if suprimir and estado_web is not None:
                 # Ya espera al analista: se suma a su tarjeta sin triar ni ejecutar otra vez (antes
                 # cada repetición repetía el SSH contra el host caído antes de deduplicar). También sin
                 # IP de origen (FIM, DoS, malware): la cola ya las sumaba a su tarjeta, pero después de
