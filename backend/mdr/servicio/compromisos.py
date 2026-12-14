@@ -167,12 +167,34 @@ def _escribir_mapa(mapa, ruta=None, puente_db=None, operador=None, ts=None):
             pass
 
 
+_AUDITOR = None
+
+
+def fijar_auditor(fn):
+    """Quién escribe en la traza los cambios que no pide nadie (el vencimiento de una vigilancia, que
+    puede ocurrir al leer el estado desde la API). El daemon pasa su `escribir_traza`; None lo quita."""
+    global _AUDITOR
+    _AUDITOR = fn
+
+
+def _emitir(eventos):
+    if _AUDITOR is None:
+        return
+    for ev in eventos:
+        try:
+            _AUDITOR(ev)
+        except Exception as e:    # una traza cerrada o caída no rompe la lectura del estado
+            print(f"[aviso] compromisos: no se pudo trazar {ev.get('evento')} de {ev.get('activo')} "
+                  f"({type(e).__name__}: {e})", file=sys.stderr)
+
+
 def _aplicar_vencimientos(mapa, ahora=None):
     """Solo las ventanas de `vigilancia` vencidas pasan a `normal`; `posiblemente_comprometido` y
-    `en_investigacion` JAMÁS caducan solos."""
+    `en_investigacion` JAMÁS caducan solos. Devuelve los registros de traza de cada vencimiento (se emiten
+    con `_emitir` FUERA del lock)."""
     ahora_dt = _parsear_ts(ahora) or datetime.now(timezone.utc)
     ahora_str = ahora_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
-    cambiado = False
+    eventos = []
     for activo, reg in list(mapa.items()):
         if not isinstance(reg, dict):
             continue
@@ -197,17 +219,21 @@ def _aplicar_vencimientos(mapa, ahora=None):
                 "actualizado_en": ahora_str,
                 "historial": hist[-_TOPE_HISTORIAL:],
             }
-            cambiado = True
-    return cambiado
+            eventos.append(_evento_traza(activo=activo, evento="vigilancia_completada",
+                                         estado_anterior="vigilancia", estado_nuevo="normal", ts=ahora_str,
+                                         operador="sistema", nota=hist[-1]["nota"]))
+    return eventos
 
 
 def cargar(ruta=None, puente_db=None, ahora=None):
     """Devuelve el mapa {activo: registro} actual (aplicando vencimientos de vigilancia)."""
     with _LOCK:
         mapa = _leer_mapa(ruta=ruta, puente_db=puente_db)
-        if _aplicar_vencimientos(mapa, ahora=ahora):
+        vencidos = _aplicar_vencimientos(mapa, ahora=ahora)
+        if vencidos:
             _escribir_mapa(mapa, ruta=ruta, puente_db=puente_db, ts=ahora or ahora_iso())
-        return mapa
+    _emitir(vencidos)
+    return mapa
 
 
 def mapa_activos_comprometidos(ruta=None, puente_db=None, perfil=None, ahora=None):
@@ -367,7 +393,7 @@ def registrar_desde_decision(decision, alerta=None, perfil=None, ruta=None, puen
     cambios = []
     with _LOCK:
         mapa = _leer_mapa(ruta=ruta, puente_db=puente_db)
-        _aplicar_vencimientos(mapa, ahora=ts_ahora)
+        vencidos = _aplicar_vencimientos(mapa, ahora=ts_ahora)
         modificado = False
         for d in disparadores:
             activo = d["activo"]
@@ -453,9 +479,9 @@ def registrar_desde_decision(decision, alerta=None, perfil=None, ruta=None, puen
                 "registro": reg,
                 "evento_traza": ev_traza,
             })
-        if modificado:
+        if modificado or vencidos:
             _escribir_mapa(mapa, ruta=ruta, puente_db=puente_db, operador="sistema", ts=ts_ahora)
-
+    _emitir(vencidos)
     if escribir_traza is not None:
         for c in cambios:
             escribir_traza(c["evento_traza"])
@@ -478,7 +504,7 @@ def anular_por_reclasificacion(id_decision, operador=None, ruta=None, puente_db=
     cambios = []
     with _LOCK:
         mapa = _leer_mapa(ruta=ruta, puente_db=puente_db)
-        _aplicar_vencimientos(mapa, ahora=ts_ahora)
+        vencidos = _aplicar_vencimientos(mapa, ahora=ts_ahora)
         for activo, prev in list(mapa.items()):
             if not isinstance(prev, dict):
                 continue
@@ -513,8 +539,9 @@ def anular_por_reclasificacion(id_decision, operador=None, ruta=None, puente_db=
                                      ts=ts_ahora, operador=operador_limpio, nota=nota, id_decision=id_decision)
             cambios.append({"activo": activo, "estado_anterior": est_prev, "estado_nuevo": est_nuevo,
                             "evento": evento, "registro": reg, "evento_traza": ev_traza})
-        if cambios:
+        if cambios or vencidos:
             _escribir_mapa(mapa, ruta=ruta, puente_db=puente_db, operador=operador_limpio, ts=ts_ahora)
+    _emitir(vencidos)
     if escribir_traza is not None:
         for c in cambios:
             escribir_traza(c["evento_traza"])
@@ -585,7 +612,7 @@ def transicionar(activo, accion, nota="", criterio=None, horas_vigilancia=None,
 
     with _LOCK:
         mapa = _leer_mapa(ruta=ruta, puente_db=puente_db)
-        _aplicar_vencimientos(mapa, ahora=ts_ahora)
+        vencidos = _aplicar_vencimientos(mapa, ahora=ts_ahora)
         prev = mapa.get(activo) if isinstance(mapa.get(activo), dict) else None
         est_prev = prev.get("estado") if prev else "normal"
 
@@ -650,6 +677,7 @@ def transicionar(activo, accion, nota="", criterio=None, horas_vigilancia=None,
         }
         mapa[activo] = reg
         _escribir_mapa(mapa, ruta=ruta, puente_db=puente_db, operador=operador_limpio, ts=ts_ahora)
+    _emitir(vencidos)
 
     ev_traza = _evento_traza(
         activo=activo,

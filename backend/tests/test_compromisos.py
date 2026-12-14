@@ -538,6 +538,50 @@ class TestApiRbacYPersistenciaDb(unittest.TestCase):
         self.assertEqual(body["registro"]["estado"], "vigilancia")
 
 
+class TestVencimientoEnLaTraza(unittest.TestCase):
+    """Revisión final, punto 4: el paso vigilancia → normal (el equipo «se da por limpio») queda en la traza."""
+
+    def tearDown(self):
+        compromisos.fijar_auditor(None)
+
+    def test_vencimiento_de_la_vigilancia_deja_registro(self):
+        with tempfile.TemporaryDirectory() as td:
+            ruta = os.path.join(td, "c.json")
+            compromisos.transicionar("web-banking", "marcar", nota="x", perfil=PERFIL, ruta=ruta,
+                                     ahora="2026-12-14T10:00:00Z")
+            compromisos.transicionar("web-banking", "remediar", criterio="erradicado", horas_vigilancia=24,
+                                     verificaciones=["OBS_PROCESOS"], nota="limpio", perfil=PERFIL, ruta=ruta,
+                                     ahora="2026-12-14T10:05:00Z")
+            ev = []
+            compromisos.fijar_auditor(ev.append)
+            compromisos.cargar(ruta=ruta, ahora="2026-12-15T11:00:00Z")
+            self.assertEqual([(e["tipo"], e["evento"], e["estado_anterior"], e["estado_nuevo"]) for e in ev],
+                             [("compromiso_activo", "vigilancia_completada", "vigilancia", "normal")])
+            compromisos.cargar(ruta=ruta, ahora="2026-12-15T12:00:00Z")
+            self.assertEqual(len(ev), 1)       # una sola vez
+
+    def test_un_auditor_que_falla_no_rompe_la_lectura(self):
+        import contextlib
+        with tempfile.TemporaryDirectory() as td:
+            ruta = os.path.join(td, "c.json")
+            compromisos.transicionar("web-banking", "marcar", nota="x", perfil=PERFIL, ruta=ruta, ahora="2026-12-14T10:00:00Z")
+            compromisos.transicionar("web-banking", "remediar", criterio="erradicado", horas_vigilancia=24,
+                                     verificaciones=["OBS_PROCESOS"], nota="l", perfil=PERFIL, ruta=ruta,
+                                     ahora="2026-12-14T10:05:00Z")
+            def roto(_):
+                raise ValueError("I/O operation on closed file")
+            compromisos.fijar_auditor(roto)
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(compromisos.cargar(ruta=ruta, ahora="2026-12-16T00:00:00Z")["web-banking"]["estado"], "normal")
+
+    def test_ejecutar_fija_el_auditor_de_la_traza(self):
+        with tempfile.TemporaryDirectory() as td:
+            ruta = os.path.join(td, "c.json")
+            stream.ejecutar([], HALLAZGOS, PERFIL, "banco", CATALOGO, lambda *_: (0, "ok"),
+                            salida_traza=io.StringIO(), escribir=lambda *_: None, ruta_compromisos=ruta)
+            self.assertIsNotNone(compromisos._AUDITOR)
+
+
 class TestFicheroDeCompromisos(unittest.TestCase):
     """RNF-C03/RNF-C04: el fichero queda 0600 y uno ilegible se aparta, nunca se pisa en silencio."""
 

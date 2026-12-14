@@ -1002,6 +1002,10 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
     perfil_fn = perfil_fn or (lambda: perfil)
     memoria = memoria if memoria is not None else MemoriaDecisiones(perfil)
     _resumen_lock = threading.Lock()
+    if ruta_compromisos or puente_db is not None:
+        # el vencimiento de una vigilancia (que puede saltar al leer el estado) también va a la traza
+        from mdr.servicio import compromisos as _comp
+        _comp.fijar_auditor(escribir_traza)
     def _registrar_compromiso(decision, alerta):
         if not (ruta_compromisos or puente_db is not None):
             return
