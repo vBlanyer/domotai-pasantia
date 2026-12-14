@@ -562,13 +562,17 @@ function nivelDeRiesgo(p: number, factores: string[]): Riesgo {
 }
 
 export function riesgoEquipo(
-  nodo: { nombre: string; criticidad?: string | null; actividad?: { pendientes?: number } },
+  nodo: { nombre: string; criticidad?: string | null; actividad?: { pendientes?: number }; compromiso?: { estado: string } | null },
   eventos: Decision[],
 ): Riesgo {
   const recibidos = eventos.filter((d) => (d.relaciones?.[nodo.nombre] ?? []).includes("objetivo"))
-  if (recibidos.length === 0) return nivelDeRiesgo(0, ["sin ataques recibidos"])
-  const f: string[] = []
-  let p = 0
+  // un equipo comprometido es de riesgo aunque ya no reciba ataques (RF-C09)
+  const est = nodo.compromiso?.estado
+  const pComp = est === "posiblemente_comprometido" || est === "en_investigacion" ? 60 : est === "vigilancia" ? 30 : 0
+  const fComp = pComp === 60 ? "equipo posiblemente comprometido" : pComp === 30 ? "en vigilancia post-remediación" : null
+  if (recibidos.length === 0) return fComp ? nivelDeRiesgo(pComp, [fComp]) : nivelDeRiesgo(0, ["sin ataques recibidos"])
+  const f: string[] = fComp ? [fComp] : []
+  let p = pComp
   const maxPrio = Math.max(0, ...recibidos.map((d) => d.prioridad ?? 0))
   p += maxPrio * 20
   if (maxPrio) f.push(`ataque de prioridad ${maxPrio}`)

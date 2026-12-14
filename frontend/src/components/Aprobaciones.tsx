@@ -115,7 +115,6 @@ function Fila({ p, edadMs, activa, estado, seleccionada, vigilada, onSeleccion, 
           <span className="flex items-center gap-1.5 overflow-hidden whitespace-nowrap">
             <span className="truncate">{resumen}</span>
             {nivel && <span className={cn("shrink-0 rounded px-1.5 text-[11px] font-medium", TONO_PILDORA[nivel.n - 1])}>P{nivel.n}</span>}
-            {p.compromiso && <CompromisoBadge estado={p.compromiso.estado_activo ?? p.compromiso.estado_origen} compacto />}
             {cascada && <span className="shrink-0 rounded bg-critico/15 px-1.5 text-[11px] font-medium text-critico">cascada</span>}
             {p.tipo === "escalada" && <span className="shrink-0 rounded bg-violeta/15 px-1.5 text-[11px] font-medium text-violeta">escalada</span>}
           </span>

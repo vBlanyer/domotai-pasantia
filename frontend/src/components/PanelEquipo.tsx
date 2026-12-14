@@ -80,7 +80,7 @@ export function PanelEquipo({ nodo, eventos, todos = [], watchlist = [], comprom
         </div>
         <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
           <span>{v.icono} {v.texto}</span>
-          <RiesgoBadge r={riesgoEquipo(nodo, eventos)} />
+          <RiesgoBadge r={riesgoEquipo({ ...nodo, compromiso: compActual }, eventos)} />
           {compActual && <CompromisoBadge estado={compActual.estado} compacto />}
         </div>
       </div>

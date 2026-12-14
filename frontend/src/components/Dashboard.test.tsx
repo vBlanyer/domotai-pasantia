@@ -9,7 +9,7 @@ vi.mock("@/api", async (orig) => ({
   operadorActual: () => h.operador,
   actualizarCaso: h.caso,
 }))
-import { getSalud, getMetricas, getMetricasHoy, getPendientes, getVerificacion, getTrazasPanel, getLatido, getConectividad } from "@/api"
+import { getSalud, getMetricas, getMetricasHoy, getPendientes, getVerificacion, getTrazasPanel, getLatido, getConectividad, getCompromisosAbiertos } from "@/api"
 import { Dashboard as Panel } from "./Dashboard"
 import { Toaster } from "@/components/ui/toast"
 import type { ComponentProps } from "react"
@@ -141,6 +141,19 @@ describe("Panel", () => {
     render(<Dashboard conectado={false} />)
     expect(screen.getByText("812")).toBeInTheDocument()
     expect(screen.getAllByText(/Sin conexión|se perdió la conexión/).length).toBeGreaterThan(0)
+  })
+
+  it("«Equipos más atacados» no marca el compromiso (D7: va en Te toca, el mapa y el detalle)", () => {
+    h.fuentes.set(getMetricasHoy, METRICAS)
+    h.fuentes.set(getPendientes, [])
+    h.fuentes.set(getTrazasPanel, [
+      { tipo: "decision", id_decision: "d42", timestamp: hace(5), activo: "web-banking", clase: "vp_intento_acceso", contencion: "contenida" },
+    ])
+    h.fuentes.set(getCompromisosAbiertos, [{ activo: "web-banking", estado: "posiblemente_comprometido" }])
+    render(<Dashboard conectado />)
+    const equipos = screen.getByRole("region", { name: "Equipos más atacados · 24 h" })
+    expect(within(equipos).getByText("web-banking")).toBeInTheDocument()
+    expect(equipos.textContent ?? "").not.toMatch(/comprometido/i)
   })
 
   it("los ítems de «Qué se está atacando», «Equipos más atacados», «Últimas decisiones» y KPIs redirigen con filtro", () => {

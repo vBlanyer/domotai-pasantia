@@ -96,13 +96,16 @@ export function pasosDe(d: Decision, det: Detalle | null): Paso[] {
   const c = det ? contencionDe(det) : null
   const estadoC = (c?.estado ?? (d.contencion as EstadoContencion | undefined) ?? "sin_accion") as EstadoContencion
   const ej = EJECUCION[estadoC] ?? EJECUCION.sin_accion
+  // equipo comprometido: con D1 la contención no se retiene, así que el aviso tiene que verse aquí
+  const avisoCompromiso = (det as { compromiso_contexto?: { texto?: string } | null } | null)?.compromiso_contexto?.texto
   return [
     { titulo: "Alerta del SIEM", estado: "ok", etiqueta: regla != null ? `regla ${regla}` : undefined,
       texto: `${origen ? `de ${origen} ` : ""}contra ${activo ?? "—"}${mitre.length ? ` · ATT&CK ${mitre.join(", ")}` : ""}` },
     { titulo: "Clasificación", estado: d.clase_reclasificada ? "aviso" : "ok",
       etiqueta: d.confianza != null ? `confianza ${d.confianza}` : undefined,
       texto: `${d.clase ? etiquetaClase(d.clase) : "—"}${d.prioridad ? ` · prioridad P${d.prioridad}` : ""}`
-        + (d.clase_reclasificada ? ` · el analista la corrigió a ${etiquetaClase(d.clase_reclasificada)}` : "") },
+        + (d.clase_reclasificada ? ` · el analista la corrigió a ${etiquetaClase(d.clase_reclasificada)}` : "")
+        + (avisoCompromiso ? ` · ${avisoCompromiso}` : "") },
     { titulo: "Propuesta del motor", estado: cascada.length ? "aviso" : propuesta ? "ok" : "neutro",
       texto: `${propuesta ?? "ninguna acción"}${det?.impacto_determinado?.nivel ? ` · impacto ${det.impacto_determinado.nivel}` : ""}`
         + (cascada.length ? ` · tumba en cascada: ${cascada.join(", ")}` : "") },

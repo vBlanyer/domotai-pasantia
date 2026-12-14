@@ -643,3 +643,21 @@ describe("pivotes desde Informe (filtrarDecisiones + claseDeFamilia)", () => {
     expect(claseDeFamilia("desconocida")).toBeNull()
   })
 })
+
+describe("riesgoEquipo con el estado de compromiso (RF-C09)", () => {
+  it("un equipo posiblemente comprometido es de riesgo alto aunque no reciba ataques", () => {
+    const r = riesgoEquipo({ nombre: "web-banking", compromiso: { estado: "posiblemente_comprometido" } }, [])
+    expect(["alto", "critico"]).toContain(r.nivel)
+    expect(r.factores).toContain("equipo posiblemente comprometido")
+    const inv = riesgoEquipo({ nombre: "web-banking", compromiso: { estado: "en_investigacion" } }, [])
+    expect(["alto", "critico"]).toContain(inv.nivel)
+  })
+  it("en vigilancia post-remediación es al menos de riesgo medio", () => {
+    const r = riesgoEquipo({ nombre: "web-banking", compromiso: { estado: "vigilancia" } }, [])
+    expect(["medio", "alto", "critico"]).toContain(r.nivel)
+    expect(r.factores).toContain("en vigilancia post-remediación")
+  })
+  it("sin compromiso (o normal) no cambia", () => {
+    expect(riesgoEquipo({ nombre: "x", compromiso: { estado: "normal" } }, [])).toEqual(riesgoEquipo({ nombre: "x" }, []))
+  })
+})

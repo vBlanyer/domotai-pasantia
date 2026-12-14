@@ -42,6 +42,17 @@ describe("Aprobaciones: origen en vigilancia", () => {
   })
 })
 
+describe("Aprobaciones: equipo comprometido", () => {
+  it("la fila no lo marca (D7); el inspector sí lleva la banda de contexto", () => {
+    h.pendientes = [tarjeta({ activo: "web-banking", origen_ip: "198.51.100.7",
+      compromiso: { activo: "web-banking", estado_activo: "posiblemente_comprometido", texto: "El activo web-banking ya figura como posiblemente comprometido desde 09:10" } } as Partial<Pendiente>)]
+    render(vista())
+    expect(document.querySelector("[data-pendiente]")?.textContent ?? "").not.toMatch(/comprometido/i)
+    expect(screen.getByText("Contexto de post-explotación activo")).toBeInTheDocument()
+    h.pendientes = [tarjeta()]
+  })
+})
+
 describe("Aprobaciones", () => {
   beforeEach(() => { h.aprobar.mockReset(); h.pendientes = [tarjeta()] })
 

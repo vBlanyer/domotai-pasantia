@@ -167,6 +167,13 @@ class TestMedidasLogicasMotorYStream(unittest.TestCase):
         self.assertEqual(clas_comp["clase"], "vp_intento_acceso")
         self.assertEqual(clas_comp["prioridad"], 4)  # base 3 + 1 por origen comprometido
 
+    def test_aviso_lleva_la_hora_corta(self):
+        texto = analisis.aviso_compromiso({"activo_comprometido": {
+            "activo": "web-banking", "estado": "posiblemente_comprometido", "desde": "2026-12-14T09:10:09-0600"}},
+            "vp_intento_acceso", "BLOQUEAR_IP")["texto"]
+        self.assertIn("desde 09:10", texto)
+        self.assertNotIn("2026-12-14T", texto)
+
     def test_nunca_relaja_ni_retiene(self):
         """RNF-C02: con equipos marcados, ninguna familia cambia acción, retención ni filtro; la prioridad no baja."""
         import yaml

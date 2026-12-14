@@ -92,6 +92,14 @@ describe("pasosDe: el recorrido de la decisión en seis pasos", () => {
     expect(p[4]).toMatchObject({ estado: "neutro", etiqueta: "no hizo falta" })
     expect(p[5]).toMatchObject({ estado: "ok", etiqueta: "contenida" })
   })
+  it("el aviso de equipo comprometido sale en el paso «Clasificación» (D1: se contiene sin pasar por Aprobaciones)", () => {
+    const aviso = "El activo web-banking ya figura como posiblemente comprometido desde 09:10 — valorar AISLAR_NODO"
+    const con = pasosDe(d({ clase: "vp_intento_acceso", prioridad: 4 }), { compromiso_contexto: { texto: aviso } } as unknown as Detalle)
+    expect(con[1].texto).toContain(aviso)
+    const sin = pasosDe(d({ clase: "vp_intento_acceso", prioridad: 4 }), {} as unknown as Detalle)
+    expect(sin[1].texto).not.toContain("comprometido")
+    expect(con[1].texto).toBe(`${sin[1].texto} · ${aviso}`)
+  })
   it("veto, corrección del analista, cascada y fallo se marcan", () => {
     const det = { resultado_filtro: "veta", accion_propuesta: "BLOQUEAR_IP", accion_final: null, orden: null,
       impacto_determinado: { activos_afectados_en_cascada: ["api-movil"] } } as unknown as Detalle

@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import {
-  useSondeo, getSalud, getPendientes, getVerificacion, getLatido, getConectividad, getMetricas, getMetricasHoy, getTrazasPanel, getCompromisos,
+  useSondeo, getSalud, getPendientes, getVerificacion, getLatido, getConectividad, getMetricas, getMetricasHoy, getTrazasPanel, getCompromisosAbiertos,
   LIMITE_TRAZAS_PANEL, listaConocida, operadorActual, actualizarCaso, ahoraServidor, type Pendiente, type CompromisoActivo,
 } from "@/api"
 import { DatosCongelados } from "./bits"
-import { CompromisoBadge } from "./CompromisoPanel"
 import { etiquetaClase, SIN_NOMBRE, textoCausa } from "@/datos"
 import { edadTexto } from "@/alertas"
 import { resumenConectividad, horaCorta } from "@/conectividad"
@@ -259,7 +258,7 @@ export function Dashboard({ conectado, ...s }: { conectado: boolean } & Saltos) 
   // el ruido evitado sale de la sesión: los resúmenes de supresión no llevan fecha y el filtro por día no los ve
   const msR = useSondeo(getMetricas, 10000)
   const trR = useSondeo(getTrazasPanel, 10000)
-  const compR = useSondeo(() => getCompromisos(true), 10000)
+  const compR = useSondeo(getCompromisosAbiertos, 10000)
   const ahora = useAhora(5000)
 
   // Un fallo CON datos previos conserva lo último bueno bajo el aviso (no vacía el panel ni pinta ceros).
@@ -268,7 +267,6 @@ export function Dashboard({ conectado, ...s }: { conectado: boolean } & Saltos) 
   const ms = msR && !("error" in msR) ? msR : msR?.datos ?? null
   const pend = listaConocida(pendR)
   const compromisos = useMemo(() => listaConocida(compR) ?? [], [compR])
-  const compPorEquipo = useMemo(() => new Map(compromisos.map((c) => [c.activo, c])), [compromisos])
   const conTrazas = listaConocida(trR) !== null      // sin traza legible, sus cifras son «—», nunca un 0
   const regs = useMemo(() => listaConocida(trR) ?? [], [trR])
   const minuto = Math.floor(ahora / 60_000)
@@ -382,15 +380,7 @@ export function Dashboard({ conectado, ...s }: { conectado: boolean } & Saltos) 
         </Bloque>
         <Bloque titulo="Equipos más atacados · 24 h" extra={<Enlace onClick={s.onVerRed ? () => s.onVerRed!() : undefined}>Red</Enlace>}>
           <Barras
-            filas={atacado.equipos.slice(0, 5).map((e) => {
-              const comp = compPorEquipo.get(e.equipo)
-              return {
-                clave: e.equipo,
-                nombre: <span className="inline-flex items-center gap-1.5 font-mono">{e.equipo}{comp && <CompromisoBadge estado={comp.estado} compacto />}</span>,
-                n: e.n,
-                verde: e.contenidas,
-              }
-            })}
+            filas={atacado.equipos.slice(0, 5).map((e) => ({ clave: e.equipo, nombre: <span className="font-mono">{e.equipo}</span>, n: e.n, verde: e.contenidas }))}
             onElegir={s.onVerRed ? (eq) => s.onVerRed!(eq) : undefined}
             tituloAccion={(eq) => `Abrir ficha de ${eq} en Red`}
           />

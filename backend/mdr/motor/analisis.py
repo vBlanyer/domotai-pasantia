@@ -104,6 +104,12 @@ def enriquecer(alerta, hallazgos, perfil):
     return out
 
 
+def _hora_corta(ts):
+    """`2026-12-14T09:10:09-0600` -> `09:10` (la hora tal como la escribió el registro); otro texto, tal cual."""
+    m = re.match(r"\d{4}-\d{2}-\d{2}[T ](\d{2}:\d{2})", str(ts))
+    return m.group(1) if m else str(ts)
+
+
 def aviso_compromiso(contexto, clase, accion_final=None):
     """Contexto operativo cuando el equipo destino o el equipo origen ya está comprometido o en vigilancia.
     Se adjunta a la decisión y a la tarjeta de Aprobaciones para guiar al analista (p. ej. valorar AISLAR_NODO);
@@ -128,7 +134,7 @@ def aviso_compromiso(contexto, clase, accion_final=None):
         if est in _ESTADOS_COMPROMISO_ACTIVO:
             partes.append(
                 f"El activo {activo_comp.get('activo')} ya figura como {est.replace('_', ' ')}"
-                + (f" desde {desde}" if desde else "")
+                + (f" desde {_hora_corta(desde)}" if desde else "")
                 + (" — valorar AISLAR_NODO" if sugerir_aislar else "")
             )
         else:

@@ -1142,6 +1142,8 @@ export const getRdns = (ip: string) => pedir(`/api/rdns?ip=${encodeURIComponent(
 
 export const getCompromisos = (soloActivos = false) =>
   pedir(soloActivos ? "/api/compromisos?solo_activos=1" : "/api/compromisos", z.array(CompromisoActivoSchema))
+// los abiertos (sin los ya cerrados), con identidad estable para useSondeo
+export const getCompromisosAbiertos = () => getCompromisos(true)
 
 export async function actualizarCompromiso(p: {
   activo: string
