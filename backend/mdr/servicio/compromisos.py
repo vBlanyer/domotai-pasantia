@@ -132,14 +132,29 @@ def _guardar_fichero(ruta, mapa):
 
 
 def _leer_mapa(ruta=None, puente_db=None):
+    """BD y fichero se escriben los dos; si la BD estuvo caída, su copia es vieja. Por equipo gana el
+    registro más reciente (`actualizado_en`): nada marcado durante la caída se olvida al volver."""
+    db = None
     if puente_db is not None:
         try:
             est = puente_db.obtener_estado_sistema(CLAVE_ESTADO_DB)
             if isinstance(est, dict):
-                return dict(est)
+                db = dict(est)
         except Exception:
             pass
-    return _cargar_fichero(ruta)
+    fichero = _cargar_fichero(ruta) if ruta else {}
+    if db is None:
+        return fichero
+    if not fichero:
+        return db
+    def _momento(reg):
+        t = _parsear_ts((reg or {}).get("actualizado_en")) if isinstance(reg, dict) else None
+        return t or datetime.min.replace(tzinfo=timezone.utc)
+    mapa = dict(db)
+    for activo, reg in fichero.items():
+        if activo not in mapa or _momento(reg) > _momento(mapa[activo]):
+            mapa[activo] = reg
+    return mapa
 
 
 def _escribir_mapa(mapa, ruta=None, puente_db=None, operador=None, ts=None):

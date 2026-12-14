@@ -571,6 +571,33 @@ class TestFicheroDeCompromisos(unittest.TestCase):
         self.assertIn("web-banking", compromisos.cargar(ruta=self.ruta))
         self.assertIn("corrupto", err.getvalue())
 
+    def test_caida_de_la_bd_no_hace_olvidar_marcas(self):
+        """Revisión final, punto 2: con BD y fichero, lo marcado mientras la BD estaba caída no se pierde
+        cuando vuelve con su copia vieja."""
+        class BD:
+            caida, valor = False, None
+            def obtener_estado_sistema(self, clave, defecto=None):
+                return defecto if self.caida else (json.loads(json.dumps(self.valor)) if self.valor else defecto)
+            def guardar_estado_sistema(self, clave, valor, operador=None, ts=None):
+                if self.caida:
+                    return False
+                self.valor = json.loads(json.dumps(valor)); return True
+        bd = BD()
+        compromisos.registrar_desde_decision(self.DEC, perfil=PERFIL, ruta=self.ruta, puente_db=bd,
+                                             ahora="2026-12-14T10:00:05Z")
+        bd.caida = True
+        compromisos.transicionar("core-db", "marcar", nota="x", perfil=PERFIL, ruta=self.ruta, puente_db=bd,
+                                 ahora="2026-12-14T10:05:00Z")
+        bd.caida = False
+        mapa = compromisos.cargar(ruta=self.ruta, puente_db=bd, ahora="2026-12-14T10:06:00Z")
+        self.assertEqual(sorted(mapa), ["core-db", "web-banking"])
+        # y lo más reciente gana por equipo: una transición hecha con la BD caída no se revierte
+        bd.caida = True
+        compromisos.transicionar("web-banking", "investigar", perfil=PERFIL, ruta=self.ruta, puente_db=bd,
+                                 ahora="2026-12-14T10:07:00Z")
+        bd.caida = False
+        self.assertEqual(compromisos.cargar(ruta=self.ruta, puente_db=bd)["web-banking"]["estado"], "en_investigacion")
+
     def test_fichero_que_no_existe_es_un_mapa_vacio_sin_aviso(self):
         import contextlib, glob
         err = io.StringIO()
