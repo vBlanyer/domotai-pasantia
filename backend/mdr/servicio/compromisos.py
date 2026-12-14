@@ -23,6 +23,7 @@ Responsabilidades:
 from datetime import datetime, timedelta, timezone
 import json
 import os
+import sys
 import threading
 
 from mdr.motor import actores
@@ -81,15 +82,32 @@ def _limpiar(texto, tope=_TOPE_NOTA):
     return " ".join(str(texto).split()).strip()[:tope]
 
 
+def _apartar_corrupto(ruta, motivo):
+    """Un fichero ilegible no se pisa en silencio: se renombra a `.corrupto-<AAAAMMDDTHHMMSSZ>` (queda
+    para revisarlo a mano) y se avisa por stderr; el MDR sigue con un mapa vacío (RNF-C04)."""
+    destino = f"{ruta}.corrupto-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+    try:
+        os.replace(ruta, destino)
+        print(f"[aviso] compromisos: {ruta} ilegible ({motivo}); apartado en {destino}", file=sys.stderr)
+    except OSError as e:
+        print(f"[aviso] compromisos: {ruta} ilegible ({motivo}) y no se pudo apartar ({e})", file=sys.stderr)
+
+
 def _cargar_fichero(ruta):
     if not ruta:
         return {}
     try:
         with open(ruta, encoding="utf-8") as f:
             d = json.load(f)
-        return d if isinstance(d, dict) else {}
-    except (FileNotFoundError, ValueError, OSError):
+    except FileNotFoundError:
         return {}
+    except (ValueError, OSError) as e:
+        _apartar_corrupto(ruta, type(e).__name__)
+        return {}
+    if not isinstance(d, dict):
+        _apartar_corrupto(ruta, "no es un objeto JSON")
+        return {}
+    return d
 
 
 def _guardar_fichero(ruta, mapa):
@@ -97,7 +115,10 @@ def _guardar_fichero(ruta, mapa):
         return
     os.makedirs(os.path.dirname(ruta) or ".", exist_ok=True)
     tmp = ruta + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
+    # 0600: el estado de compromiso dice qué equipos se creen vulnerados (RNF-C03)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)   # por si el .tmp ya existía con otros permisos
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump(mapa, f, ensure_ascii=False, indent=2)
     os.replace(tmp, ruta)
 
@@ -517,6 +538,10 @@ def transicionar(activo, accion, nota="", criterio=None, horas_vigilancia=None,
             raise ValueError("horas_vigilancia debe ser un entero entre 24 y 72")
         if criterio == "erradicado" and not (HORAS_VIGILANCIA_MIN <= horas <= HORAS_VIGILANCIA_MAX):
             raise ValueError(f"horas_vigilancia debe estar entre {HORAS_VIGILANCIA_MIN} y {HORAS_VIGILANCIA_MAX}")
+        if criterio == "erradicado" and not verifs:
+            # D5: «erradicado» sin comprobar nada es una afirmación, no una remediación
+            raise ValueError("erradicado exige al menos una verificación de solo lectura "
+                             "(OBS_PROCESOS, OBS_CONEXIONES u OBS_PUERTOS)")
     elif accion == "marcar":
         if not nota:
             raise ValueError("nota/motivo obligatorio para marcar manualmente un equipo como comprometido")

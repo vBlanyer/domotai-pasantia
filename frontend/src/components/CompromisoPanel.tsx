@@ -74,6 +74,8 @@ export function BloqueCompromisoEquipo({
   const [enviando, setEnviando] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [avisoOk, setAvisoOk] = useState<string | null>(null)
+  // D5: erradicado exige al menos una verificación (la API también lo rechaza con 400)
+  const faltaVerificacion = criterio === "erradicado" && verifs.size === 0
 
   if (esExterno) return null
 
@@ -245,9 +247,12 @@ export function BloqueCompromisoEquipo({
           </div>
 
           {error && <p className="text-[11px] text-critico">{error}</p>}
+          {faltaVerificacion && (
+            <p className="text-[11px] text-aviso">Marca al menos una verificación de solo lectura para dar el equipo por erradicado.</p>
+          )}
 
           <div className="flex flex-wrap gap-2">
-            <button type="button" disabled={enviando} onClick={() => enviar("remediar")}
+            <button type="button" disabled={enviando || faltaVerificacion} onClick={() => enviar("remediar")}
               className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
               <CheckCircle2 className="size-3.5" aria-hidden="true" />
               {enviando ? "Firmando…" : "Firmar y aplicar"}

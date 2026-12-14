@@ -53,6 +53,21 @@ describe("BloqueCompromisoEquipo", () => {
     expect(onAct).toHaveBeenCalled()
   })
 
+  it("erradicado sin ninguna verificación marcada no se puede firmar", () => {
+    vi.spyOn(api, "puedeOperar").mockReturnValue(true)
+    const upd = vi.spyOn(api, "actualizarCompromiso")
+    render(<BloqueCompromisoEquipo activo="web-banking" compromiso={COMP_ACTIVO} />)
+    fireEvent.click(screen.getByRole("button", { name: /Registrar remediación/i }))
+    for (const c of screen.getAllByRole("checkbox")) if ((c as HTMLInputElement).checked) fireEvent.click(c)
+    const firmar = screen.getByRole("button", { name: /Firmar y aplicar/i }) as HTMLButtonElement
+    expect(firmar.disabled).toBe(true)
+    expect(screen.getByText(/Marca al menos una verificación/i)).toBeTruthy()
+    fireEvent.click(firmar)
+    expect(upd).not.toHaveBeenCalled()
+    fireEvent.click(screen.getAllByRole("checkbox")[0])
+    expect(firmar.disabled).toBe(false)
+  })
+
   it("bloquea visualmente el cierre cuando el rol es analista (RBAC)", () => {
     vi.spyOn(api, "puedeOperar").mockReturnValue(false)
     vi.spyOn(api, "rolActual").mockReturnValue("analista")

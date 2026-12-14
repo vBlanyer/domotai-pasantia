@@ -123,7 +123,7 @@ class TestCicloCompromisos(unittest.TestCase):
         # Erradicar de nuevo (24 h) y dejar vencer sin señales -> normal
         compromisos.transicionar(
             "middleware", "remediar", nota="Segunda limpieza + cron persistente borrado",
-            criterio="erradicado", horas_vigilancia=24, operador="laura", ruta=self.ruta, ahora="2026-12-15T10:00:00Z",
+            criterio="erradicado", horas_vigilancia=24, verificaciones=["OBS_PUERTOS"], operador="laura", ruta=self.ruta, ahora="2026-12-15T10:00:00Z",
         )
         mapa_fin = compromisos.cargar(ruta=self.ruta, ahora="2026-12-16T11:00:00Z")
         self.assertEqual(mapa_fin["middleware"]["estado"], "normal")
@@ -418,9 +418,59 @@ class TestApiRbacYPersistenciaDb(unittest.TestCase):
         self.assertEqual(ver["n"], 2)
         self.assertTrue(self.puente.verificar_cadena()["valida"])
 
+    def test_erradicado_sin_verificaciones_es_400(self):
+        self._req("POST", "/api/compromisos", self.tok_op, {"activo": "web-banking", "accion": "marcar", "nota": "C2"})
+        remediar = {"activo": "web-banking", "accion": "remediar", "criterio": "erradicado",
+                    "horas_vigilancia": 48, "nota": "limpio"}
+        st, body = self._req("POST", "/api/compromisos", self.tok_op, {**remediar, "verificaciones": []})
+        self.assertEqual(st, 400)
+        self.assertIn("erradicado exige al menos una verificación de solo lectura "
+                      "(OBS_PROCESOS, OBS_CONEXIONES u OBS_PUERTOS)", json.dumps(body, ensure_ascii=False))
+        st, body = self._req("POST", "/api/compromisos", self.tok_op, {**remediar, "verificaciones": ["OBS_PROCESOS"]})
+        self.assertEqual(st, 200)
+        self.assertEqual(body["registro"]["estado"], "vigilancia")
 
-if __name__ == "__main__":
-    unittest.main()
+
+class TestFicheroDeCompromisos(unittest.TestCase):
+    """RNF-C03/RNF-C04: el fichero queda 0600 y uno ilegible se aparta, nunca se pisa en silencio."""
+
+    DEC = {"id_decision": "D-1", "timestamp": "2026-12-14T10:00:00Z", "activo": "web-banking", "clase": "vp_exfiltracion"}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ruta = os.path.join(self.tmp.name, "compromisos.json")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_fichero_con_permisos_0600(self):
+        import stat
+        compromisos.registrar_desde_decision(self.DEC, perfil=PERFIL, ruta=self.ruta)
+        self.assertEqual(stat.S_IMODE(os.stat(self.ruta).st_mode), 0o600)
+        compromisos.transicionar("core-db", "marcar", nota="x", perfil=PERFIL, ruta=self.ruta)
+        self.assertEqual(stat.S_IMODE(os.stat(self.ruta).st_mode), 0o600)
+
+    def test_fichero_corrupto_no_se_pisa(self):
+        import contextlib, glob
+        with open(self.ruta, "w", encoding="utf-8") as f:
+            f.write("{no es json")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            compromisos.registrar_desde_decision(self.DEC, perfil=PERFIL, ruta=self.ruta)
+        apartados = glob.glob(self.ruta + ".corrupto-*")
+        self.assertEqual(len(apartados), 1)
+        with open(apartados[0], encoding="utf-8") as f:
+            self.assertEqual(f.read(), "{no es json")
+        self.assertIn("web-banking", compromisos.cargar(ruta=self.ruta))
+        self.assertIn("corrupto", err.getvalue())
+
+    def test_fichero_que_no_existe_es_un_mapa_vacio_sin_aviso(self):
+        import contextlib, glob
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(compromisos.cargar(ruta=self.ruta), {})
+        self.assertEqual(err.getvalue(), "")
+        self.assertEqual(glob.glob(self.ruta + ".corrupto-*"), [])
 
 
 class TestRegistroDeTraza(unittest.TestCase):
@@ -467,3 +517,7 @@ class TestRegistroDeTraza(unittest.TestCase):
             cadena.escribir(r)
         regs = [json.loads(l) for l in buf.getvalue().splitlines() if l.strip()]
         self.assertTrue(traza.verificar(regs)["valida"])
+
+
+if __name__ == "__main__":
+    unittest.main()
