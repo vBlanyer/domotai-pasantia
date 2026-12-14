@@ -106,7 +106,8 @@ def enriquecer(alerta, hallazgos, perfil):
 
 def aviso_compromiso(contexto, clase, accion_final=None):
     """Contexto operativo cuando el equipo destino o el equipo origen ya está comprometido o en vigilancia.
-    Se adjunta a la decisión y a la tarjeta de Aprobaciones para guiar al analista (p. ej. valorar AISLAR_NODO)."""
+    Se adjunta a la decisión y a la tarjeta de Aprobaciones para guiar al analista (p. ej. valorar AISLAR_NODO);
+    guía, no retiene: la acción y la retención las decide el filtro del perfil como siempre."""
     activo_comp = (contexto or {}).get("activo_comprometido")
     origen_comp = (contexto or {}).get("origen_comprometido")
     if not activo_comp and not origen_comp:

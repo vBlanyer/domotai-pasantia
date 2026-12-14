@@ -53,11 +53,9 @@ def procesar(alerta, hallazgos, perfil_dict, perfil_nombre, catalogo, id_decisio
     recomendacion = correspondencia.recomendar(alerta.get("familia"), alerta.get("servicio"),
                                                clas["clase"], reg_corr)
     aviso_comp = analisis.aviso_compromiso(ctx, clas["clase"], filtro.get("accion_final"))
-    # Medida lógica 2 (post-explotación): si el activo ya está marcado como comprometido o en
-    # investigación y hay una acción de contención que no sea AISLAR_NODO, se escala a Aprobaciones
-    # con aviso contextual para que el analista valore aislar el host en vez de contener a ciegas.
-    if aviso_comp and aviso_comp.get("sugerir_aislar") and filtro.get("accion_final") and not filtro.get("requiere_humano"):
-        filtro = {**filtro, "requiere_humano": True}
+    # Medida lógica 2 (post-explotación): si el activo está marcado como comprometido, el aviso
+    # (compromiso_contexto) sugiere al analista valorar AISLAR_NODO. Solo guía: no retiene ni relaja
+    # la contención (no-objetivo del diseño del 25/11; D1 del plan de compromisos).
     analisis_out = {**clas, "justificacion": just, "version_justificador": version_just, "pasajes_usados": pasajes,
                     "consulta_rag": consulta_rag, "recuperacion_agentica": recuperacion_agentica, "ruta": ruta,
                     "justificacion_descartada": descartada, "recomendacion": recomendacion,

@@ -31,6 +31,11 @@ PERFIL = {
     "continuidad": {"reversibilidad_obligatoria": True, "no_cortar_gestion": True},
 }
 
+# Variante con contención automática: con PERFIL todo se retiene ya (impacto_localizado por defecto =
+# humano_siempre), y una prueba de «no retiene» no distinguiría nada.
+PERFIL_AUTO = {**PERFIL, "continuidad": {**PERFIL["continuidad"], "impacto_localizado": "automatica",
+                                         "impacto_alcanza_servicio": "automatica"}}
+
 HALLAZGOS = {
     "nodos": {
         "web-banking": [{"servicio": "ssh", "puerto": 22, "estado": "open"}, {"servicio": "https", "puerto": 443, "estado": "open"}],
@@ -161,23 +166,51 @@ class TestMedidasLogicasMotorYStream(unittest.TestCase):
         self.assertEqual(clas_comp["clase"], "vp_intento_acceso")
         self.assertEqual(clas_comp["prioridad"], 4)  # base 3 + 1 por origen comprometido
 
-    def test_medida2_triaje_escala_humano_y_sugiere_aislar_y_stream_no_suprime(self):
+    def test_nunca_relaja_ni_retiene(self):
+        """RNF-C02: con equipos marcados, ninguna familia cambia acción, retención ni filtro; la prioridad no baja."""
+        import yaml
+        with open(os.path.join(os.path.dirname(__file__), "..", "mdr", "familias.yml"), encoding="utf-8") as f:
+            familias = sorted(yaml.safe_load(f))
+        with tempfile.TemporaryDirectory() as td:
+            ruta_comp = os.path.join(td, "compromisos.json")
+            for equipo in ("web-banking", "middleware"):
+                compromisos.transicionar(equipo, "marcar", nota="prueba", operador="laura", perfil=PERFIL_AUTO, ruta=ruta_comp,
+                                         ahora="2026-12-14T10:00:00Z")
+            perfil_vivo = stream.perfil_con_vigilancia(PERFIL_AUTO, None, ruta_comp)
+            automaticas = 0
+            for familia in familias:
+                for origen in ("198.51.100.77", "10.40.0.10"):
+                    with self.subTest(familia=familia, origen=origen):
+                        alerta = {"id_alerta": f"r-{familia}", "timestamp": "2026-12-14T10:05:00Z", "regla_id": "1",
+                                  "activo": "web-banking", "servicio": "ssh", "familia": familia,
+                                  "origen_ip": origen, "destino_ip": "203.0.113.66", "mitre": []}
+                        sin = triaje.procesar(alerta, HALLAZGOS, PERFIL_AUTO, "banco", CATALOGO, "r", alerta["timestamp"])
+                        con = triaje.procesar(alerta, HALLAZGOS, perfil_vivo, "banco", CATALOGO, "r", alerta["timestamp"])
+                        for campo in ("accion_final", "requiere_humano", "resultado_filtro"):
+                            self.assertEqual(con.get(campo), sin.get(campo), campo)
+                        self.assertGreaterEqual(con.get("prioridad") or 0, sin.get("prioridad") or 0)
+                        automaticas += bool(sin.get("accion_final") and not sin.get("requiere_humano"))
+            self.assertGreater(automaticas, 0)   # la prueba distingue: hay contenciones automáticas que retener
+
+    def test_medida2_avisa_sin_retener_y_stream_no_suprime(self):
         with tempfile.TemporaryDirectory() as td:
             ruta_comp = os.path.join(td, "compromisos.json")
             ruta_traza = os.path.join(td, "traza.jsonl")
             # Marcar web-banking como comprometido
             compromisos.transicionar(
                 "web-banking", "marcar", nota="Exfiltración C2 detectada",
-                operador="laura", perfil=PERFIL, ruta=ruta_comp, ahora="2026-12-14T10:00:00Z",
+                operador="laura", perfil=PERFIL_AUTO, ruta=ruta_comp, ahora="2026-12-14T10:00:00Z",
             )
-            perfil_vivo = stream.perfil_con_vigilancia(PERFIL, None, ruta_comp)
+            perfil_vivo = stream.perfil_con_vigilancia(PERFIL_AUTO, None, ruta_comp)
             alerta = {
                 "id_alerta": "a2", "timestamp": "2026-12-14T10:05:00Z", "regla_id": "5763",
                 "activo": "web-banking", "servicio": "ssh", "familia": "acceso_credenciales",
                 "origen_ip": "198.51.100.77", "mitre": ["T1110"],
             }
             dec = triaje.procesar(alerta, HALLAZGOS, perfil_vivo, "banco", CATALOGO, "d2", alerta["timestamp"])
-            self.assertTrue(dec["requiere_humano"])
+            sin = triaje.procesar(alerta, HALLAZGOS, PERFIL_AUTO, "banco", CATALOGO, "d2", alerta["timestamp"])
+            self.assertFalse(sin["requiere_humano"])                            # sin compromiso: automática
+            self.assertEqual(dec["requiere_humano"], sin["requiere_humano"])   # D1: avisa, no retiene
             self.assertTrue(dec["compromiso_contexto"]["sugerir_aislar"])
             self.assertIn("AISLAR_NODO", dec["compromiso_contexto"]["texto"])
 
