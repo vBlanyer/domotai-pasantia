@@ -43,6 +43,17 @@ MAX_PENDIENTES = 500
 CONSOLA_MAX = 1000
 
 
+def _encolada_hasta(encolado_en, corte):
+    """¿Se encoló la tarjeta en el segundo de `corte` o antes? Sin hora legible, sí (es de antes)."""
+    try:
+        t = datetime.fromisoformat(str(encolado_en).replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return t.replace(microsecond=0) <= corte
+
+
 class EstadoTablero:
     """Estado en memoria del tablero, seguro entre hilos: pendientes de aprobacion y las lineas del
     incidente en curso. El feed de decisiones resueltas NO vive aqui (sale de la traza)."""
@@ -194,12 +205,15 @@ class EstadoTablero:
                           file=sys.stderr)
         return pid
 
-    def jubilar_claves(self, claves):
+    def jubilar_claves(self, claves, encoladas_hasta=None):
         """Las tarjetas en cola con alguna de `claves` dejan de recoger repeticiones (su clave se aparta):
-        lo que llegue después se decide aparte. Para un equipo remediado mientras su tarjeta esperaba."""
+        lo que llegue después se decide aparte. Para un equipo remediado o cerrado mientras su tarjeta
+        esperaba. Con `encoladas_hasta` (datetime UTC), solo las encoladas hasta ese segundo inclusive: la
+        hora del cierre va al segundo, y ante la duda sobra una tarjeta antes que perder la señal."""
         with self._lock:
             for p in self._cola.values():
-                if p.get("clave") in claves:
+                if p.get("clave") in claves and (encoladas_hasta is None
+                                                 or _encolada_hasta(p.get("encolado_en"), encoladas_hasta)):
                     p["clave"] = ("antes_de_remediar", p["id"], p.get("clave"))
 
     def sumar_repeticion(self, claves, n=1):

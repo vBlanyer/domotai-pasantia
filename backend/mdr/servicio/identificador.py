@@ -42,11 +42,14 @@ class Numerador:
 def desde_traza(registros, prefijo=None, reloj=_hoy_utc):
     """Numerador que continúa la traza que se retoma: el mayor número de cada día y tipo (sea cual sea el
     prefijo con que se escribió, para no repetir números si el prefijo cambia a mitad del día). Los ids
-    antiguos (`s23`, `p4`) no cuentan: la numeración nueva no choca con ellos."""
+    antiguos (`s23`, `p4`) no cuentan: la numeración nueva no choca con ellos. También cuentan los ids
+    citados como origen (`id_decision_origen` de un registro de compromiso): una decisión que solo quedó
+    citada no puede volver a darse."""
     ultimos = {}
     for reg in registros or ():
-        m = _ID.match(str((reg or {}).get("id_decision") or ""))
-        if m:
-            clave = (m.group(1), m.group(2))
-            ultimos[clave] = max(ultimos.get(clave, 0), int(m.group(3)))
+        for campo in ("id_decision", "id_decision_origen"):
+            m = _ID.match(str((reg or {}).get(campo) or ""))
+            if m:
+                clave = (m.group(1), m.group(2))
+                ultimos[clave] = max(ultimos.get(clave, 0), int(m.group(3)))
     return Numerador(prefijo, reloj=reloj, ultimos=ultimos)

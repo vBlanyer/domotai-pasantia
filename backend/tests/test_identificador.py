@@ -79,6 +79,15 @@ class TestDesdeLaTraza(unittest.TestCase):
         n = idm.desde_traza([{"id_decision": "20261123-0005"}], "BCO", reloj=lambda: D23)
         self.assertEqual(n.siguiente(), "BCO-20261123-0006")
 
+    def test_cuenta_los_ids_citados_como_origen_de_un_compromiso(self):
+        # Visto en la prueba de QA del 14/12: la decisión 0006 solo quedó citada como origen de la
+        # reapertura de un equipo; tras reiniciar se volvió a dar y el compromiso la descartó por repetida.
+        regs = [{"id_decision": "BCO-20261123-0005"},
+                {"tipo": "compromiso_activo", "id_decision": "compromiso~middleware~2026-11-23T15:00:00Z",
+                 "id_decision_origen": "BCO-20261123-0006"}]
+        n = idm.desde_traza(regs, "BCO", reloj=lambda: D23)
+        self.assertEqual(n.siguiente(), "BCO-20261123-0007")
+
 
 if __name__ == "__main__":
     unittest.main()

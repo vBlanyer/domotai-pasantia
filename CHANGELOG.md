@@ -38,6 +38,12 @@ capítulo de resultados, y `evaluacion/resultados/`).
   `documentacion/05-fase5-implementacion-del-prototipo/observaciones-revision-15-11.md`, junto a su plan.
 
 ### Corregido
+- **Un equipo cerrado vuelve a marcarse aunque su tarjeta vieja siga en la cola.** Si el compromiso se cerraba
+  (falso positivo, reconstruido) o se remediaba con la tarjeta que lo abrió aún pendiente, la señal nueva se
+  sumaba a esa tarjeta como «sigue atacando» y el equipo se quedaba en normal, también tras reiniciar el
+  daemon. Ahora las tarjetas encoladas antes del cierre dejan de recoger repeticiones de ese equipo: la señal
+  nueva abre su propia tarjeta y lo vuelve a marcar (prueba de QA del 14/12).
+- **El numerador de decisiones no repite un id citado solo como origen de un compromiso** al reiniciar.
 - **Equipo fuera del perfil:** si el SIEM nombra un equipo que el perfil no tiene, la orden no se intenta
   y la causa lo dice con el nombre más parecido, en vez de «nodo_ip rechazado».
 - **Bloquear a un atacante interno** ya no dice «0 servicios detenidos»: dice que nadie depende de él y,

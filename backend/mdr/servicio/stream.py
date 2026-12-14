@@ -555,14 +555,11 @@ def perfil_con_vigilancia(perfil, ruta_watchlist, ruta_compromisos=None, puente_
     return out
 
 
-def _alerta_toca_comprometido(alerta, perfil, estados=None):
-    """True si el activo destino o la IP origen pertenecen a un equipo comprometido o en vigilancia
-    (`estados` acota a esos estados del equipo, p. ej. {"vigilancia"})."""
+def _alerta_toca_comprometido(alerta, perfil):
+    """True si el activo destino o la IP origen pertenecen a un equipo comprometido o en vigilancia."""
     mapa = (perfil or {}).get("activos_comprometidos")
     if not isinstance(mapa, dict) or not mapa:
         return False
-    if estados is not None:
-        mapa = {k: v for k, v in mapa.items() if (v or {}).get("estado") in estados}
     activo = (alerta or {}).get("activo")
     if activo and activo in mapa:
         return True
@@ -574,6 +571,25 @@ def _alerta_toca_comprometido(alerta, perfil, estados=None):
             if ip and actores._coincide(origen_ip, ip):
                 return True
     return False
+
+
+def _corte_de_remediacion(alerta, perfil, ruta_compromisos=None, puente_db=None):
+    """La hora más reciente en que dejó de estar comprometido un equipo que la alerta toca (activo destino
+    o IP origen), si está cerrado o en vigilancia; None si ninguno o sin seguimiento de compromisos."""
+    from mdr.servicio import compromisos
+    if not (ruta_compromisos or puente_db is not None) or not compromisos.habilitado():
+        return None
+    activo, origen_ip = (alerta or {}).get("activo"), (alerta or {}).get("origen_ip")
+    cortes = []
+    for nombre, info in compromisos.cortes_de_remediacion(ruta=ruta_compromisos, puente_db=puente_db,
+                                                          perfil=perfil).items():
+        if activo == nombre:
+            cortes.append(info["corte"])
+        elif origen_ip and info.get("ip"):
+            from mdr.motor import actores
+            if actores._coincide(origen_ip, info["ip"]):
+                cortes.append(info["corte"])
+    return max(cortes) if cortes else None
 
 
 def _linea_compromiso(cambio):
@@ -1216,11 +1232,12 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
             inc["representante"][rafaga.CAMPO] = ventana_rafaga.contar(inc["representante"].get("origen_ip"))
             inc["representante"][rafaga.CAMPO_LARGO] = ventana_larga.contar(inc["representante"].get("origen_ip"))
             clave = _clave_supresion(inc)
-            if (suprimir and estado_web is not None
-                    and _alerta_toca_comprometido(inc["representante"], perfil_fn(), {"vigilancia"})):
-                # un equipo en vigilancia ya se remedió después de esa tarjeta: la señal nueva tiene que
-                # decidirse en su propia tarjeta (y reabrirlo), no sumarse a la de antes de la remediación
-                estado_web.jubilar_claves({clave, ("escalada", *clave)})
+            if suprimir and estado_web is not None:
+                # un equipo remediado (vigilancia) o cerrado (normal) después de encolar su tarjeta: la señal
+                # nueva se decide en su propia tarjeta (y lo vuelve a marcar), no se suma a la de antes
+                corte = _corte_de_remediacion(inc["representante"], perfil_fn(), ruta_compromisos, puente_db)
+                if corte is not None:
+                    estado_web.jubilar_claves({clave, ("escalada", *clave)}, encoladas_hasta=corte)
             if suprimir and estado_web is not None:
                 # Ya espera al analista: se suma a su tarjeta sin triar ni ejecutar otra vez (antes
                 # cada repetición repetía el SSH contra el host caído antes de deduplicar). También sin

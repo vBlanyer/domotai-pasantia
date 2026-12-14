@@ -653,6 +653,10 @@ escribe el motivo, que queda firmado en la traza.
 | Reconstruido | Lo reinstalaste desde una imagen limpia y rotaste credenciales | Vuelve a normal |
 | Falso positivo | No había compromiso (p. ej. un cambio autorizado que disparó la integridad de fichero) | Vuelve a normal |
 
+Las tarjetas de ese equipo que sigan en Aprobaciones se quedan en la cola, pero ya no recogen las alertas
+nuevas: si después del cierre vuelve a haber señal, sale en una **tarjeta nueva** y el equipo se vuelve a
+marcar.
+
 «Marcar como posiblemente comprometido» deja marcar a mano un equipo que el MDR no vio, con motivo.
 Si en Aprobaciones **reclasificas como falso positivo** la decisión que lo marcó, se desmarca (si era su
 única señal y nadie lo marcó a mano); **rechazarla no lo desmarca**: no aislar no significa que esté limpio.

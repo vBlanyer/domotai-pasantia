@@ -263,6 +263,28 @@ def mapa_activos_comprometidos(ruta=None, puente_db=None, perfil=None, ahora=Non
     return salida
 
 
+def _momento_de_cierre(reg):
+    """Cuándo salió el equipo por última vez de un compromiso abierto (cierre o remediación); None si nunca."""
+    for h in reversed(reg.get("historial") or []):
+        if (h.get("estado_anterior") in ESTADOS_COMPROMISO_FUERTE
+                and h.get("estado_nuevo") in ("normal", "vigilancia")):
+            return h.get("ts")
+    return reg.get("cerrado_en") if reg.get("estado") == "normal" else reg.get("actualizado_en")
+
+
+def cortes_de_remediacion(ruta=None, puente_db=None, perfil=None, ahora=None):
+    """{activo: {"ip", "corte"}} de los equipos cerrados o en vigilancia: `corte` es la hora (datetime UTC)
+    en que dejaron de estar comprometidos. Una tarjeta encolada antes ya no habla del equipo de ahora."""
+    salida = {}
+    for nombre, reg in cargar(ruta=ruta, puente_db=puente_db, ahora=ahora).items():
+        if not isinstance(reg, dict) or reg.get("estado") not in ("normal", "vigilancia"):
+            continue
+        corte = _parsear_ts(_momento_de_cierre(reg))
+        if corte is not None:
+            salida[nombre] = {"ip": reg.get("ip") or _ip_de_activo(nombre, perfil), "corte": corte}
+    return salida
+
+
 def listar(ruta=None, puente_db=None, incluir_cerrados=True, ahora=None):
     """Lista ordenada: `posiblemente_comprometido`, luego `en_investigacion`, luego `vigilancia`,
     luego `normal` (recientes), por fecha descendente dentro de cada grupo."""

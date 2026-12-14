@@ -449,6 +449,63 @@ class TestReaperturaConTarjetaPendiente(unittest.TestCase):
             stream.ejecutar([self._fim(3), None], HALLAZGOS, PERFIL, "banco", CATALOGO, lambda *_: (0, "ok"), **kw)
             self.assertEqual(len(estado.decisiones_pendientes()), 2)
 
+    def test_fim_tras_cerrar_como_falso_positivo_vuelve_a_marcar_aunque_su_tarjeta_siga_pendiente(self):
+        # Prueba de QA del 14/12 (fallo 1): el compromiso se cerró como falso positivo con la tarjeta que lo
+        # abrió aún en cola; la FIM nueva se sumaba a esa tarjeta y el equipo se quedaba en normal.
+        with tempfile.TemporaryDirectory() as td:
+            ruta_comp = os.path.join(td, "compromisos.json")
+            estado = tablero.EstadoTablero()
+            from mdr.servicio import identificador
+            kw = dict(salida_traza=io.StringIO(), escribir=lambda *_: None, estado_web=estado,
+                      ruta_compromisos=ruta_comp, perfil_fn=lambda: stream.perfil_con_vigilancia(PERFIL, None, ruta_comp),
+                      numerador=identificador.Numerador(identificador.prefijo_de(PERFIL)))
+            stream.ejecutar([self._fim(1), None], HALLAZGOS, PERFIL, "banco", CATALOGO, lambda *_: (0, "ok"), **kw)
+            compromisos.transicionar("middleware", "remediar", nota="no era nada", criterio="falso_positivo",
+                                     perfil=PERFIL, ruta=ruta_comp)
+            self.assertEqual(compromisos.cargar(ruta=ruta_comp)["middleware"]["estado"], "normal")
+            stream.ejecutar([self._fim(2), None], HALLAZGOS, PERFIL, "banco", CATALOGO, lambda *_: (0, "ok"), **kw)
+            self.assertEqual(compromisos.cargar(ruta=ruta_comp)["middleware"]["estado"], "posiblemente_comprometido")
+            self.assertEqual(len(estado.decisiones_pendientes()), 2)
+            # lo que llega después se suma a la tarjeta nueva
+            stream.ejecutar([self._fim(3), None], HALLAZGOS, PERFIL, "banco", CATALOGO, lambda *_: (0, "ok"), **kw)
+            self.assertEqual(len(estado.decisiones_pendientes()), 2)
+
+    def test_tras_reiniciar_la_tarjeta_restaurada_de_antes_del_cierre_no_absorbe(self):
+        # El caso de QA tal cual: cierre como falso positivo, reinicio del daemon (la tarjeta vuelve a la
+        # cola con su hora de encolado original) y FIM nueva.
+        with tempfile.TemporaryDirectory() as td:
+            ruta_comp = os.path.join(td, "compromisos.json")
+            from mdr.servicio import identificador
+            traza1 = io.StringIO()
+            kw = dict(escribir=lambda *_: None, ruta_compromisos=ruta_comp,
+                      perfil_fn=lambda: stream.perfil_con_vigilancia(PERFIL, None, ruta_comp))
+            stream.ejecutar([self._fim(1), None], HALLAZGOS, PERFIL, "banco", CATALOGO, lambda *_: (0, "ok"),
+                            salida_traza=traza1, estado_web=tablero.EstadoTablero(), **kw)
+            compromisos.transicionar("middleware", "remediar", nota="no era nada", criterio="falso_positivo",
+                                     perfil=PERFIL, ruta=ruta_comp)
+            previos = [json.loads(l) for l in traza1.getvalue().splitlines() if l.strip()]
+            restaurables, _ = stream.pendientes_restaurables(previos)
+            self.assertEqual(len(restaurables), 1)
+            estado = tablero.EstadoTablero()
+            stream.ejecutar([self._fim(2), None], HALLAZGOS, PERFIL, "banco", CATALOGO, lambda *_: (0, "ok"),
+                            salida_traza=io.StringIO(), estado_web=estado, restaurar=restaurables,
+                            numerador=identificador.desde_traza(previos, identificador.prefijo_de(PERFIL)), **kw)
+            self.assertEqual(compromisos.cargar(ruta=ruta_comp)["middleware"]["estado"], "posiblemente_comprometido")
+            self.assertEqual(len(estado.decisiones_pendientes()), 2)
+
+    def test_una_tarjeta_encolada_despues_del_cierre_sigue_recogiendo_repeticiones(self):
+        with tempfile.TemporaryDirectory() as td:
+            ruta_comp = os.path.join(td, "compromisos.json")
+            compromisos.transicionar("middleware", "marcar", nota="baliza", perfil=PERFIL, ruta=ruta_comp)
+            compromisos.transicionar("middleware", "remediar", nota="no era nada", criterio="falso_positivo",
+                                     perfil=PERFIL, ruta=ruta_comp, ahora="2026-12-14T09:00:00Z")
+            estado = tablero.EstadoTablero()
+            kw = dict(salida_traza=io.StringIO(), escribir=lambda *_: None, estado_web=estado,
+                      ruta_compromisos=ruta_comp, perfil_fn=lambda: stream.perfil_con_vigilancia(PERFIL, None, ruta_comp))
+            stream.ejecutar([self._fim(1), self._fim(2), None], HALLAZGOS, PERFIL, "banco", CATALOGO,
+                            lambda *_: (0, "ok"), **kw)
+            self.assertEqual(len(estado.decisiones_pendientes()), 1)
+
     def test_sin_vigilancia_la_repeticion_se_suma_a_su_tarjeta(self):
         with tempfile.TemporaryDirectory() as td:
             ruta_comp = os.path.join(td, "compromisos.json")
