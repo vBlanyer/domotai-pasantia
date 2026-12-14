@@ -55,7 +55,7 @@ Decide cómo llega `srv-mdr` a las redes 10.x. Lo que se aprenda pasa a la tarea
 **Files:** ninguno del repositorio (pruebas en el scratchpad).
 
 - [ ] **Step 1:** con el banco levantado, crea un contenedor de prueba `ubuntu:24.04` en la red `clab`
-  con IP `172.20.20.50`, ruta `10.0.0.0/8 via 172.20.20.10` y `198.51.100.0/24 via 172.20.20.10`.
+  con IP `172.20.20.50`, ruta `10.0.0.0/8` y `198.51.100.0/24` vía la IP de mdr-siem en `clab` (la reparte Docker: se lee con `docker inspect`; en el ensayo era 172.20.20.10 y luego 172.20.20.12).
 - [ ] **Step 2:** en `clab-banco-mdr-siem`: `sysctl -w net.ipv4.ip_forward=1` y, si hace falta, NAT
   (`iptables -t nat -A POSTROUTING -s 172.20.20.50 -o eth1 -j MASQUERADE`; si falta `iptables`,
   `apk add iptables`).
