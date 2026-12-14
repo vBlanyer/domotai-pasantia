@@ -271,6 +271,18 @@ class TestQuienSeMarcaYQuienSeDesmarca(unittest.TestCase):
         d = next(d for d in disp if d["activo"] == "middleware")
         self.assertEqual(d["motivo"], "movimiento_lateral_interno")
 
+    def test_post_explotacion_no_marca_dispositivos_de_red_ni_desconocidos(self):
+        # revisión final, punto 7: el activo de una alerta puede ser un sensor de borde o un nombre sin resolver
+        fim = {"id_decision": "X-1", "clase": "vp_integridad", "timestamp": "2026-12-14T10:00:00Z"}
+        self.assertEqual(compromisos.detectar_disparadores({**fim, "activo": "desconocido"}, perfil=PERFIL), [])
+        self.assertEqual(compromisos.detectar_disparadores({**fim, "activo": "fw-borde"}, perfil=PERFIL), [])
+
+    def test_exfiltracion_vista_en_el_borde_marca_el_origen_interno(self):
+        dec = {"id_decision": "X-2", "clase": "vp_exfiltracion", "activo": "fw-borde",
+               "timestamp": "2026-12-14T10:00:00Z", "contexto": {"origen_ip": "10.10.0.10"}}
+        disp = compromisos.detectar_disparadores(dec, perfil=PERFIL)
+        self.assertEqual([(d["activo"], d["motivo"]) for d in disp], [("web-banking", "vp_exfiltracion")])
+
     def _marcar_por(self, ruta, *ids):
         for i, id_dec in enumerate(ids):
             compromisos.registrar_desde_decision(

@@ -302,6 +302,16 @@ def _activo_por_ip(ip, perfil):
     return None
 
 
+def _es_activo_interno(nombre, perfil):
+    """`nombre` es un activo interno del perfil (no un dispositivo de red ni la gestión): su IP del
+    inventario se resuelve, con `actores.quien_es`, a ese mismo activo interno."""
+    ip = _ip_de_activo(nombre, perfil)
+    if not ip:
+        return False
+    quien = actores.quien_es(ip, perfil)
+    return bool(quien) and quien.get("tipo") == "activo_interno" and quien.get("nombre") == nombre
+
+
 def detectar_disparadores(decision, alerta=None, perfil=None):
     """Detecta qué activos deben marcarse (o reabrirse) a partir de una decisión del motor.
 
@@ -325,6 +335,14 @@ def detectar_disparadores(decision, alerta=None, perfil=None):
     ts = decision.get("timestamp") or decision.get("decidido_en") or ahora_iso()
 
     disparadores = []
+    origen_activo = _activo_por_ip(origen_ip, perfil)
+    if clase in CLASES_POSTEXPLOTACION and activo and not _es_activo_interno(activo, perfil):
+        # el activo de la alerta no es un equipo interno del perfil (un sensor o cortafuegos de borde, o un
+        # nombre sin resolver): no se marca. Una exfiltración vista en el borde delata a su origen interno.
+        if clase == "vp_exfiltracion" and origen_activo:
+            activo, origen_activo = origen_activo, None
+        else:
+            activo = None
     if clase in CLASES_POSTEXPLOTACION and activo:
         disparadores.append({
             "activo": activo,
@@ -339,7 +357,6 @@ def detectar_disparadores(decision, alerta=None, perfil=None):
         })
 
     # K1: ataque lateral originado por un host interno inventariado contra otro equipo
-    origen_activo = _activo_por_ip(origen_ip, perfil)
     if origen_activo and origen_activo != activo:
         disparadores.append({
             "activo": origen_activo,
