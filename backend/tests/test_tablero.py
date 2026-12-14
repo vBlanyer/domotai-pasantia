@@ -197,6 +197,17 @@ class TestLectoresDeDatos(unittest.TestCase):
         self.assertEqual(r["tipo"], "actividad_suprimida")
         self.assertEqual(r["alertas_suprimidas"], 3)
 
+    def test_lista_trazas_conserva_el_cambio_de_un_compromiso(self):
+        ruta = self._traza_tmp([{"id_decision": "compromiso~web-banking~t", "tipo": "compromiso_activo",
+                                 "activo": "web-banking", "evento": "marcar", "estado_anterior": "normal",
+                                 "estado_nuevo": "posiblemente_comprometido", "criterio": None,
+                                 "id_decision_origen": "D-1", "operador": "sistema"}])
+        r = tablero.lista_trazas(ruta)[0]
+        self.assertEqual(r["estado_anterior"], "normal")
+        self.assertEqual(r["estado_nuevo"], "posiblemente_comprometido")
+        self.assertEqual(r["evento"], "marcar")
+        self.assertEqual(r["id_decision_origen"], "D-1")
+
     def test_la_reversion_trae_su_registro_completo(self):
         # Trazas enseña quién, por qué, el comando exacto y su resultado (antes, solo «aplicada en X»).
         ruta = self._traza_tmp([{"tipo": "reversion", "id_decision_revertida": "s7", "motivo": "des-bloqueo individual",

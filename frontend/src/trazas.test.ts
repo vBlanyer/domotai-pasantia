@@ -60,6 +60,21 @@ describe("hora local y agrupación por día", () => {
 })
 
 describe("describirSistema: los registros de sistema dicen qué pasó", () => {
+  it("un compromiso de equipo es de sistema y dice qué equipo, qué cambio y quién", () => {
+    const r = { tipo: "compromiso_activo", activo: "web-banking", estado_anterior: "normal",
+      estado_nuevo: "posiblemente_comprometido", operador: "sistema" } as never
+    expect(tipoDe(r)).toBe("sistema")
+    expect(describirSistema(r)).toEqual({ titulo: "Compromiso de equipo",
+      detalle: "web-banking · normal → posiblemente comprometido · por sistema" })
+  })
+  it("un compromiso sin cambio de estado dice el evento, y el criterio si lo hay", () => {
+    const r = { tipo: "compromiso_activo", activo: "web-banking", evento: "nueva_senal",
+      estado_anterior: "en_investigacion", estado_nuevo: "en_investigacion" } as never
+    expect(describirSistema(r).detalle).toBe("web-banking · nueva senal")
+    const c = { tipo: "compromiso_activo", activo: "core-db", evento: "cerrar", estado_anterior: "en_investigacion",
+      estado_nuevo: "vigilancia", criterio: "falso_positivo", operador: "ana" } as never
+    expect(describirSistema(c).detalle).toBe("core-db · en investigacion → vigilancia · falso positivo · por ana")
+  })
   it("la auditoría de Conectividad dice qué se tocó y quién", () => {
     const r = { tipo: "auditoria_conectividad", dimension: "clave_host", clave: "fw-core", operador: "ana" } as never
     expect(describirSistema(r)).toEqual({ titulo: "Conectividad", detalle: "clave_host · fw-core · por ana" })

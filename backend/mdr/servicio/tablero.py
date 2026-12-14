@@ -526,7 +526,10 @@ def _resumen_traza(reg, ips=None, externos=(), perfil=None):
                 "codigo_salida": reg.get("codigo_salida"), "salida": (reg.get("salida") or "")[:500],
                 # la anotó el MDR al ver que la regla ya no estaba (no la pidió un operador)
                 "perdida": bool(reg.get("perdida"))}
-               if reg.get("tipo") == "reversion" else {})}
+               if reg.get("tipo") == "reversion" else {}),
+            # cambio de estado de un equipo comprometido (servicio/compromisos): qué pasó y por qué decisión
+            **({k: reg.get(k) for k in ("evento", "estado_anterior", "estado_nuevo", "criterio", "id_decision_origen")}
+               if reg.get("tipo") == "compromiso_activo" else {})}
 
 
 def _anotar_reversiones(resumenes):

@@ -6,6 +6,14 @@ describe("DecisionSchema", () => {
     const d = DecisionSchema.parse({ id_decision: "s1", clase: "vp_intento_acceso", tipo: null, alertas_suprimidas: null })
     expect(d.tipo).toBeNull()
   })
+  it("conserva los campos de un compromiso_activo (zod descarta lo que no declara)", () => {
+    const d = DecisionSchema.parse({ tipo: "compromiso_activo", activo: "web-banking", evento: "marcar",
+      estado_anterior: "normal", estado_nuevo: "posiblemente_comprometido", criterio: null, id_decision_origen: "D-1" })
+    expect(d.estado_nuevo).toBe("posiblemente_comprometido")
+    expect(d.estado_anterior).toBe("normal")
+    expect(d.evento).toBe("marcar")
+    expect(d.id_decision_origen).toBe("D-1")
+  })
   it("acepta un resumen de actividad suprimida", () => {
     const d = DecisionSchema.parse({ tipo: "actividad_suprimida", alertas_suprimidas: 3 })
     expect(d.alertas_suprimidas).toBe(3)

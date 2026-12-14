@@ -69,6 +69,10 @@ export const DecisionSchema = z.object({
   // posición en la cadena completa: identidad de la fila (los id_decision se repiten)
   indice: z.number().nullable().optional(),
   // registro de reversión (qué deshizo, dónde, si se aplicó) y de error (por qué no se procesó)
+  // cambio de estado de un equipo comprometido (compromiso_activo): sin declararlos, zod los descarta
+  evento: z.string().nullable().optional(), estado_anterior: z.string().nullable().optional(),
+  estado_nuevo: z.string().nullable().optional(), criterio: z.string().nullable().optional(),
+  id_decision_origen: z.string().nullable().optional(),
   id_decision_revertida: z.string().nullable().optional(), indice_revertido: z.number().nullable().optional(),
   // registro completo de una reversión (inspector de Trazas) y, en una decisión, la reversión que la deshizo
   motivo_reversion: z.string().nullable().optional(), comando_ejecutado: z.string().nullable().optional(),

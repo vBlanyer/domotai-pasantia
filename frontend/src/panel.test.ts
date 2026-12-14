@@ -121,6 +121,12 @@ describe("actividad", () => {
     expect(variacion(4, 0)).toBeNull()                                // ayer vacío: traza que empieza hoy, no se compara
     expect(textoSla(-169 * MIN)).toBe("fuera de SLA 2 h")
   })
+  it("un cambio de estado de equipo comprometido no cuenta como decisión de hoy ni sale en las últimas", () => {
+    const mismoDia = [dec({ timestamp: iso(10 * MIN), id_decision: "D-1" }),
+      { tipo: "compromiso_activo", id_decision: "compromiso~web~x", timestamp: iso(9 * MIN) } as Decision]
+    expect(comparaConAyer(mismoDia, AHORA).hoy).toBe(1)
+    expect(ultimasDecisiones(mismoDia).map((d) => d.id_decision)).toEqual(["D-1"])
+  })
   it("lo atacado en 24 h sin falsos positivos, y las últimas decisiones primero", () => {
     const a = atacadoEn24h([
       dec({ timestamp: iso(MIN), clase: "vp_malware", activo: "web", contencion: "contenida" }),

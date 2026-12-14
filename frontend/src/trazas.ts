@@ -9,7 +9,8 @@ export const CHIPS: { id: Chip; nombre: string }[] = [
   { id: "humano", nombre: "Humano" }, { id: "reversiones", nombre: "Reversiones" }, { id: "sistema", nombre: "Sistema" },
 ]
 const SISTEMA = new Set(["actividad_suprimida", "actividad_propia", "reversion", "actualizacion_caso", "auditoria_conectividad",
-  "politica_cargada", "auditoria_asistente", "pendiente", "pendiente_perdida"])
+  "politica_cargada", "auditoria_asistente", "pendiente", "pendiente_perdida",
+  "compromiso_activo"])
 const GENESIS = "0".repeat(64)
 
 export function tipoDe(r: Decision): TipoFila {
@@ -97,6 +98,14 @@ export function describirSistema(r: Decision): { titulo: string; detalle: string
       const p = r as unknown as { accion?: unknown; operador?: unknown }
       return { titulo: "Asistente de red",
         detalle: [p.accion ? String(p.accion) : null, p.operador ? `por ${String(p.operador)}` : null].filter(Boolean).join(" · ") }
+    }
+    case "compromiso_activo": {
+      const legible = (x?: string | null) => (x ?? "").replace(/_/g, " ")
+      const cambio = r.estado_anterior && r.estado_nuevo && r.estado_anterior !== r.estado_nuevo
+        ? `${legible(r.estado_anterior)} → ${legible(r.estado_nuevo)}` : legible(r.evento)
+      return { titulo: "Compromiso de equipo",
+        detalle: [r.activo, cambio || null, r.criterio ? legible(r.criterio) : null, r.operador ? `por ${r.operador}` : null]
+          .filter(Boolean).join(" · ") }
     }
     case "politica_cargada": {
       const p = r as unknown as { version?: unknown; aprobada_por?: unknown }

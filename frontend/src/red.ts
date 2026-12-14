@@ -219,7 +219,8 @@ export function trazoDependencia(a: { x: number; y: number }, b: { x: number; y:
 
 // Lo que un registro de la traza cuenta de «quién atacó a quién»: el origen y los equipos que fueron
 // objetivo (por `relaciones`, o el `activo` si no hay relaciones).
-const NO_DECISION = new Set(["actividad_suprimida", "actividad_propia", "reversion", "error", "actualizacion_caso"])
+const NO_DECISION = new Set(["actividad_suprimida", "actividad_propia", "reversion", "error", "actualizacion_caso",
+  "compromiso_activo"])
 function objetivosDe(d: Decision): string[] {
   const rel = Object.entries(d.relaciones ?? {}).filter(([, e]) => (e ?? []).includes("objetivo")).map(([eq]) => eq)
   return rel.length ? rel : d.activo ? [d.activo] : []
