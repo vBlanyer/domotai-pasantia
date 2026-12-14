@@ -27,6 +27,26 @@ sh lab/demo-servidor/bajar.sh      # borra el servidor y el reenvío; no toca el
 `frontend`), solo recrea el servidor si cambió su `Dockerfile`, y rehace lo que se pierde al recrear
 el banco (ruta, NAT en mdr-siem, aprovisionamiento SSH, reenvío desde Wazuh).
 
+## El modelo de lenguaje: Pepo, local o ninguno
+
+Por defecto el MDR va sin modelo (determinista, como en producción). `modelo.sh` lo cambia como lo haría
+el administrador: escribe las variables `LLM_*` en `/etc/mdr/triaje.env` y reinicia `mdr-triaje`. La
+decisión es la misma con o sin modelo; el modelo redacta la justificación (con el RAG) y habilita el
+Asistente IA de la consola.
+
+```sh
+sh lab/demo-servidor/modelo.sh pepo      # gateway Pepo (credenciales de .env.pepo; necesita la VPN)
+sh lab/demo-servidor/modelo.sh local     # llama-server 1B en el portátil (sin GPU: ~1,5 min por alerta)
+sh lab/demo-servidor/modelo.sh ninguno   # vuelta al determinista
+sh lab/demo-servidor/modelo.sh           # cuál está puesto y si responde
+```
+
+Los dos modos con modelo arrancan en el portátil el embedder del RAG (bge-m3) escuchando en el puente de
+Docker (172.20.20.1), y el local también el generador. Con Pepo, el servidor llega al gateway por una ruta
+propia a través del portátil (su IP cae en 10.0.0.0/8, que va al banco). En la traza, la justificación
+queda firmada como `llm-7e:soresu-llm` o `llm-7e:llama-3.2-1b-q4.gguf`; con plantilla, `plantilla-0`.
+Si el servidor se recrea, hay que volver a elegir el modelo.
+
 ## La consola: túnel SSH del analista
 
 `levantar.sh` imprime el comando al terminar. Es este:

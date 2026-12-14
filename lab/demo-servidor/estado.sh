@@ -90,6 +90,12 @@ if [ -s "$RUN/token" ]; then
   done
 fi
 
+if linea=$(sh "$RAIZ/lab/demo-servidor/modelo.sh" 2>&1); then
+  ok "modelo de lenguaje: $linea"
+else
+  fallo "modelo de lenguaje: $linea"
+fi
+
 if docker exec clab-red-cliente-wazuh sh -c 'ps -eo args | grep -v grep | grep -q reenviar-alertas'; then
   ok "Wazuh reenvía las alertas a $SRV"
 else

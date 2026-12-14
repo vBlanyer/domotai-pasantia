@@ -25,10 +25,13 @@
 # subproceso (LLAMA_EMBED_POOLING): con la misma agrupacion y un texto por peticion, servidor y
 # subproceso dan el mismo vector y el indice vale para los dos.
 #
-# LLM_CTX fija el contexto del generador (8192 por defecto).
+# LLM_CTX fija el contexto del generador (8192 por defecto). LLAMA_HOST, la dirección en la que escucha
+# (127.0.0.1 por defecto; lab/demo-servidor/modelo.sh usa el puente de Docker para que el servidor del
+# cliente llegue al modelo de este equipo).
 
 BIN="${LLAMA_SERVER_BIN:-$HOME/miniforge3/envs/triaje-ml/bin/llama-server}"
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
+HOST="${LLAMA_HOST:-127.0.0.1}"
 
 MODO=generador
 case "$1" in
@@ -63,7 +66,7 @@ fi
 
 # Se comprueba el puerto, no solo el pid: un pid viejo no dice si el puerto esta servido, y
 # arrancar un segundo servidor sobre un puerto ocupado muere en silencio en el log.
-if curl -sf "http://127.0.0.1:$PUERTO/health" >/dev/null 2>&1; then
+if curl -sf "http://$HOST:$PUERTO/health" >/dev/null 2>&1; then
     echo "ya hay un servidor respondiendo en el puerto $PUERTO; no se arranca otro"
     exit 0
 fi
@@ -75,14 +78,14 @@ fi
 echo "arrancando $MODO  modelo: $(basename "$MODELO")  puerto: $PUERTO"
 # -ngl 99 descarga todas las capas a la GPU; sin GPU llama.cpp lo ignora sin fallar.
 # shellcheck disable=SC2086
-nohup "$BIN" -m "$MODELO" --port "$PUERTO" --host 127.0.0.1 -ngl 99 $EXTRA >"$LOG" 2>&1 &
+nohup "$BIN" -m "$MODELO" --port "$PUERTO" --host "$HOST" -ngl 99 $EXTRA >"$LOG" 2>&1 &
 echo $! > "$PID"
 
 # Esperar a que responda antes de devolver el control (el 8B tarda unos segundos).
 i=0
 while [ "$i" -lt 60 ]; do
-    if curl -sf "http://127.0.0.1:$PUERTO/health" >/dev/null 2>&1; then
-        echo "listo en http://127.0.0.1:$PUERTO   (log: $LOG)"
+    if curl -sf "http://$HOST:$PUERTO/health" >/dev/null 2>&1; then
+        echo "listo en http://$HOST:$PUERTO   (log: $LOG)"
         if [ "$MODO" = "embedder" ]; then
             echo "para pararlo:  sh lab/scripts/llm-server.sh --parar-embedder"
         else
