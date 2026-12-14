@@ -142,6 +142,19 @@ La reversión sale de la orden guardada en la traza y del catálogo, la ejecuta 
 que el estado desapareció y **se anota en la misma cadena**. Repetirla dice «ya fue revertida». Solo se
 revierten acciones con `reversion: definida`; las transitorias y las de observación no tienen nada que revertir.
 
+**Equipos posiblemente comprometidos.** Una decisión de post-explotación (acceso consumado, abuso de
+cuenta, integridad de fichero, exfiltración, malware) o un ataque lateral desde un activo interno marca el
+equipo y la terminal lo dice:
+```
+⚠ Equipo marcado como posiblemente comprometido: middleware · vp_integridad
+```
+El estado vive en `compromisos.json` (0600, junto a la traza) o, con base de datos, en `estado_sistema`, y
+sobrevive al reinicio. El MDR no lo da nunca por limpio solo: lo cierra un operador desde la ficha del
+equipo en Red (o `POST /api/compromisos`). Si `compromisos.json` no se puede leer, se aparta como
+`compromisos.json.corrupto-<fecha>` con un aviso y el MDR sigue sin marcas: revísalo y restáuralo a mano.
+`TRIAJE_CORRELACION_LATERAL=0` apaga el seguimiento (no marca, no cambia prioridades ni avisos y no deja
+cerrar); el arranque lo dice con una línea `[inicio]`.
+
 ## 5. Verificación periódica (qué mirar y con qué frecuencia)
 
 | Qué | Cómo | Cuándo |

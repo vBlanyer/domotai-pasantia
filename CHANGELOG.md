@@ -227,6 +227,31 @@ capítulo de resultados, y `evaluacion/resultados/`).
   pudo guardar, lo dice y devuelve el texto para no perderlo.
 
 ### Añadido
+- **Equipos posiblemente comprometidos (post-explotación).** El MDR lleva un estado por equipo:
+  `normal → posiblemente_comprometido → [en_investigacion] → vigilancia (24–72 h) → normal`.
+  - **Quién se marca:** el activo de toda decisión `vp_acceso_consumado`, `vp_abuso_cuenta`,
+    `vp_integridad`, `vp_exfiltracion` o `vp_malware` (también si espera al analista), y el origen de un
+    ataque lateral cuando es un **activo interno** del perfil (un cortafuegos o router no: reenvía tráfico
+    ajeno).
+  - **Quién se desmarca:** nunca por silencio. Un operador lo cierra con criterio (`falso_positivo`,
+    `erradicado`, `reconstruido`) y motivo; `erradicado` exige al menos una verificación de solo lectura y
+    abre una vigilancia que, si vuelve a haber señal, **reabre** el equipo. Reclasificar como falso
+    positivo la decisión que lo marcó lo desmarca si era su única señal; rechazarla no.
+  - **Qué cambia mientras está marcado:** las alertas desde él suben un punto de prioridad y su origen
+    deja de contar como legítimo; las alertas contra él no se suprimen y la decisión lleva el aviso
+    («… desde 09:55 — valorar AISLAR_NODO»). **Nunca retiene ni relaja una contención**: la acción y si
+    espera a un analista los decide el perfil como siempre.
+  - **Consola:** anillo en el mapa de Red, bloque en la ficha del equipo (ciclo de vida, historial y
+    «Registrar remediación», solo `operador`/`admin`), grupo en «Te toca», banda en el detalle de
+    Aprobaciones, línea en el paso «Clasificación» de Decisiones y registro «Compromiso de equipo» en
+    Trazas (de sistema: no cuenta como decisión). El riesgo del equipo lo suma.
+  - **API:** `GET/POST /api/compromisos`. **Persistencia:** `compromisos.json` (0600) junto a la traza o
+    `estado_sistema` en la base de datos; cada cambio queda en la cadena como `compromiso_activo`.
+  - **Interruptor:** `TRIAJE_CORRELACION_LATERAL=0` lo apaga (encendido por defecto).
+  - Solo en el daemon: la evaluación por lotes no inyecta el estado, así que las cifras canónicas no se
+    mueven. Coste medido: 0,13 ms por incidente con 20 equipos marcados.
+  - Validado en vivo en el banco (14/12): FIM en middleware, K1 desde middleware, bloqueo automático de
+    web-banking marcado, remediación y reapertura.
 - **Login correcto tras fuerza bruta: lo correlaciona el MDR.** La regla de fuerza bruta de Wazuh (5763)
   calla 60 s para todos los orígenes; un segundo ataque en ese minuto no dejaba la intrusión (100600) y su
   login llegaba suelto como `no_soportada`. Ahora un login correcto con ≥ 5 fallos del mismo origen contra

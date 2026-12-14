@@ -148,6 +148,22 @@ Elegido A por el usuario el 25/11.
 | ¿Qué alertas cuentan para la campaña? | Solo familias de nivel `actuar` | propuesta |
 | Mockups que contradicen esto | Mandan este documento: sin «espera a un analista» en la cadena y sin «sustituye a las 7 reglas» en la /24 | propuesta |
 
+### Cómo quedó la Parte 2 (14/12)
+
+La Parte 2 entró en `main` por otro camino: la nota del 08/12 (`MEJORAS-FUTURAS.md` §1) y el plan
+[`plan-compromisos-post-explotacion.md`](plan-compromisos-post-explotacion.md), con sus decisiones D1–D9.
+Diferencias con lo de arriba:
+
+| Aquí (25/11) | En `main` (14/12) | Por qué |
+|---|---|---|
+| Comprometido 24 h y deja de contar solo | Ciclo de vida con cierre manual (`falso_positivo`, `erradicado` + vigilancia 24–72 h, `reconstruido`); nunca caduca solo | La nota del 08/12: silencio no es limpieza |
+| Clases que marcan: acceso consumado, malware, integridad | Las cinco de la nota (más abuso de cuenta y exfiltración) | D4 |
+| Reclasificar como FP desmarca; rechazar no | Igual, si era la única señal y nadie lo marcó a mano | D2 |
+| Lateral desde un equipo del perfil | Solo desde un `activo_interno` (nunca un dispositivo de red) | D3 |
+| No retener (no-objetivo) | Igual: avisa («valorar AISLAR_NODO») y sube prioridad, no retiene | D1 |
+| **Respuesta lateral: AISLAR_NODO del origen, `compromiso.atacado`, «Solo bloquear su IP» con `accion_elegida`** | **Pendiente** (plan siguiente): necesita cambios en el lazo de aprobación | D8 |
+| Red: nodo «comprometido» y flecha lateral | Anillo y ficha con el ciclo de vida; sin flecha lateral | — |
+
 ## Lo que se deja a quien lo construya
 
 Nombres de funciones y de clases, la forma exacta de reconstruir el estado desde la traza, cómo se pinta la

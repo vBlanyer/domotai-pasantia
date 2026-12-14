@@ -16,6 +16,7 @@
 - **Investigar**: [11. Cómo leer una decisión](#11-cómo-leer-una-decisión) ·
   [12. Cómo llevar un incidente](#12-cómo-llevar-un-incidente) ·
   [13. Cómo leer el mapa de la red](#13-cómo-leer-el-mapa-de-la-red) ·
+  [13b. Equipos posiblemente comprometidos](#13b-equipos-posiblemente-comprometidos) ·
   [14. Ubicaciones y Watchlist](#14-ubicaciones-y-watchlist) ·
   [15. Cómo comprobar la integridad de la traza](#15-cómo-comprobar-la-integridad-de-la-traza) ·
   [15b. Asistente IA de consulta (solo lectura)](#15b-asistente-ia-de-consulta-solo-lectura)
@@ -365,6 +366,7 @@ Lo que necesita a un analista, por orden de urgencia:
 - **Campañas sin responsable**, con «Asignarme».
 - **Contenciones fallidas**, con su causa en lenguaje claro. Lo que **puede ser un ataque** va
   primero y en rojo, como «Posible ataque en X», aunque la escalada lo haya contenido en otro equipo.
+- **Equipos posiblemente comprometidos**, con desde cuándo y «Revisar en Red» (sección 13b).
 
 Debajo están la actividad de las últimas 24 horas, **«Qué se está atacando»**, **«Equipos más atacados»** y **«Últimas decisiones»**: cada elemento individual es pulsable y abre la vista correspondiente ya filtrada (clase en Decisiones, equipo seleccionado en Red o decisión exacta por identificador).
 
@@ -616,6 +618,46 @@ cortafuegos que la protege. Una red detrás de su propio cortafuegos sale en su 
 
 **Perfil del atacante.** Se abre pulsando una IP: su riesgo, los equipos que atacó, su actividad y
 su línea de tiempo. «DNS inverso: Resolver» solo consulta si lo pides y solo para IPs públicas.
+
+## 13b. Equipos posiblemente comprometidos
+
+Un ataque que **ya entró** (acceso consumado, abuso de cuenta, un fichero crítico cambiado, una conexión a
+un C2, malware) no se arregla con bloquear una IP. El MDR marca el equipo como **posiblemente
+comprometido** y lo sigue hasta que alguien lo cierre. También marca a un equipo interno que ataca a otro
+(movimiento lateral); un cortafuegos o un router no, porque reenvían tráfico ajeno.
+
+**Dónde se ve:**
+
+- **Red:** el equipo lleva un anillo rojo (comprometido o en investigación) o amarillo discontinuo (en
+  vigilancia), sale en «Lo que exige atención» y su ficha abre con el bloque de compromiso: estado, desde
+  cuándo, por qué, historial y medidas activas. El riesgo del equipo lo suma.
+- **Panel:** un grupo en «Te toca».
+- **Aprobaciones:** en el detalle de una tarjeta que lo toca, la banda «Contexto de post-explotación
+  activo». La fila de la lista no cambia.
+- **Decisiones:** el paso «Clasificación» añade el aviso, p. ej. «El activo web-banking ya figura como
+  posiblemente comprometido desde 09:57 — valorar AISLAR_NODO».
+- **Trazas:** cada cambio de estado es un registro de sistema «Compromiso de equipo» (no cuenta como
+  decisión).
+
+**Qué cambia mientras está marcado:** lo que sale de ese equipo sube un punto de prioridad y deja de
+contar como origen legítimo; lo que le llega no se suprime como repetición. **No retiene ninguna
+contención**: si la política bloquea sola, sigue bloqueando sola; el aviso te invita a valorar aislarlo.
+
+**Cerrarlo** (solo `operador` o `admin`): en la ficha, «Registrar remediación», elige el criterio y
+escribe el motivo, que queda firmado en la traza.
+
+| Criterio | Cuándo | Qué pasa |
+|---|---|---|
+| Erradicado | Quitaste la causa y lo comprobaste | Pide marcar al menos una verificación (procesos, conexiones, puertos) y abre una **vigilancia** de 24, 48 o 72 h. Si en ese tiempo vuelve a haber señal, se **reabre** solo |
+| Reconstruido | Lo reinstalaste desde una imagen limpia y rotaste credenciales | Vuelve a normal |
+| Falso positivo | No había compromiso (p. ej. un cambio autorizado que disparó la integridad de fichero) | Vuelve a normal |
+
+«Marcar como posiblemente comprometido» deja marcar a mano un equipo que el MDR no vio, con motivo.
+Si en Aprobaciones **reclasificas como falso positivo** la decisión que lo marcó, se desmarca (si era su
+única señal y nadie lo marcó a mano); **rechazarla no lo desmarca**: no aislar no significa que esté limpio.
+
+> **Nota:** el MDR nunca da un equipo por limpio porque deje de haber alertas. Las verificaciones se
+> **declaran**: el MDR todavía no las ejecuta él.
 
 ## 14. Ubicaciones y Watchlist
 
@@ -1053,6 +1095,9 @@ autenticación del mismo origen contra el mismo equipo en los 240 s anteriores p
 justificación termina con «…lo correlacionó el MDR». No toca los logins del propio MDR.
 `TRIAJE_CORRELACION_LOGIN=0` la apaga.
 
+**Equipos comprometidos.** El seguimiento de equipos posiblemente comprometidos (sección 13b) se apaga con
+`TRIAJE_CORRELACION_LATERAL=0`.
+
 Lo que no encaja en ninguna familia se marca «no soportada» y no se actúa. Si es grave y el perfil lo
 activa (`continuidad.revisar_no_soportada_nivel`, como `bancario.yml`), pasa a un analista.
 
@@ -1121,6 +1166,7 @@ Todos viven en `run/`, junto a la traza.
 | `inventario-operativo.yml` | Los equipos dados de alta desde la consola y sus papeles (con su IP: siguen al equipo si se renombra) |
 | `pausa.json` | La pausa de la automatización |
 | `watchlist.json` | La Watchlist |
+| `compromisos.json` | Los equipos posiblemente comprometidos y su historial (sección 13b) |
 
 ## Anexo E. Preguntas frecuentes
 
