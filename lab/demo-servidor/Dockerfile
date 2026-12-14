@@ -5,7 +5,7 @@ FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends systemd systemd-sysv openssh-server openssh-client \
-      python3 python3-yaml curl nmap iproute2 tree sudo less ca-certificates \
+      python3 python3-yaml curl nmap iproute2 tree sudo less ca-certificates tzdata \
  && apt-get clean && rm -rf /var/lib/apt/lists/* \
  && systemctl enable ssh \
  && rm -f /etc/ssh/ssh_host_*

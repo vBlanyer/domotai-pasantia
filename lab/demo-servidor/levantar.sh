@@ -34,8 +34,12 @@ if [ "$(docker image inspect -f '{{index .Config.Labels "huella"}}' "$IMAGEN" 2>
 fi
 
 # --- 2. El servidor ---
-if [ "$(docker inspect -f '{{.State.Running}}' "$SRV" 2>/dev/null)" != "true" ]; then
+# se recrea si no está en marcha o si es de una imagen anterior (cambió el Dockerfile)
+if [ "$(docker inspect -f '{{.State.Running}}' "$SRV" 2>/dev/null)" != "true" ] \
+   || [ "$(docker inspect -f '{{.Image}}' "$SRV" 2>/dev/null)" != "$(docker image inspect -f '{{.Id}}' "$IMAGEN")" ]; then
   docker rm -f "$SRV" >/dev/null 2>&1 || true
+  # un servidor nuevo trae claves de host nuevas: el túnel del analista olvida las del anterior
+  [ -f "$RUN/known_hosts" ] && ssh-keygen -q -R "$IP_SRV" -f "$RUN/known_hosts" >/dev/null 2>&1 || true
   paso "arrancando $SRV ($IP_SRV)"
   docker run -d --name "$SRV" --hostname "$SRV" --network clab --ip "$IP_SRV" \
     --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
@@ -46,6 +50,14 @@ until en_srv 'systemctl is-system-running 2>/dev/null' | grep -qE 'running|degra
   i=$((i + 1)); [ "$i" -le 60 ] || die "systemd no arrancó en $SRV"
   sleep 1
 done
+
+# La zona horaria del servidor, la de este equipo (un servidor del cliente va en la hora local del cliente)
+ZONA=$(readlink /etc/localtime 2>/dev/null | sed 's|.*/zoneinfo/||')
+ZONA_CAMBIADA=0
+if [ -n "$ZONA" ] && [ "$(en_srv 'readlink /etc/localtime' | sed 's|.*/zoneinfo/||')" != "$ZONA" ]; then
+  en_srv "ln -sf /usr/share/zoneinfo/$ZONA /etc/localtime && echo $ZONA > /etc/timezone"
+  ZONA_CAMBIADA=1
+fi
 
 # --- 3. Red: el servidor llega a las redes del banco por su nodo de gestión, con NAT, para que los equipos
 #        lo vean como 10.100.0.10 (la ip_gestion del perfil, un origen legítimo) ---
@@ -58,13 +70,15 @@ docker exec "$GESTION" sh -c "sysctl -qw net.ipv4.ip_forward=1
 paso "$SRV listo en la red del laboratorio"
 
 # --- 4. El paquete del MDR (el de producción, desde el último commit; no se publica) ---
-VERSION=$(git -C "$RAIZ" describe --tags --always | sed "s/^v//")
+# la versión del último commit que cambia lo que lleva el paquete (los commits del laboratorio no reinstalan)
+ULTIMO=$(git -C "$RAIZ" log -1 --format=%h -- backend/mdr bin deploy frontend)
+VERSION=$(git -C "$RAIZ" describe --tags --always "$ULTIMO" | sed "s/^v//")
 PAQUETE="$RAIZ/dist/mdr-$VERSION.tar.gz"
 if [ ! -f "$PAQUETE" ]; then
   paso "generando el paquete mdr-$VERSION"
   (cd "$RAIZ" && sh deploy/empaquetar.sh "$VERSION" >/dev/null)
 fi
-CAMBIO=0
+CAMBIO=$ZONA_CAMBIADA
 if [ "$(en_srv 'cat /opt/mdr/VERSION 2>/dev/null' || true)" != "$VERSION" ]; then
   paso "instalando mdr-$VERSION en $SRV con instalar.sh"
   docker cp "$PAQUETE" "$SRV:/root/"
@@ -160,3 +174,18 @@ if ! docker exec "$WAZUH" sh -c 'ps -eo args | grep -v grep | grep -q reenviar-a
   docker exec -d "$WAZUH" /usr/local/bin/reenviar-alertas.sh "$IP_SRV" 6514
   paso "Wazuh reenvía las alertas a $SRV:6514"
 fi
+
+# --- 12. El túnel del analista (como en producción: la consola solo escucha en 127.0.0.1 del servidor) ---
+TUNEL="ssh -i $RUN/analista -o UserKnownHostsFile=$RUN/known_hosts -o StrictHostKeyChecking=accept-new -N -L 8787:127.0.0.1:8787 blanyer@$IP_SRV"
+if ss -ltn 2>/dev/null | grep -q '127.0.0.1:8787 ' && ! pgrep -f "8787:127.0.0.1:8787 blanyer@$IP_SRV" >/dev/null; then
+  echo "AVISO: el puerto 8787 de este equipo ya está ocupado por otro programa (¿el daemon del laboratorio?)."
+  echo "       Páralo antes de abrir el túnel, o el navegador enseñará otra consola."
+fi
+cat <<FIN
+
+Listo. Para entrar en la consola del servidor del cliente:
+  1. Abre el túnel (en otra terminal; Ctrl+C lo cierra):
+       $TUNEL
+  2. Navegador: http://127.0.0.1:8787   token: $RUN/token
+  Estado: sh lab/demo-servidor/estado.sh   ·   en el servidor: docker exec -it $SRV bash
+FIN
