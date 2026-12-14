@@ -576,6 +576,18 @@ class TestRegistroDeTraza(unittest.TestCase):
                                           ruta=self.ruta, ahora=ahora)
         self.assertNotEqual(ev1["id_decision"], ev2["id_decision"])
 
+    def test_mismo_equipo_mismo_segundo_ids_distintos(self):
+        """Foco 1 de la revisión: apertura, nueva señal e investigar del MISMO equipo en el mismo segundo."""
+        ev = []
+        ahora = "2026-12-14T10:00:05Z"
+        compromisos.registrar_desde_decision(self.DEC, perfil=PERFIL, ruta=self.ruta, escribir_traza=ev.append, ahora=ahora)
+        compromisos.registrar_desde_decision({**self.DEC, "id_decision": "D-2"}, perfil=PERFIL, ruta=self.ruta,
+                                             escribir_traza=ev.append, ahora=ahora)
+        compromisos.transicionar("web-banking", "investigar", perfil=PERFIL, ruta=self.ruta,
+                                 escribir_traza=ev.append, ahora=ahora)
+        self.assertEqual(len(ev), 3)
+        self.assertEqual(len({e["id_decision"] for e in ev}), 3)
+
     def test_no_cuenta_como_decision(self):
         eventos = self._eventos()
         self.assertEqual(tablero.metricas([self.DEC] + eventos)["total"], 1)

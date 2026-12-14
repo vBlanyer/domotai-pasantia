@@ -21,6 +21,7 @@ Responsabilidades:
   (`puente_db`), más registros `tipo: "compromiso_activo"` encadenados en la traza SHA-256.
 """
 from datetime import datetime, timedelta, timezone
+import itertools
 import json
 import os
 import sys
@@ -29,6 +30,7 @@ import threading
 from mdr.motor import actores
 
 _LOCK = threading.Lock()
+_SEQ_TRAZA = itertools.count(1)
 
 CLAVE_ESTADO_DB = "compromisos_activos"
 ESTADOS_ACTIVOS = frozenset({"posiblemente_comprometido", "en_investigacion", "vigilancia"})
@@ -326,8 +328,9 @@ def _evento_traza(activo, evento, estado_anterior, estado_nuevo, ts, operador=No
         "operador": operador or "sistema",
         **({"criterio": criterio} if criterio else {}),
         **({"nota": nota} if nota else {}),
-        # id propio (un registro del sistema no comparte id con la decisión que lo causó)
-        "id_decision": f"compromiso~{activo}~{ts}",
+        # id propio (un registro del sistema no comparte id con la decisión que lo causó); la secuencia
+        # lo hace único aunque el mismo equipo cambie dos veces en el mismo segundo
+        "id_decision": f"compromiso~{activo}~{ts}~{next(_SEQ_TRAZA)}",
         **({"id_decision_origen": id_decision} if id_decision else {}),
         **({"clase": clase} if clase else {}),
         **({"vigilancia_hasta": vigilancia_hasta} if vigilancia_hasta else {}),
