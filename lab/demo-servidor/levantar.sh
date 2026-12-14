@@ -15,7 +15,6 @@ IMAGEN=demo-srv-mdr
 RUN="$RAIZ/run/demo-servidor"
 WAZUH=clab-red-cliente-wazuh
 GESTION=clab-banco-mdr-siem
-IP_GESTION=172.20.20.10
 
 paso() { echo "== $*"; }
 die() { echo "levantar: $*" >&2; exit 1; }
@@ -25,6 +24,9 @@ mkdir -p "$RUN"
 chmod 700 "$RUN"
 [ "$(docker inspect -f '{{.State.Running}}' "$GESTION" 2>/dev/null)" = "true" ] \
   || die "el banco no está levantado: sh lab/banco/banco.sh up"
+# la IP de mdr-siem en clab la reparte Docker y cambia al recrear el banco (la .10 puede ser otro nodo)
+IP_GESTION=$(docker inspect -f '{{(index .NetworkSettings.Networks "clab").IPAddress}}' "$GESTION")
+[ -n "$IP_GESTION" ] || die "mdr-siem no tiene IP en la red clab"
 
 # --- 1. La imagen del servidor (se reconstruye solo si cambia el Dockerfile) ---
 huella=$(sha256sum "$AQUI/Dockerfile" | cut -c1-12)
@@ -83,6 +85,8 @@ if [ "$(en_srv 'cat /opt/mdr/VERSION 2>/dev/null' || true)" != "$VERSION" ]; the
   paso "instalando mdr-$VERSION en $SRV con instalar.sh"
   docker cp "$PAQUETE" "$SRV:/root/"
   en_srv "cd /root && tar -xzf mdr-$VERSION.tar.gz && cd mdr-$VERSION && ./instalar.sh" | sed 's/^/   /'
+  # (sin pipefail en sh: el resultado se comprueba por lo que deja instalado)
+  [ "$(en_srv 'cat /opt/mdr/VERSION 2>/dev/null' || true)" = "$VERSION" ] || die "instalar.sh no dejó mdr-$VERSION en /opt/mdr"
   CAMBIO=1
 fi
 
@@ -101,6 +105,8 @@ if ! en_srv "grep -qx 'TRIAJE_PERMITIR=$IP_WAZUH' /etc/mdr/triaje.env 2>/dev/nul
   paso "mdr configurar (alertas por la red desde $IP_WAZUH)"
   # perfil [Enter] · alertas por la red [2] · puerto [Enter = 6514] · IP del SIEM · sin TLS · sin bases DB-IP
   printf '\n2\n\n%s\n\n\n\n' "$IP_WAZUH" | docker exec -i "$SRV" mdr configurar | sed 's/^/   /'
+  en_srv "grep -qx 'TRIAJE_PERMITIR=$IP_WAZUH' /etc/mdr/triaje.env 2>/dev/null" \
+    || die "mdr configurar no dejó TRIAJE_PERMITIR=$IP_WAZUH en /etc/mdr/triaje.env: docker exec -it $SRV mdr configurar"
   CAMBIO=1
 fi
 

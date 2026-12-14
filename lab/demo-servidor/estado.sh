@@ -24,6 +24,20 @@ case "$sistema" in
   *) fallo "systemd no está listo en $SRV ($sistema)" ;;
 esac
 
+# La ruta a la red del banco pasa por mdr-siem (su IP en clab cambia al recrear el banco) y sale con su NAT,
+# para que los equipos vean la IP de gestión del MDR y no 172.20.20.50
+IP_GESTION=$(docker inspect -f '{{(index .NetworkSettings.Networks "clab").IPAddress}}' clab-banco-mdr-siem 2>/dev/null)
+if [ -n "$IP_GESTION" ] && en_srv 'ip route get 10.10.0.10' | grep -q "via $IP_GESTION "; then
+  ok "la ruta a la red del banco pasa por mdr-siem ($IP_GESTION)"
+else
+  fallo "la ruta a la red del banco no pasa por mdr-siem (${IP_GESTION:-sin IP}): sh lab/demo-servidor/levantar.sh"
+fi
+if docker exec clab-banco-mdr-siem iptables -t nat -C POSTROUTING -s "$(docker inspect -f '{{(index .NetworkSettings.Networks "clab").IPAddress}}' "$SRV")" -o eth1 -j MASQUERADE 2>/dev/null; then
+  ok "mdr-siem enmascara al servidor (los equipos ven la IP de gestión)"
+else
+  fallo "mdr-siem no enmascara al servidor: sh lab/demo-servidor/levantar.sh"
+fi
+
 for ip in 10.10.0.10 10.0.0.254; do
   if en_srv "ssh-keyscan -T 5 -t rsa $ip 2>/dev/null | grep -q '^$ip '"; then
     ok "$SRV llega por SSH a $ip"
