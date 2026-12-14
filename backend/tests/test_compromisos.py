@@ -519,5 +519,58 @@ class TestRegistroDeTraza(unittest.TestCase):
         self.assertTrue(traza.verificar(regs)["valida"])
 
 
+class TestInterruptorLateral(unittest.TestCase):
+    """D6: TRIAJE_CORRELACION_LATERAL=0 apaga el seguimiento (ni marca, ni inyecta, ni deja transicionar)."""
+
+    def setUp(self):
+        from unittest import mock
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ruta = os.path.join(self.tmp.name, "compromisos.json")
+        self.apagado = mock.patch.dict(os.environ, {"TRIAJE_CORRELACION_LATERAL": "0"})
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_habilitado_por_defecto_y_solo_0_lo_apaga(self):
+        self.assertTrue(compromisos.habilitado({}))
+        self.assertTrue(compromisos.habilitado({"TRIAJE_CORRELACION_LATERAL": "1"}))
+        self.assertFalse(compromisos.habilitado({"TRIAJE_CORRELACION_LATERAL": "0"}))
+
+    def test_apagado_no_marca(self):
+        linea = json.dumps({"id": "e1", "timestamp": "2026-12-14T10:05:00+0000",
+                            "rule": {"id": "100700", "level": 12, "groups": ["ids", "attack", "c2"]},
+                            "agent": {"name": "web-banking"}, "predecoder": {"hostname": "web-banking"},
+                            "data": {"srcip": "10.10.0.10", "dstip": "203.0.113.66"}})
+        with self.apagado:
+            stream.ejecutar([linea], HALLAZGOS, PERFIL_AUTO, "banco", CATALOGO, lambda *_: (0, "ok"),
+                            salida_traza=io.StringIO(), escribir=lambda *_: None, leer=lambda *_: "1",
+                            ruta_compromisos=self.ruta,
+                            perfil_fn=lambda: stream.perfil_con_vigilancia(PERFIL_AUTO, None, self.ruta))
+        self.assertFalse(os.path.exists(self.ruta))
+
+    def test_apagado_no_inyecta_medidas(self):
+        compromisos.transicionar("web-banking", "marcar", nota="x", perfil=PERFIL, ruta=self.ruta)
+        self.assertIn("web-banking", stream.perfil_con_vigilancia(PERFIL, None, self.ruta)["activos_comprometidos"])
+        with self.apagado:
+            self.assertNotIn("activos_comprometidos", stream.perfil_con_vigilancia(PERFIL, None, self.ruta))
+
+    def test_apagado_post_409_y_get_lista(self):
+        compromisos.transicionar("web-banking", "marcar", nota="x", perfil=PERFIL, ruta=self.ruta)
+        srv = tablero.crear_servidor(tablero.EstadoTablero(), os.path.join(self.tmp.name, "traza.jsonl"), puerto=0,
+                                     async_web=True, perfil=PERFIL, catalogo=CATALOGO, compromisos_ruta=self.ruta)
+        hilo = threading.Thread(target=srv.serve_forever, daemon=True); hilo.start()
+        self.addCleanup(srv.server_close); self.addCleanup(srv.shutdown)
+        base = f"http://127.0.0.1:{srv.server_address[1]}/api/compromisos"
+        with self.apagado:
+            req = urllib.request.Request(base, data=json.dumps({"activo": "core-db", "accion": "marcar", "nota": "x"}).encode(),
+                                         headers={"Content-Type": "application/json"}, method="POST")
+            with self.assertRaises(urllib.error.HTTPError) as cm:
+                urllib.request.urlopen(req)
+            self.assertEqual(cm.exception.code, 409)
+            with urllib.request.urlopen(base) as r:
+                self.assertEqual([c["activo"] for c in json.loads(r.read())], ["web-banking"])
+        self.assertNotIn("core-db", compromisos.cargar(ruta=self.ruta))
+
+
 if __name__ == "__main__":
     unittest.main()

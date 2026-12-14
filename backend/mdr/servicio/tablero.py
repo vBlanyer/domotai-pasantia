@@ -1771,6 +1771,9 @@ class _Manejador(BaseHTTPRequestHandler):
                 comp_ruta = getattr(s, "compromisos_ruta", None)
                 if not comp_ruta and puente is None:
                     return self._responder({"error": "seguimiento de compromisos no disponible en este modo"}, 409)
+                if not compromisos.habilitado():
+                    return self._responder({"error": "seguimiento de equipos comprometidos apagado "
+                                                     "(TRIAJE_CORRELACION_LATERAL=0)"}, 409)
                 try:
                     reg, _ev = compromisos.transicionar(
                         activo=cuerpo.get("activo"),

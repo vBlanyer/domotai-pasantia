@@ -52,6 +52,12 @@ _TOPE_HISTORIAL = 40
 _TOPE_DISPARADORES = 20
 
 
+def habilitado(entorno=os.environ):
+    """Seguimiento de equipos comprometidos encendido (por defecto). `TRIAJE_CORRELACION_LATERAL=0` lo
+    apaga: ni marca, ni inyecta medidas en el perfil, ni deja transicionar (D6)."""
+    return entorno.get("TRIAJE_CORRELACION_LATERAL", "1") != "0"
+
+
 def ahora_iso():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 

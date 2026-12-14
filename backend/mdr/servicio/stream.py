@@ -547,8 +547,8 @@ def perfil_con_vigilancia(perfil, ruta_watchlist, ruta_compromisos=None, puente_
     el motor no lee ficheros ni BD, así que el servicio se los entrega en cada incidente."""
     from mdr.servicio import watchlist
     out = {**(perfil or {}), "origenes_vigilados": watchlist.cargar(ruta_watchlist) if ruta_watchlist else []}
-    if ruta_compromisos or puente_db is not None:
-        from mdr.servicio import compromisos
+    from mdr.servicio import compromisos
+    if (ruta_compromisos or puente_db is not None) and compromisos.habilitado():
         out["activos_comprometidos"] = compromisos.mapa_activos_comprometidos(
             ruta=ruta_compromisos, puente_db=puente_db, perfil=perfil,
         )
@@ -1004,6 +1004,8 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
             return
         try:
             from mdr.servicio import compromisos
+            if not compromisos.habilitado():
+                return
             if (decision.get("veredicto_humano") == "reclasificar"
                     and str(decision.get("clase_reclasificada") or "").startswith("fp_")):
                 # el analista dijo «falso positivo»: se retira la señal que esa decisión dio (D2)
@@ -1937,6 +1939,9 @@ def main(argv):
                 servidor.compromisos_ruta if servidor is not None
                 else os.path.join(os.path.dirname(cfg["salida"]) or ".", "compromisos.json")
             )
+            from mdr.servicio import compromisos as _comp
+            if not _comp.habilitado():
+                print("[inicio] seguimiento de equipos comprometidos: apagado (TRIAJE_CORRELACION_LATERAL=0)")
             _ttl_parar = threading.Event()
             expiracion.iniciar_monitor(cfg["salida"], catalogo, actividad.envolver(ejecutor),
                                        estado=(estado if cfg["web"] else None), intervalo_s=30, parar=_ttl_parar)
