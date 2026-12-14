@@ -239,8 +239,9 @@ capítulo de resultados, y `evaluacion/resultados/`).
     positivo la decisión que lo marcó lo desmarca si era su única señal; rechazarla no.
   - **Qué cambia mientras está marcado:** las alertas desde él suben un punto de prioridad y su origen
     deja de contar como legítimo; las alertas contra él no se suprimen y la decisión lleva el aviso
-    («… desde 09:55 — valorar AISLAR_NODO»). **Nunca retiene ni relaja una contención**: la acción y si
-    espera a un analista los decide el perfil como siempre.
+    («… desde 09:55 — valorar AISLAR_NODO»). **Nunca relaja nada y no retiene la contención de un ataque
+    contra él**: la acción y si espera a un analista los decide el perfil como siempre. Lo que sale de él
+    solo puede endurecerse (al dejar de ser legítimo, puede pasar a tener acción y a esperar al analista).
   - **Consola:** anillo en el mapa de Red, bloque en la ficha del equipo (ciclo de vida, historial y
     «Registrar remediación», solo `operador`/`admin`), grupo en «Te toca», banda en el detalle de
     Aprobaciones, línea en el paso «Clasificación» de Decisiones y registro «Compromiso de equipo» en

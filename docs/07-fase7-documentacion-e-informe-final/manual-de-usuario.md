@@ -640,8 +640,9 @@ comprometido** y lo sigue hasta que alguien lo cierre. También marca a un equip
   decisión).
 
 **Qué cambia mientras está marcado:** lo que sale de ese equipo sube un punto de prioridad y deja de
-contar como origen legítimo; lo que le llega no se suprime como repetición. **No retiene ninguna
-contención**: si la política bloquea sola, sigue bloqueando sola; el aviso te invita a valorar aislarlo.
+contar como origen legítimo (así que su actividad habitual puede llegarte a Aprobaciones); lo que le llega
+no se suprime como repetición. **No retiene la contención de un ataque contra él**: si la política bloquea
+sola, sigue bloqueando sola; el aviso te invita a valorar aislarlo. Nada se vuelve más permisivo.
 
 **Cerrarlo** (solo `operador` o `admin`): en la ficha, «Registrar remediación», elige el criterio y
 escribe el motivo, que queda firmado en la traza.

@@ -192,7 +192,8 @@ class TestMedidasLogicasMotorYStream(unittest.TestCase):
         self.assertIn("desde 09:57", texto)
 
     def test_nunca_relaja_ni_retiene(self):
-        """RNF-C02: con equipos marcados, ninguna familia cambia acción, retención ni filtro; la prioridad no baja."""
+        """RNF-C02: con equipos marcados nada se vuelve más permisivo. Contra el equipo atacado no cambia nada
+        (D1); desde el origen comprometido solo endurece (deja de ser legítimo). La prioridad no baja."""
         import yaml
         with open(os.path.join(os.path.dirname(__file__), "..", "mdr", "familias.yml"), encoding="utf-8") as f:
             familias = sorted(yaml.safe_load(f))
@@ -204,17 +205,27 @@ class TestMedidasLogicasMotorYStream(unittest.TestCase):
             perfil_vivo = stream.perfil_con_vigilancia(PERFIL_AUTO, None, ruta_comp)
             automaticas = 0
             for familia in familias:
-                for origen in ("198.51.100.77", "10.40.0.10"):
+                for origen in ("198.51.100.77", "10.20.0.20"):   # externo y el middleware marcado
                     with self.subTest(familia=familia, origen=origen):
                         alerta = {"id_alerta": f"r-{familia}", "timestamp": "2026-12-14T10:05:00Z", "regla_id": "1",
                                   "activo": "web-banking", "servicio": "ssh", "familia": familia,
                                   "origen_ip": origen, "destino_ip": "203.0.113.66", "mitre": []}
                         sin = triaje.procesar(alerta, HALLAZGOS, PERFIL_AUTO, "banco", CATALOGO, "r", alerta["timestamp"])
                         con = triaje.procesar(alerta, HALLAZGOS, perfil_vivo, "banco", CATALOGO, "r", alerta["timestamp"])
-                        for campo in ("accion_final", "requiere_humano", "resultado_filtro"):
-                            self.assertEqual(con.get(campo), sin.get(campo), campo)
                         self.assertGreaterEqual(con.get("prioridad") or 0, sin.get("prioridad") or 0)
-                        automaticas += bool(sin.get("accion_final") and not sin.get("requiere_humano"))
+                        if origen == "198.51.100.77":
+                            # equipo atacado comprometido (D1): ni retiene ni relaja, nada cambia
+                            for campo in ("accion_final", "requiere_humano", "resultado_filtro"):
+                                self.assertEqual(con.get(campo), sin.get(campo), campo)
+                            automaticas += bool(sin.get("accion_final") and not sin.get("requiere_humano"))
+                        else:
+                            # origen comprometido: deja de ser legítimo (RF-C07a), así que puede endurecer
+                            # (acción nueva, analista), pero nunca hace solo algo que sin compromiso no hacía
+                            if con.get("accion_final") and not con.get("requiere_humano"):
+                                self.assertEqual(con.get("accion_final"), sin.get("accion_final"))
+                                self.assertFalse(sin.get("requiere_humano"))
+                            if sin.get("requiere_humano"):
+                                self.assertTrue(con.get("requiere_humano"))
             self.assertGreater(automaticas, 0)   # la prueba distingue: hay contenciones automáticas que retener
 
     def test_medida2_avisa_sin_retener_y_stream_no_suprime(self):

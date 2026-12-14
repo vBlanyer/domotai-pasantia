@@ -91,7 +91,7 @@ paréntesis ([requisitos.md](../02-fase2-estado-del-arte/requisitos.md)).
 | ID | Requisito | Cómo se verifica |
 |---|---|---|
 | RNF-C01 | **Cifras canónicas intactas** (RF-14, RNF-03): la evaluación por lotes no inyecta el mapa | `evaluacion/tests` 71, `lab/dataset/tests` 40, `lab/banco/tests` 196 en verde y sin cambios en `evaluacion/resultados/` |
-| RNF-C02 | **No relajar ni retener nunca** (RF-17, RF-19): con y sin compromiso, `accion_final`, `requiere_humano` y `resultado_filtro` son idénticos y la prioridad nunca baja | Prueba de propiedad en la tarea 3 |
+| RNF-C02 | **Nunca más permisivo** (RF-17, RF-19): contra el equipo comprometido, `accion_final`, `requiere_humano` y `resultado_filtro` son idénticos con y sin compromiso (D1); desde un origen comprometido solo puede endurecer (la suspensión de RF-C07a lo saca de los legítimos), nunca ejecutar solo algo que sin compromiso no ejecutaba; la prioridad nunca baja. *(Corregido tras la revisión final del 14/12: la redacción anterior, «idénticos siempre», contradecía RF-C07a.)* | Prueba de propiedad en la tarea 3 |
 | RNF-C03 | **Integridad y auditoría** (RF-09, RNF-08): la traza con registros `compromiso_activo` verifica (`/api/verificar` ok); `compromisos.json` con permisos `0600`; escrituras atómicas | Tareas 1 y 5 |
 | RNF-C04 | **Fail-closed en persistencia** (RNF-09): un `compromisos.json` ilegible no se sobrescribe; se renombra a `compromisos.json.corrupto-<ts>`, se avisa por stderr y se sigue con el resto | Tarea 5 |
 | RNF-C05 | **Latencia** (RNF-04): sobrecoste de `perfil_con_vigilancia` < 5 ms por incidente con 20 equipos marcados | Tarea 8 |
