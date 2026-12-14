@@ -297,7 +297,9 @@ def _evento_traza(activo, evento, estado_anterior, estado_nuevo, ts, operador=No
         "operador": operador or "sistema",
         **({"criterio": criterio} if criterio else {}),
         **({"nota": nota} if nota else {}),
-        **({"id_decision": id_decision} if id_decision else {}),
+        # id propio (un registro del sistema no comparte id con la decisión que lo causó)
+        "id_decision": f"compromiso~{activo}~{ts}",
+        **({"id_decision_origen": id_decision} if id_decision else {}),
         **({"clase": clase} if clase else {}),
         **({"vigilancia_hasta": vigilancia_hasta} if vigilancia_hasta else {}),
         **({"verificaciones": list(verificaciones)} if verificaciones else {}),

@@ -288,3 +288,49 @@ class TestApiRbacYPersistenciaDb(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRegistroDeTraza(unittest.TestCase):
+    """El registro `compromiso_activo` es del sistema: id propio y nunca cuenta como decisión."""
+
+    DEC = {"id_decision": "D-1", "timestamp": "2026-12-14T10:00:00Z", "activo": "web-banking",
+           "clase": "vp_exfiltracion", "contexto": {"origen_ip": "10.10.0.10"}}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ruta = os.path.join(self.tmp.name, "compromisos.json")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _eventos(self):
+        cambios = compromisos.registrar_desde_decision(self.DEC, perfil=PERFIL, ruta=self.ruta,
+                                                       ahora="2026-12-14T10:00:05Z")
+        return [c["evento_traza"] for c in cambios]
+
+    def test_registro_lleva_id_propio_y_la_decision_en_origen(self):
+        ev = self._eventos()[0]
+        self.assertTrue(ev["id_decision"].startswith("compromiso~web-banking~"))
+        self.assertEqual(ev["id_decision_origen"], "D-1")
+
+    def test_registros_del_mismo_segundo_tienen_ids_distintos(self):
+        ahora = "2026-12-14T11:00:00Z"
+        _, ev1 = compromisos.transicionar("web-banking", "marcar", nota="a", perfil=PERFIL,
+                                          ruta=self.ruta, ahora=ahora)
+        _, ev2 = compromisos.transicionar("core-db", "marcar", nota="b", perfil=PERFIL,
+                                          ruta=self.ruta, ahora=ahora)
+        self.assertNotEqual(ev1["id_decision"], ev2["id_decision"])
+
+    def test_no_cuenta_como_decision(self):
+        eventos = self._eventos()
+        self.assertEqual(tablero.metricas([self.DEC] + eventos)["total"], 1)
+        self.assertEqual(tablero.relaciones(eventos[0], tablero.ips_de(PERFIL)), {})
+
+    def test_traza_con_registros_de_compromiso_verifica(self):
+        import io
+        buf = io.StringIO()
+        cadena = traza.Cadena(buf)
+        for r in [self.DEC] + self._eventos():
+            cadena.escribir(r)
+        regs = [json.loads(l) for l in buf.getvalue().splitlines() if l.strip()]
+        self.assertTrue(traza.verificar(regs)["valida"])

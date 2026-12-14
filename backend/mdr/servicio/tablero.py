@@ -550,7 +550,8 @@ def _anotar_reversiones(resumenes):
 # Registros de la traza que no son decisiones: repeticiones suprimidas, el eco de gestión del MDR,
 # fallos al procesar un incidente y reversiones de una contención ya decidida.
 _NO_DECISIONES = ("actividad_suprimida", "actividad_propia", "error", "reversion", "actualizacion_caso",
-                  "auditoria_conectividad", "politica_cargada", "auditoria_asistente", "pendiente", "pendiente_perdida")
+                  "auditoria_conectividad", "politica_cargada", "auditoria_asistente", "pendiente", "pendiente_perdida",
+                  "compromiso_activo")   # cambio de estado de un equipo comprometido (servicio/compromisos)
 
 
 _ESTADO_PLAN = {"mitigado": "contenida", "fallido": "fallida", "cancelado_por_humano": "cancelada",
