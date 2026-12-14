@@ -44,6 +44,8 @@ capítulo de resultados, y `evaluacion/resultados/`).
   daemon. Ahora las tarjetas encoladas antes del cierre dejan de recoger repeticiones de ese equipo: la señal
   nueva abre su propia tarjeta y lo vuelve a marcar (prueba de QA del 14/12).
 - **El numerador de decisiones no repite un id citado solo como origen de un compromiso** al reiniciar.
+- **Una traza nueva el mismo día ya no impide marcar un equipo.** Los ids vuelven a empezar en 0001 y la señal
+  se descartaba si su id figuraba en un ciclo ya cerrado del equipo; ahora solo se deduplica dentro del ciclo abierto.
 - **Equipo fuera del perfil:** si el SIEM nombra un equipo que el perfil no tiene, la orden no se intenta
   y la causa lo dice con el nombre más parecido, en vez de «nodo_ip rechazado».
 - **Bloquear a un atacante interno** ya no dice «0 servicios detenidos»: dice que nadie depende de él y,

@@ -440,9 +440,16 @@ def registrar_desde_decision(decision, alerta=None, perfil=None, ruta=None, puen
             est_prev = prev.get("estado") if prev else "normal"
             ts = d.get("ts") or ts_ahora
 
-            # Evitar duplicar exactamente la misma id_decision ya registrada
+            # Evitar duplicar la misma id_decision dentro del ciclo abierto. Un ciclo cerrado no cuenta: los
+            # ids son por día y una traza nueva vuelve a numerar desde 0001.
             disps_prev = list((prev or {}).get("disparadores") or [])
-            if d.get("id_decision") and any(x.get("id_decision") == d["id_decision"] and x.get("tipo_disparador") == d["tipo_disparador"] for x in disps_prev):
+            desde_ciclo = _parsear_ts((prev or {}).get("desde"))
+            def _del_ciclo(x):
+                t = _parsear_ts(x.get("ts"))
+                return desde_ciclo is None or t is None or t >= desde_ciclo
+            if (est_prev in ESTADOS_ACTIVOS and d.get("id_decision")
+                    and any(x.get("id_decision") == d["id_decision"] and x.get("tipo_disparador") == d["tipo_disparador"]
+                            and _del_ciclo(x) for x in disps_prev)):
                 continue
 
             disps_prev.append({

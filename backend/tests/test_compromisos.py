@@ -92,6 +92,24 @@ class TestCicloCompromisos(unittest.TestCase):
         self.assertEqual([c["activo"] for c in cambios_lat], ["middleware"])
         self.assertEqual(cambios_lat[0]["registro"]["motivo_inicial"], "movimiento_lateral_interno")
 
+    def test_un_id_de_un_ciclo_cerrado_vuelve_a_marcar(self):
+        # Visto al levantar la demo del 14/12: una traza nueva el mismo día vuelve a numerar desde 0001 y la
+        # FIM nueva traía un id que ya figuraba en un ciclo cerrado del equipo: se descartaba por repetida.
+        dec = {"id_decision": "BCO-20261214-0001", "timestamp": "2026-12-14T10:00:00Z", "activo": "middleware",
+               "clase": "vp_integridad"}
+        compromisos.registrar_desde_decision(dec, perfil=PERFIL, ruta=self.ruta, ahora="2026-12-14T10:00:01Z")
+        compromisos.transicionar("middleware", "remediar", nota="no era nada", criterio="falso_positivo",
+                                 perfil=PERFIL, ruta=self.ruta, ahora="2026-12-14T11:00:00Z")
+        otra = {**dec, "timestamp": "2026-12-14T12:00:00Z"}
+        cambios = compromisos.registrar_desde_decision(otra, perfil=PERFIL, ruta=self.ruta, ahora="2026-12-14T12:00:01Z")
+        self.assertEqual([c["estado_nuevo"] for c in cambios], ["posiblemente_comprometido"])
+
+    def test_la_misma_decision_dos_veces_en_el_ciclo_abierto_no_duplica(self):
+        dec = {"id_decision": "d20", "timestamp": "2026-12-14T10:00:00Z", "activo": "middleware", "clase": "vp_integridad"}
+        compromisos.registrar_desde_decision(dec, perfil=PERFIL, ruta=self.ruta, ahora="2026-12-14T10:00:01Z")
+        self.assertEqual(compromisos.registrar_desde_decision(dec, perfil=PERFIL, ruta=self.ruta,
+                                                              ahora="2026-12-14T10:00:02Z"), [])
+
     def test_remediacion_erradicado_vigilancia_reapertura_y_vencimiento(self):
         dec = {"id_decision": "d10", "timestamp": "2026-12-14T10:00:00Z", "activo": "middleware", "clase": "vp_acceso_consumado"}
         compromisos.registrar_desde_decision(dec, perfil=PERFIL, ruta=self.ruta, ahora="2026-12-14T10:00:00Z")
