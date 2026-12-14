@@ -8,6 +8,7 @@ vi.mock("@/api", async (orig) => ({
   ...(await orig<typeof import("@/api")>()),
   getMetricas: async (p?: { desde?: string; hasta?: string }) => (p ? h.periodo : h.vivo),
   getVerificacion: async () => ({ ok: true, roto_en: null }),
+  getCompromisos: async () => [],
   getTrazas: async () => [
     { id_decision: "d1", timestamp: `${new Date().toISOString().slice(0, 10)}T10:00:00Z`, activo: "web-banking",
       clase: "vp_intento_acceso", accion_final: "BLOQUEAR_IP", contencion: "fallida", hash: "a".repeat(64) },

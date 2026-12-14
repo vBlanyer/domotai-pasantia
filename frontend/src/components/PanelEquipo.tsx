@@ -1,7 +1,8 @@
 import { useState } from "react"
-import type { Decision, NodoRed, WatchEntrada } from "@/api"
+import type { Decision, NodoRed, WatchEntrada, CompromisoActivo } from "@/api"
 import { ESTADO_VISUAL } from "@/components/MapaRed"
 import { RiesgoBadge } from "@/components/bits"
+import { BloqueCompromisoEquipo, CompromisoBadge } from "@/components/CompromisoPanel"
 import { Tendencia, type Segmento } from "./charts"
 import { etiquetaClase, colorClase, nivelPrioridad, agruparPorDia, atacantesDe, agruparPorSubred, riesgoEquipo, enWatchlist } from "@/datos"
 import { CATEGORICO_LIGHT, CATEGORICO_DARK } from "@/theme"
@@ -35,12 +36,16 @@ function GravedadCorta({ n }: { n?: number | null }) {
   return <span title={nivel.etiqueta} className={`rounded px-1.5 py-px font-medium ${TONO_GRAV[nivel.n - 1]}`}>P{nivel.n}</span>
 }
 
-export function PanelEquipo({ nodo, eventos, todos = [], watchlist = [], onVerDecisiones, onVerOrigen, onVerAtacante }: {
-  nodo: NodoRed; eventos: Decision[]; todos?: Decision[]; watchlist?: WatchEntrada[]; onVerDecisiones: () => void
+export function PanelEquipo({ nodo, eventos, todos = [], watchlist = [], compromiso, onCompromisoActualizado, onVerDecisiones, onVerOrigen, onVerAtacante }: {
+  nodo: NodoRed; eventos: Decision[]; todos?: Decision[]; watchlist?: WatchEntrada[]
+  compromiso?: CompromisoActivo | null
+  onCompromisoActualizado?: (registro: CompromisoActivo) => void
+  onVerDecisiones: () => void
   onVerOrigen?: (texto: string) => void        // bloque/subred → Decisiones filtradas
   onVerAtacante?: (ip: string) => void          // una IP → su perfil de atacante
 }) {
   const a = nodo.actividad
+  const compActual = compromiso ?? nodo.compromiso ?? null
   const v = ESTADO_VISUAL[a.estado] ?? ESTADO_VISUAL.sin_actividad
   const CAT = useTema().oscuro ? CATEGORICO_DARK : CATEGORICO_LIGHT
   const atacantes = atacantesDe(eventos, nodo.nombre, todos)
@@ -76,8 +81,15 @@ export function PanelEquipo({ nodo, eventos, todos = [], watchlist = [], onVerDe
         <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
           <span>{v.icono} {v.texto}</span>
           <RiesgoBadge r={riesgoEquipo(nodo, eventos)} />
+          {compActual && <CompromisoBadge estado={compActual.estado} compacto />}
         </div>
       </div>
+      <BloqueCompromisoEquipo
+        activo={nodo.nombre}
+        compromiso={compActual}
+        esExterno={nodo.tipo === "externo"}
+        onActualizado={onCompromisoActualizado}
+      />
       {/* las cifras del equipo, en una fila que se lee de un vistazo (los conteos los da `actividad`) */}
       <dl className="grid grid-cols-4 overflow-hidden rounded-md border border-border">
         {([["recibidos", a.objetivo, a.objetivo ? "text-critico" : ""], ["originados", a.origen, ""],

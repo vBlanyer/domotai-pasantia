@@ -59,7 +59,9 @@ export function InformeDocumento({ d }: { d: DatosInforme }) {
   const s = d.secciones
   const abiertos = d.incidentes.filter((e) => e.caso.estado !== "resuelto").length
   const totalFallidas = d.fallidas.reduce((x, f) => x + f.n, 0)
-  const recs = recomendaciones(m, totalFallidas, abiertos)
+  const compromisos = d.compromisos ?? []
+  const compAbiertos = compromisos.filter((c) => c.estado === "posiblemente_comprometido" || c.estado === "en_investigacion")
+  const recs = recomendaciones(m, totalFallidas, abiertos, compAbiertos.length)
   const destacado = [...d.incidentes].sort((x, y) => y.n - x.n)[0]
   const hojas: { seccion: string; cuerpo: ReactNode }[] = []
 
@@ -73,6 +75,22 @@ export function InformeDocumento({ d }: { d: DatosInforme }) {
       <div><b>{pc(m.sla_pct)}</b><span>dentro de SLA ({Math.round((m.sla_umbral_seg ?? 900) / 60)} min)</span></div>
     </div>
     {destacado && <div className="destacado"><b>A destacar.</b> La campaña desde {destacado.cidr}{destacado.pais ? ` (${destacado.pais})` : ""} sumó {num(destacado.n)} decisiones contra {destacado.objetivos.slice(0, 2).map((o) => o.equipo).join(" y ")}; se contuvieron {num(destacado.contenidas)} y el caso está {(ESTADO_CASO[destacado.caso.estado]?.texto ?? destacado.caso.estado).toLowerCase()}.</div>}
+    {compromisos.length > 0 && <>
+      <h3>Equipos posiblemente comprometidos o en vigilancia</h3>
+      <table>
+        <thead><tr><th>Equipo</th><th>Estado</th><th>Motivo inicial</th><th>Desde</th></tr></thead>
+        <tbody>
+          {compromisos.slice(0, 8).map((c) => (
+            <tr key={c.activo}>
+              <td className="mono">{c.activo}</td>
+              <td><span className={`etq ${c.estado === "vigilancia" ? "" : "mal"}`}>{c.estado.replace(/_/g, " ")}</span></td>
+              <td>{c.motivo_inicial ? etiquetaClase(c.motivo_inicial) : "—"}</td>
+              <td className="mono">{(c.desde ?? "").slice(0, 16).replace("T", " ") || "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>}
     <h3>Recomendaciones</h3>
     {recs.length ? <ol style={{ margin: 0, paddingLeft: "5mm", listStyle: "decimal" }}>{recs.map((r, i) => <li key={i} style={{ marginBottom: "1.5mm" }}>{r}</li>)}</ol>
       : <p className="sub">Los datos del periodo no señalan ninguna acción pendiente.</p>}

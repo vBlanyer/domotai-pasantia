@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react"
-import { getRed, getTrazas, getWatchlist, useSondeo, type Red as RedDatos, type WatchEntrada, type Decision } from "@/api"
+import { getRed, getTrazas, getWatchlist, useSondeo, type Red as RedDatos, type WatchEntrada, type Decision, type CompromisoActivo } from "@/api"
 import { Cargando, SinConexion } from "@/components/bits"
 import { MapaRed, ESTADO_VISUAL } from "@/components/MapaRed"
 import { PanelEquipo } from "@/components/PanelEquipo"
+import { CompromisoBadge } from "@/components/CompromisoPanel"
 import { origenesDe, cascadaDe } from "@/red"
 import { cn } from "@/lib/utils"
 
@@ -27,6 +28,7 @@ function ResumenRed({ red, nOrigenes, onElegir, onVerAprobaciones, onVerSalud }:
   red: RedDatos; nOrigenes: number; onElegir?: (nombre: string) => void; onVerAprobaciones?: () => void; onVerSalud?: () => void
 }) {
   const internos = red.nodos.filter((n) => n.tipo !== "externo")
+  const comprometidos = internos.filter((n) => n.compromiso && n.compromiso.estado !== "normal")
   const atacados = internos.filter((n) => n.actividad.estado === "atacado")
   const esperan = internos.filter((n) => n.actividad.pendientes > 0)
   const caidos = internos.filter((n) => n.actividad.estado === "caido")
@@ -64,10 +66,17 @@ function ResumenRed({ red, nOrigenes, onElegir, onVerAprobaciones, onVerSalud }:
       )}
       <div className="px-4 py-3">
         <div className="mb-1.5 text-[11px] text-muted-foreground">Lo que exige atención</div>
-        {esperan.length === 0 && caidos.length === 0
+        {esperan.length === 0 && caidos.length === 0 && comprometidos.length === 0
           ? <p className="text-xs text-muted-foreground">Nada esperando ni caído ahora mismo.</p>
           : (
             <ul className="space-y-1.5 text-xs">
+              {comprometidos.map((n) => (
+                <li key={`comp-${n.nombre}`} className="flex items-center gap-2">
+                  <CompromisoBadge estado={n.compromiso?.estado} compacto />
+                  <span className="flex-1 truncate"><b className="font-medium">{n.nombre}</b></span>
+                  {onElegir && <button type="button" onClick={() => onElegir(n.nombre)} className="font-medium text-info hover:underline">revisar</button>}
+                </li>
+              ))}
               {esperan.map((n) => (
                 <li key={`e-${n.nombre}`} className="flex items-center gap-2">
                   <span className="font-mono text-aviso">⏸</span>
@@ -106,11 +115,20 @@ export function Red({ equipoInicial = null, onVerDecisiones, onVerAtacante, onVe
   const [soloActividad, setSoloActividad] = useState(false)
   const [plegadas, setPlegadas] = useState<Set<string>>(new Set())
   const [busca, setBusca] = useState("")
+  const [compLocal, setCompLocal] = useState<Record<string, CompromisoActivo>>({})
   const trazasArr: Decision[] = Array.isArray(trazas) ? trazas : []
   const origenes = useMemo(() => origenesDe(Array.isArray(trazas) ? trazas : [], 4), [trazas])
   if (!red) return <Cargando />
   if ("error" in red) return <SinConexion />
-  const nodo = red.nodos.find((n) => n.nombre === sel)
+  const redVista: RedDatos = Object.keys(compLocal).length === 0 ? red : {
+    ...red,
+    nodos: red.nodos.map((n) => {
+      const ov = compLocal[n.nombre]
+      if (!ov) return n
+      return { ...n, compromiso: ov.estado === "normal" ? null : ov }
+    }),
+  }
+  const nodo = redVista.nodos.find((n) => n.nombre === sel)
   // La ventana filtrada completa (hasta 500) para que las gráficas por dispositivo no queden
   // truncadas; la lista de eventos del panel ya acota su propio render.
   const eventos = nodo ? trazasArr.filter((d) => d.relaciones?.[nodo.nombre]).slice().reverse() : []
@@ -162,17 +180,19 @@ export function Red({ equipoInicial = null, onVerDecisiones, onVerAtacante, onVe
         <div className="rounded-lg border border-border bg-card p-3"
           onClick={(e) => { if (!(e.target as Element).closest?.('[role="button"]')) setSel(null) }}
           onKeyDown={(e) => { if (e.key === "Escape") setSel(null) }}>
-          <MapaRed red={red} seleccionado={sel} onSeleccionar={setSel} dependencias={capas.dependencias} ataques={capas.ataques} cascada={capas.cascada}
+          <MapaRed red={redVista} seleccionado={sel} onSeleccionar={setSel} dependencias={capas.dependencias} ataques={capas.ataques} cascada={capas.cascada}
             origenes={origenes} plegadas={plegadasEfectivas} onPlegar={plegar} onVerOrigen={onVerAtacante} />
         </div>
         {/* panel derecho con scroll propio, como en las demás vistas (.inspector + useAjusteInspectores) */}
         <div className="inspector min-w-0 self-start">
           {nodo
             ? <PanelEquipo nodo={nodo} eventos={eventos} todos={trazasArr} watchlist={watchlist}
+                compromiso={nodo.compromiso ?? null}
+                onCompromisoActualizado={(reg) => setCompLocal((prev) => ({ ...prev, [reg.activo]: reg }))}
                 onVerDecisiones={() => onVerDecisiones(nodo.nombre)}
                 onVerOrigen={(texto) => onVerDecisiones(null, texto)}
                 onVerAtacante={onVerAtacante} />
-            : <ResumenRed red={red} nOrigenes={origenes.total} onElegir={setSel} onVerAprobaciones={onVerAprobaciones} onVerSalud={onVerSalud} />}
+            : <ResumenRed red={redVista} nOrigenes={origenes.total} onElegir={setSel} onVerAprobaciones={onVerAprobaciones} onVerSalud={onVerSalud} />}
         </div>
       </div>
     </div>

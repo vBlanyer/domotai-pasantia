@@ -156,12 +156,67 @@ export const DetalleSchema = z.object({
   mitigacion_agente: PlanSchema.nullable().optional(),
   recomendacion: RecomendacionSchema.nullable().optional(),
 }).passthrough()
+export const CompromisoHistorialSchema = z.object({
+  ts: z.string().nullable().optional(),
+  evento: z.string(),
+  estado_anterior: z.string().nullable().optional(),
+  estado_nuevo: z.string().nullable().optional(),
+  operador: z.string().nullable().optional(),
+  criterio: z.string().nullable().optional(),
+  nota: z.string().nullable().optional(),
+  id_decision: z.string().nullable().optional(),
+  clase: z.string().nullable().optional(),
+  vigilancia_hasta: z.string().nullable().optional(),
+  verificaciones: z.array(z.string()).nullable().optional(),
+}).passthrough()
+export const CompromisoActivoSchema = z.object({
+  activo: z.string(),
+  ip: z.string().nullable().optional(),
+  estado: z.string(),
+  desde: z.string().nullable().optional(),
+  ultimo_evento: z.string().nullable().optional(),
+  actualizado_en: z.string().nullable().optional(),
+  motivo_inicial: z.string().nullable().optional(),
+  descripcion_inicial: z.string().nullable().optional(),
+  vigilancia_hasta: z.string().nullable().optional(),
+  ultimo_criterio: z.string().nullable().optional(),
+  ultima_nota: z.string().nullable().optional(),
+  ultimo_operador: z.string().nullable().optional(),
+  verificaciones: z.array(z.string()).optional(),
+  cerrado_en: z.string().nullable().optional(),
+  reaperturas: z.number().optional(),
+  disparadores: z.array(z.object({
+    id_decision: z.string().nullable().optional(),
+    clase: z.string().nullable().optional(),
+    tipo_disparador: z.string().nullable().optional(),
+    origen_ip: z.string().nullable().optional(),
+    objetivo: z.string().nullable().optional(),
+    ts: z.string().nullable().optional(),
+  }).passthrough()).optional(),
+  historial: z.array(CompromisoHistorialSchema).optional(),
+}).passthrough()
+export type CompromisoActivo = z.infer<typeof CompromisoActivoSchema>
+
+export const CompromisoContextoSchema = z.object({
+  activo: z.string().nullable().optional(),
+  estado_activo: z.string().nullable().optional(),
+  desde_activo: z.string().nullable().optional(),
+  origen: z.string().nullable().optional(),
+  estado_origen: z.string().nullable().optional(),
+  confianza_suspendida: z.boolean().optional(),
+  prioridad_elevada: z.boolean().optional(),
+  sugerir_aislar: z.boolean().optional(),
+  texto: z.string(),
+}).passthrough()
+export type CompromisoContexto = z.infer<typeof CompromisoContextoSchema>
+
 const NodoRedSchema = z.object({
   nombre: z.string(), ip: z.string().nullable().optional(), tipo: z.string(),
   zona: z.string().nullable().optional(), funcion: z.string().nullable().optional(),
   criticidad: z.string().nullable().optional(),
   servicios_prestados: z.array(z.union([z.number(), z.string()])).optional(),
   depende_de: z.array(z.string()).optional(), salud: z.string().nullable().optional(),
+  compromiso: CompromisoActivoSchema.nullable().optional(),
   actividad: z.object({
     objetivo: z.number(), origen: z.number(), contuvo_aqui: z.number(), pendientes: z.number(),
     estado: z.string(), ultima: z.string().nullable().optional(),
@@ -215,6 +270,8 @@ export const PendienteSchema = z.object({
   // análisis ampliado: contexto que el MDR arma POR REGLAS (lo previo del origen, el escaneo, el
   // playbook) y qué comprobar antes de aprobar; solo informa, no cambia la decisión
   analisis_ampliado: AnalisisAmpliadoSchema.nullable().optional(),
+  // estado de compromiso activo (activo destino u origen ya comprometido/en vigilancia)
+  compromiso: CompromisoContextoSchema.nullable().optional(),
 })
 export const VerificacionSchema = z.object({
   ok: z.boolean(), roto_en: z.number().nullable().optional(), motivo: z.string().optional(),
@@ -1078,6 +1135,37 @@ export const watchlistQuitar = (indicador: string) => _postWatchlist({ quitar: i
 // devuelve null sin tocar la red (RNF-01). Bajo demanda desde el perfil del atacante, nunca en el sondeo.
 export const RdnsSchema = z.object({ ip: z.string(), rdns: z.string().nullable().optional() })
 export const getRdns = (ip: string) => pedir(`/api/rdns?ip=${encodeURIComponent(ip)}`, RdnsSchema)
+
+export const getCompromisos = (soloActivos = false) =>
+  pedir(soloActivos ? "/api/compromisos?solo_activos=1" : "/api/compromisos", z.array(CompromisoActivoSchema))
+
+export async function actualizarCompromiso(p: {
+  activo: string
+  accion: "remediar" | "investigar" | "marcar"
+  criterio?: "falso_positivo" | "erradicado" | "reconstruido"
+  nota: string
+  horas_vigilancia?: number
+  verificaciones?: string[]
+}): Promise<{ ok: true; registro: CompromisoActivo; compromisos: CompromisoActivo[] } | { ok: false; error: string; status?: number }> {
+  try {
+    const operador = operadorActual()
+    const r = await fetch(BASE + "/api/compromisos", {
+      method: "POST",
+      headers: cabeceras({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ ...p, ...(operador ? { operador } : {}) }),
+    })
+    if (r.status === 401 || r.status === 429) avisarNoAutorizado()
+    const j = await r.json().catch(() => ({}))
+    if (!r.ok) return { ok: false, error: (j as { error?: string }).error ?? `HTTP ${r.status}`, status: r.status }
+    return {
+      ok: true,
+      registro: CompromisoActivoSchema.parse((j as { registro: unknown }).registro),
+      compromisos: z.array(CompromisoActivoSchema).parse((j as { compromisos: unknown }).compromisos),
+    }
+  } catch {
+    return { ok: false, error: "Sin conexión con el daemon" }
+  }
+}
 
 export function controlesDePendiente(p: Pendiente): { etiqueta: string; respuesta: string; variante: "aprobar" | "rechazar" }[] {
   return p.tipo === "escalada"

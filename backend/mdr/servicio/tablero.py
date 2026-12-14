@@ -131,6 +131,15 @@ class EstadoTablero:
         if fn and indicador:
             fn(indicador)
 
+    def fijar_olvido_activo(self, fn):
+        """El daemon registra cómo olvidar decisiones por activo cuando un equipo se marca comprometido."""
+        self._olvido_activo = fn
+
+    def olvidar_activo(self, activo):
+        fn = getattr(self, "_olvido_activo", None)
+        if fn and activo:
+            fn(activo)
+
     def fijar_descartador(self, fn):
         """El daemon registra cómo trazar un desalojo por tope (RF-09): una tarjeta que el analista
         nunca verá no puede desaparecer del rastro auditado."""
@@ -645,7 +654,7 @@ def _estado_nodo(salud, a):
     return "sin_actividad"
 
 
-def estado_red(perfil, registros, pendientes=(), salud=None):
+def estado_red(perfil, registros, pendientes=(), salud=None, compromisos_mapa=None):
     """El mapa de la red con la actividad de cada equipo, para /api/red (ver backend/mdr/servicio/red.py)."""
     r, extra_avisos = _red_segura(perfil)
     ips = {n: v.get("ip") for n, v in r["nodos"].items() if v.get("ip")}
@@ -675,12 +684,17 @@ def estado_red(perfil, registros, pendientes=(), salud=None):
                 act[nombre]["pendientes"] += 1
         if alerta.get("activo") in act and alerta.get("activo") not in ips:
             act[alerta["activo"]]["pendientes"] += 1
+    comp_map = compromisos_mapa if isinstance(compromisos_mapa, dict) else {}
     nodos = []
     for nombre, n in r["nodos"].items():
         a = act[nombre]
         visible = {k: v for k, v in a.items() if not k.startswith("_")}
         visible["estado"] = _estado_nodo(salud_de.get(nombre), a)
-        nodos.append({**n, "salud": salud_de.get(nombre), "actividad": visible})
+        comp = comp_map.get(nombre)
+        nodo_out = {**n, "salud": salud_de.get(nombre), "actividad": visible}
+        if isinstance(comp, dict) and comp.get("estado") in ("posiblemente_comprometido", "en_investigacion", "vigilancia"):
+            nodo_out["compromiso"] = comp
+        nodos.append(nodo_out)
     return {"nodos": nodos, "enlaces": [[h, p] for h, p in r["enlaces"].items()],
             "dependencias": [[n["nombre"], d] for n in r["nodos"].values() for d in n["depende_de"]
                              if d in r["nodos"]],
@@ -984,6 +998,7 @@ _POST_OPERADOR = frozenset({
     "/api/revertir-todo",
     "/api/watchlist",
     "/api/caso",
+    "/api/compromisos",
     "/api/conectividad/probar",
     "/api/conectividad/simular-politica",
     "/api/politica/interpretar-prompt",
@@ -1333,15 +1348,27 @@ class _Manejador(BaseHTTPRequestHandler):
                 salud = estado_salud(leer_salud(ejecutar=s.salud_ejecutar, **s.salud), s.dependencias)
                 regs = _registros_cacheados(s.ruta_traza)
                 pend = s.estado.decisiones_pendientes() if getattr(s, "async_web", False) else []
-                return self._responder(estado_red(s.perfil, regs, pend, salud))
+                comp_map = _mapa_compromisos_srv(s)
+                return self._responder(estado_red(s.perfil, regs, pend, salud, compromisos_mapa=comp_map))
             if ruta == "/api/decisiones":
                 # La misma ventana que /api/trazas (Red cuenta sobre ella y pivota aquí): con 50, faltaban
                 # ataques de un equipo al pivotar desde Red.
                 return self._responder(lista_trazas(s.ruta_traza, n=_limite(self.path), perfil=s.perfil))
             if ruta == "/api/pendientes":
                 if getattr(s, "async_web", False):     # cola no bloqueante: lista ordenada por severidad
-                    return self._responder([_vista_pendiente(p, s.perfil) for p in s.estado.decisiones_pendientes()])
+                    comp_map = _mapa_compromisos_srv(s)
+                    return self._responder([_vista_pendiente(p, s.perfil, compromisos_mapa=comp_map)
+                                            for p in s.estado.decisiones_pendientes()])
                 return self._responder(s.estado.pendientes())
+            if ruta == "/api/compromisos":
+                from mdr.servicio import compromisos
+                q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                solo_activos = (q.get("solo_activos") or [""])[0] in ("1", "true", "si")
+                return self._responder(compromisos.listar(
+                    ruta=getattr(s, "compromisos_ruta", None),
+                    puente_db=getattr(s, "puente_db", None),
+                    incluir_cerrados=not solo_activos,
+                ))
             if ruta == "/api/trazas":
                 return self._responder(lista_trazas(s.ruta_traza, n=_limite(self.path), perfil=s.perfil))
             if ruta.startswith("/api/traza/"):
@@ -1601,7 +1628,7 @@ class _Manejador(BaseHTTPRequestHandler):
         try:
             s = self.server
             ruta = self.path.split("?", 1)[0]
-            if ruta not in ("/api/aprobar", "/api/pausa", "/api/revertir-todo", "/api/revertir", "/api/caso", "/api/watchlist", "/api/politica",
+            if ruta not in ("/api/aprobar", "/api/pausa", "/api/revertir-todo", "/api/revertir", "/api/caso", "/api/watchlist", "/api/compromisos", "/api/politica",
                             "/api/politica/interpretar-prompt", "/api/politica/aplicar-lote",
                             "/api/asistente/escanear", "/api/asistente/borrador",
                             "/api/asistente/interpretar-prompt", "/api/asistente/borrador-desde-perfil",
@@ -1734,6 +1761,39 @@ class _Manejador(BaseHTTPRequestHandler):
                 except ValueError as e:
                     return self._responder({"error": str(e)}, 400)   # indicador no válido
                 return self._responder(lista)
+            if ruta == "/api/compromisos":   # ciclo de vida de equipos posiblemente comprometidos (RBAC operador/admin)
+                from mdr.servicio import compromisos
+                puente = getattr(s, "puente_db", None)
+                comp_ruta = getattr(s, "compromisos_ruta", None)
+                if not comp_ruta and puente is None:
+                    return self._responder({"error": "seguimiento de compromisos no disponible en este modo"}, 409)
+                try:
+                    reg, _ev = compromisos.transicionar(
+                        activo=cuerpo.get("activo"),
+                        accion=cuerpo.get("accion") or "remediar",
+                        nota=cuerpo.get("nota") or cuerpo.get("motivo") or "",
+                        criterio=cuerpo.get("criterio"),
+                        horas_vigilancia=cuerpo.get("horas_vigilancia"),
+                        verificaciones=cuerpo.get("verificaciones"),
+                        operador=operador,
+                        perfil=s.perfil,
+                        ruta=comp_ruta,
+                        puente_db=puente,
+                        escribir_traza=s.estado.auditar_en_traza,
+                    )
+                except ValueError as e:
+                    return self._responder({"error": str(e)}, 400)
+                if reg.get("estado") in ("posiblemente_comprometido", "en_investigacion"):
+                    s.estado.olvidar_activo(reg.get("activo"))
+                    if reg.get("ip"):
+                        s.estado.olvidar_origen(reg.get("ip"))
+                criterio_txt = f" ({reg.get('ultimo_criterio')})" if reg.get("ultimo_criterio") else ""
+                s.estado.anotar_linea(
+                    f"⚑ compromiso {reg.get('activo')} → {reg.get('estado')}{criterio_txt}"
+                    + (f" · por {operador}" if operador else "")
+                )
+                lista = compromisos.listar(ruta=comp_ruta, puente_db=puente, incluir_cerrados=True)
+                return self._responder({"ok": True, "registro": reg, "compromisos": lista})
             if ruta == "/api/caso":   # ciclo de vida del caso: añade un `actualizacion_caso` a la cadena
                 try:
                     ok = s.estado.actualizar_caso(cuerpo.get("id"), estado=cuerpo.get("estado"),
@@ -1769,12 +1829,58 @@ class _Manejador(BaseHTTPRequestHandler):
 _INTERNO_PENDIENTE = ("decision", "alerta", "clave", "orden", "desde", "menu_previo")   # no se serializan a la web
 
 
-def _vista_pendiente(p, perfil=None):
+def _mapa_compromisos_srv(s):
+    """Carga el mapa activo de compromisos del servidor sin lanzar nunca."""
+    ruta = getattr(s, "compromisos_ruta", None)
+    puente = getattr(s, "puente_db", None)
+    if not ruta and puente is None:
+        return {}
+    try:
+        from mdr.servicio import compromisos
+        return compromisos.cargar(ruta=ruta, puente_db=puente)
+    except Exception:
+        return {}
+
+
+def _compromiso_para_pendiente(dec, alerta, perfil, compromisos_mapa):
+    """Devuelve el contexto de compromiso para una tarjeta pendiente en Aprobaciones."""
+    ctx_dec = dec.get("compromiso_contexto")
+    if isinstance(ctx_dec, dict) and ctx_dec.get("texto"):
+        return ctx_dec
+    if not isinstance(compromisos_mapa, dict) or not compromisos_mapa:
+        return None
+    activo = alerta.get("activo")
+    origen_ip = alerta.get("origen_ip")
+    ac = compromisos_mapa.get(activo) if activo else None
+    if not (isinstance(ac, dict) and ac.get("estado") in ("posiblemente_comprometido", "en_investigacion", "vigilancia")):
+        ac = None
+    oc = None
+    if origen_ip:
+        activos_perfil = (perfil or {}).get("activos") or {}
+        for nom, reg in compromisos_mapa.items():
+            if not isinstance(reg, dict) or reg.get("estado") not in ("posiblemente_comprometido", "en_investigacion", "vigilancia"):
+                continue
+            ip_h = reg.get("ip") or (activos_perfil.get(nom) or {}).get("ip")
+            if ip_h and actores._coincide(origen_ip, ip_h):
+                oc = reg
+                break
+    if not ac and not oc:
+        return None
+    from mdr.motor import analisis
+    return analisis.aviso_compromiso(
+        {"activo_comprometido": ac, "origen_comprometido": oc},
+        dec.get("clase") or "",
+        dec.get("accion_final"),
+    )
+
+
+def _vista_pendiente(p, perfil=None, compromisos_mapa=None):
     """La vista serializable de una decisión en cola (sin el contexto interno de resolución). Incluye
     el enriquecimiento del origen (ubicación/alcance) para mostrarlo y filtrar por país en Aprobaciones."""
     alerta = p.get("alerta") or {}
     origen_ip = alerta.get("origen_ip")
     dec = p.get("decision") or {}
+    comp = _compromiso_para_pendiente(dec, alerta, perfil, compromisos_mapa)
     # Resumen de la decisión para la bandeja (por qué lo propone el motor + id para anotar el caso);
     # la decisión completa sigue siendo interna.
     return {**{k: v for k, v in p.items() if k not in _INTERNO_PENDIENTE},
@@ -1784,7 +1890,8 @@ def _vista_pendiente(p, perfil=None):
             "activo": alerta.get("activo"), "origen_ip": origen_ip,
             "sla_seg": _SLA_SEG,       # el mismo umbral que /api/metricas: la consola cuenta con él
             "enriquecimiento_origen": actores.enriquecer_origen(
-                origen_ip, perfil, (alerta.get("contexto") or {}).get("origen_legitimo")) if origen_ip else None}
+                origen_ip, perfil, (alerta.get("contexto") or {}).get("origen_legitimo")) if origen_ip else None,
+            **({"compromiso": comp} if comp else {})}
 
 
 def politica_resumen(catalogo, perfil):
@@ -2000,7 +2107,7 @@ def politica_propuesta(s):
 def crear_servidor(estado, ruta_traza, salud=None, dependencias=None, estaticos=None,
                    puerto=8787, salud_ejecutar=subprocess.run, activos=None, topologia=None,
                    async_web=False, perfil=None, catalogo=None, latido=None, ejecutor=None,
-                   token=None, operadores=None, watchlist_ruta=None,
+                   token=None, operadores=None, watchlist_ruta=None, compromisos_ruta=None,
                    ruta_overlay=None, ruta_auditoria=None,
                    ruta_conectividad=None, ruta_auditoria_conectividad=None,
                    puente_db=None):
@@ -2036,5 +2143,6 @@ def crear_servidor(estado, ruta_traza, salud=None, dependencias=None, estaticos=
     srv.operadores = operadores or {}    # token->operador para el no repudio (#8)
     srv.intentos = Intentos()            # límite de tokens fallidos por origen (pantalla de acceso)
     srv.watchlist_ruta = watchlist_ruta  # watchlist/IoC local (anotación del analista; None = sin fichero)
+    srv.compromisos_ruta = compromisos_ruta  # estado persistente de equipos posiblemente comprometidos
     srv.puente_db = puente_db            # capa opcional mdr.datos (PostgreSQL / SQLite vía MDR_DB_URL)
     return srv

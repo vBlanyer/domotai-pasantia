@@ -248,6 +248,15 @@ class MemoriaDecisiones:
             for k in [k for k in self._decididas if _coincide(k[0])]:
                 del self._decididas[k]
 
+    def olvidar_activo(self, activo):
+        """Olvida decisiones cuyo activo objetivo coincide con un equipo marcado como comprometido,
+        para que ninguna alerta posterior sobre ese equipo quede suprimida en silencio."""
+        if not activo:
+            return
+        with self._lock:
+            for k in [k for k in self._decididas if k[1] == activo]:
+                del self._decididas[k]
+
     def registro_supresion(self, inc, previa):
         ip, activo, familia = _clave_supresion(inc)
         with self._lock:
@@ -533,11 +542,48 @@ def _linea_supresion(reg):
             f"· +{reg['alertas_suprimidas']} suprimida(s) [ref {reg['referencia']}]")
 
 
-def perfil_con_vigilancia(perfil, ruta_watchlist):
-    """El perfil con la watchlist en `origenes_vigilados` (IP o CIDR, con su nota): el motor no lee ficheros,
-    así que el servicio se la entrega en cada incidente (se lee entonces: refleja lo último que se añadió)."""
+def perfil_con_vigilancia(perfil, ruta_watchlist, ruta_compromisos=None, puente_db=None):
+    """El perfil con la watchlist en `origenes_vigilados` y el estado vivo de `activos_comprometidos`:
+    el motor no lee ficheros ni BD, así que el servicio se los entrega en cada incidente."""
     from mdr.servicio import watchlist
-    return {**(perfil or {}), "origenes_vigilados": watchlist.cargar(ruta_watchlist) if ruta_watchlist else []}
+    out = {**(perfil or {}), "origenes_vigilados": watchlist.cargar(ruta_watchlist) if ruta_watchlist else []}
+    if ruta_compromisos or puente_db is not None:
+        from mdr.servicio import compromisos
+        out["activos_comprometidos"] = compromisos.mapa_activos_comprometidos(
+            ruta=ruta_compromisos, puente_db=puente_db, perfil=perfil,
+        )
+    return out
+
+
+def _alerta_toca_comprometido(alerta, perfil):
+    """True si el activo destino o la IP origen pertenecen a un equipo comprometido o en vigilancia."""
+    mapa = (perfil or {}).get("activos_comprometidos")
+    if not isinstance(mapa, dict) or not mapa:
+        return False
+    activo = (alerta or {}).get("activo")
+    if activo and activo in mapa:
+        return True
+    origen_ip = (alerta or {}).get("origen_ip")
+    if origen_ip:
+        from mdr.motor import actores
+        for info in mapa.values():
+            ip = (info or {}).get("ip")
+            if ip and actores._coincide(origen_ip, ip):
+                return True
+    return False
+
+
+def _linea_compromiso(cambio):
+    v = validacion.texto_terminal
+    ev = cambio.get("evento")
+    activo = v(cambio.get("activo"))
+    reg = cambio.get("registro") or {}
+    motivo = v(reg.get("motivo_inicial") or reg.get("descripcion_inicial") or "post-explotación")
+    if ev == "reapertura_automatica":
+        return f"⚠ REAPERTURA de compromiso en {activo} (durante vigilancia) · {motivo}"
+    if ev == "apertura_automatica":
+        return f"⚠ Equipo marcado como posiblemente comprometido: {activo} · {motivo}"
+    return f"⚠ Nueva señal de post-explotación en equipo ya comprometido: {activo} · {motivo}"
 
 
 def _linea_vigilado(inc, perfil):
@@ -898,7 +944,7 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
              hash_previo=traza.GENESIS, n_previos=0, nombre_traza="", linaje=None, estado_web=None,
              resumen=None, ruta_traza=None, lector_incidente=None, silencio_s=120, memoria=None,
              latido=None, actividad=None, perfil_fn=None, al_arrancar=(), numerador=None, restaurar=(),
-             reloj_comprobacion=time.monotonic, estado_tablero=None, puente_db=None):
+             reloj_comprobacion=time.monotonic, estado_tablero=None, puente_db=None, ruta_compromisos=None):
     """Consume `fuente_lineas` (iterable de str crudas o None en reposo) y triaja cada incidente.
 
     `salida_traza` es un objeto fichero; los registros se escriben encadenados por hash (RF-09)
@@ -953,10 +999,28 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
     perfil_fn = perfil_fn or (lambda: perfil)
     memoria = memoria if memoria is not None else MemoriaDecisiones(perfil)
     _resumen_lock = threading.Lock()
+    def _registrar_compromiso(decision, alerta):
+        if not (ruta_compromisos or puente_db is not None):
+            return
+        try:
+            from mdr.servicio import compromisos
+            cambios = compromisos.registrar_desde_decision(
+                decision, alerta=alerta, perfil=perfil_fn(),
+                ruta=ruta_compromisos, puente_db=puente_db, escribir_traza=escribir_traza,
+            )
+            for c in cambios:
+                escribir(_linea_compromiso(c))
+                memoria.olvidar_activo(c.get("activo"))
+                ip_c = (c.get("registro") or {}).get("ip")
+                if ip_c:
+                    memoria.olvidar_origen(ip_c)
+        except Exception as e:
+            print(f"[aviso] compromisos: no se pudo actualizar estado ({type(e).__name__}: {e})", file=sys.stderr)
     def al_resolver(r, alerta):
         # Lo que el analista resuelve en la web se recuerda y se cuenta igual que en la terminal.
         with _resumen_lock:
             _contar(resumen, r, incidente=False)
+        _registrar_compromiso(r, alerta)
         if suprimir:
             _recordar(_clave_supresion(alerta), r)
     # Modo web no bloqueante: encolar en vez de bloquear, y registrar cómo se resuelve (ejecuta+traza).
@@ -989,6 +1053,8 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
             _conservar_hora(pid, encolado_en)
             _anotar_pendiente(decision, pid, {"tipo": "menu", "decision": decision, "alerta": alerta,
                                               "encolado_en": encolado_en})
+            if encolado_en is None:
+                _registrar_compromiso(decision, alerta)
         def _conservar_hora(pid, encolado_en):
             # una tarjeta recuperada conserva su hora de encolado: el SLA del analista no vuelve a cero
             if pid is not None and encolado_en:
@@ -1026,6 +1092,8 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
         tablero_activo.fijar_descartador(lambda entrada: escribir_traza(_registro_descarte(entrada)))
         tablero_activo.fijar_olvido(memoria.olvidar)
         tablero_activo.fijar_olvido_origen(memoria.olvidar_origen)
+        if hasattr(tablero_activo, "fijar_olvido_activo"):
+            tablero_activo.fijar_olvido_activo(memoria.olvidar_activo)
     # ids PREFIJO-AAAAMMDD-NNNN; retomando una traza, `main` pasa el numerador que sigue su numeración del día
     if numerador is None:
         numerador = identificador.Numerador(identificador.prefijo_de(perfil))
@@ -1068,10 +1136,11 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
         escribir(_linea_perdida(reg))
         memoria.olvidar([previa.get("id_decision")])
         return True
-    def _misma_clase(rep_, previa):
+    def _misma_clase(rep_, previa, perfil_vivo=None):
         # La decisión recordada solo vale si el motor la volvería a tomar: con la ráfaga de ahora,
         # un origen legítimo que no para deja de ser FP (6.ª regla) y hay que decidir de nuevo.
-        return analisis.clasificar(rep_, analisis.enriquecer(rep_, hallazgos, perfil))["clase"] == previa.get("clase")
+        perf = perfil_vivo if perfil_vivo is not None else perfil_fn()
+        return analisis.clasificar(rep_, analisis.enriquecer(rep_, hallazgos, perf))["clase"] == previa.get("clase")
     # Modo --agente web: cada incidente se resuelve en su propio hilo para que el agente, que
     # aprueba paso a paso, no congele el lazo (con `lector_incidente`, un lector con el contexto
     # propio de la tarjeta de ese incidente). `_en_vuelo` evita que una repetición lance un segundo
@@ -1104,6 +1173,8 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
             if d is not None:
                 with _resumen_lock:
                     _contar(resumen, d)
+                if not d.get("en_cola"):
+                    _registrar_compromiso(d, inc["representante"])
                 # Las decisiones en cola aún no se deciden: se recuerdan al resolverlas (al_resolver).
                 if suprimir and not d.get("en_cola"):
                     _recordar(clave, d)
@@ -1145,8 +1216,13 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
                     _suprimir(inc, {"id_decision": en_curso, "veredicto": None,
                                     "desenlace": "en curso (agente)"})
                     continue
+            perfil_vivo = perfil_fn()
             previa = memoria.buscar(clave) if suprimir else None
-            if (previa is not None and _misma_clase(inc["representante"], previa)
+            # Medida lógica 2: sin supresión silenciosa cuando el activo destino o el host origen
+            # figuran comprometidos o en ventana de vigilancia.
+            if previa is not None and _alerta_toca_comprometido(inc["representante"], perfil_vivo):
+                previa = None
+            if (previa is not None and _misma_clase(inc["representante"], previa, perfil_vivo)
                     and not _contencion_perdida(previa)):
                 _suprimir(inc, previa)
                 continue
@@ -1613,6 +1689,7 @@ def construir_web(cfg, perfil, catalogo=None, ejecutor=None, puente_db=None):
                                       token=token, operadores=operadores,    # auth de la consola (#6/#8)
                                       # watchlist/IoC local junto a la salida (anotación del analista)
                                       watchlist_ruta=os.path.join(os.path.dirname(cfg["salida"]) or ".", "watchlist.json"),
+                                      compromisos_ruta=os.path.join(os.path.dirname(cfg["salida"]) or ".", "compromisos.json"),
                                       puente_db=puente_db)
     servidor.llm_habilitado = bool(cfg.get("con_llm"))
     # Lo que la consola sabe de cada equipo (aprovisionado, verificado, reglas que faltan) para clasificar
@@ -1847,6 +1924,10 @@ def main(argv):
                 estado.anotar_linea(aviso)
         with traza.abrir_append(cfg["salida"]) as traza_f:   # permisos 0600 (integridad de la traza)
             from mdr.servicio import expiracion
+            ruta_compromisos = (
+                servidor.compromisos_ruta if servidor is not None
+                else os.path.join(os.path.dirname(cfg["salida"]) or ".", "compromisos.json")
+            )
             _ttl_parar = threading.Event()
             expiracion.iniciar_monitor(cfg["salida"], catalogo, actividad.envolver(ejecutor),
                                        estado=(estado if cfg["web"] else None), intervalo_s=30, parar=_ttl_parar)
@@ -1861,12 +1942,13 @@ def main(argv):
                      resumen=resumen, ruta_traza=cfg["salida"],
                      lector_incidente=lector_incidente, memoria=memoria,
                      latido=(servidor.latido if servidor else None), actividad=actividad,
-                     # el perfil vivo con la watchlist: «Revertir y vigilar» llega al motor y a la Consola
-                     perfil_fn=((lambda: perfil_con_vigilancia(servidor.perfil, servidor.watchlist_ruta))
-                                if servidor else None),
+                     # el perfil vivo con watchlist y activos comprometidos
+                     perfil_fn=((lambda: perfil_con_vigilancia(servidor.perfil, servidor.watchlist_ruta,
+                                                               servidor.compromisos_ruta, puente_db))
+                                if servidor else (lambda: perfil_con_vigilancia(perfil, None, ruta_compromisos, puente_db))),
                      al_arrancar=(([registro_politica(politica_info, _ahora_iso())] if politica_info else [])
                                   + [registro_pendiente_perdida(p, _ahora_iso()) for p in perdidas]),
-                     restaurar=restaurables, puente_db=puente_db)
+                     restaurar=restaurables, puente_db=puente_db, ruta_compromisos=ruta_compromisos)
             finally:
                 _ttl_parar.set()
                 if puente_db is not None:

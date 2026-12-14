@@ -37,6 +37,36 @@ _PRIORIDAD_BASE = {
     "amenaza_enrutada": 3,
 }
 
+_ESTADOS_COMPROMISO_ACTIVO = ("posiblemente_comprometido", "en_investigacion")
+_ESTADOS_COMPROMISO_SEGUIMIENTO = ("posiblemente_comprometido", "en_investigacion", "vigilancia")
+
+
+def _compromisos_en_perfil(alerta, perfil):
+    """Consulta el mapa opcional `perfil['activos_comprometidos']` (inyectado por el daemon en vivo).
+    Sin mapa o vacío -> `(None, None)` (la evaluación canónica no se ve afectada en absoluto)."""
+    mapa = (perfil or {}).get("activos_comprometidos")
+    if not isinstance(mapa, dict) or not mapa:
+        return None, None
+    activo = alerta.get("activo")
+    origen_ip = alerta.get("origen_ip")
+    activo_comp = None
+    if activo and isinstance(mapa.get(activo), dict):
+        e = mapa[activo]
+        if e.get("estado") in _ESTADOS_COMPROMISO_SEGUIMIENTO:
+            activo_comp = {"activo": activo, **e}
+    origen_comp = None
+    if origen_ip:
+        activos_perfil = (perfil or {}).get("activos") or {}
+        for nombre, e in mapa.items():
+            if not isinstance(e, dict) or e.get("estado") not in _ESTADOS_COMPROMISO_SEGUIMIENTO:
+                continue
+            ip_host = e.get("ip") or (activos_perfil.get(nombre) or {}).get("ip")
+            if ip_host and actores._coincide(origen_ip, ip_host):
+                origen_comp = {"activo": nombre, **e}
+                break
+    return activo_comp, origen_comp
+
+
 def enriquecer(alerta, hallazgos, perfil):
     activo = alerta.get("activo")
     postura = postura_de(hallazgos, activo, alerta.get("servicio"))
@@ -47,16 +77,83 @@ def enriquecer(alerta, hallazgos, perfil):
     # desde uno de ellos es el FP dominante (RF-03, clase fp_actividad_legitima).
     origen_legitimo = any(actores._coincide(alerta.get("origen_ip"), o)
                           for o in perfil.get("origenes_legitimos") or [])
+    # Medida lógica 1 (post-explotación): si el equipo ORIGEN figura como posiblemente comprometido
+    # o en investigación, se suspende temporalmente su confianza en `origenes_legitimos` hasta su
+    # remediación auditada.
+    activo_comp, origen_comp = _compromisos_en_perfil(alerta, perfil)
+    origen_legitimo_suspendido = False
+    if origen_comp and origen_comp.get("estado") in _ESTADOS_COMPROMISO_ACTIVO and origen_legitimo:
+        origen_legitimo = False
+        origen_legitimo_suspendido = True
     # Rafaga: cuantas alertas del mismo origen en la ventana (la calcula quien alimenta al motor:
     # backend/mdr/motor/rafaga.py). El umbral es del perfil (RNF-14); sin umbral, la regla no actua.
     # Ventana LARGA (p. ej. 10 min): la puebla el daemon en vivo (rafaga.Ventana(600)); la evaluación
     # no la calcula, así que allí queda None y la señal de vigilancia no actúa (cifras intactas).
     rc = perfil.get("rafaga") or {}
-    return {"postura": postura, "criticidad": criticidad, "origen_legitimo": origen_legitimo,
-            "rafaga": alerta.get("rafaga_60s"),
-            "umbral_rafaga": rc.get("umbral"),
-            "rafaga_larga": alerta.get("rafaga_600s"),
-            "umbral_largo": rc.get("umbral_largo")}
+    out = {"postura": postura, "criticidad": criticidad, "origen_legitimo": origen_legitimo,
+           "rafaga": alerta.get("rafaga_60s"),
+           "umbral_rafaga": rc.get("umbral"),
+           "rafaga_larga": alerta.get("rafaga_600s"),
+           "umbral_largo": rc.get("umbral_largo")}
+    if activo_comp is not None:
+        out["activo_comprometido"] = activo_comp
+    if origen_comp is not None:
+        out["origen_comprometido"] = origen_comp
+    if origen_legitimo_suspendido:
+        out["origen_legitimo_suspendido"] = True
+    return out
+
+
+def aviso_compromiso(contexto, clase, accion_final=None):
+    """Contexto operativo cuando el equipo destino o el equipo origen ya está comprometido o en vigilancia.
+    Se adjunta a la decisión y a la tarjeta de Aprobaciones para guiar al analista (p. ej. valorar AISLAR_NODO)."""
+    activo_comp = (contexto or {}).get("activo_comprometido")
+    origen_comp = (contexto or {}).get("origen_comprometido")
+    if not activo_comp and not origen_comp:
+        return None
+    suspendida = bool((contexto or {}).get("origen_legitimo_suspendido"))
+    prioridad_elevada = bool(
+        origen_comp and origen_comp.get("estado") in _ESTADOS_COMPROMISO_ACTIVO
+        and clase not in CLASES_SIN_AMENAZA
+    )
+    sugerir_aislar = bool(
+        activo_comp and activo_comp.get("estado") in _ESTADOS_COMPROMISO_ACTIVO
+        and accion_final != "AISLAR_NODO"
+    )
+    partes = []
+    if activo_comp:
+        est = activo_comp.get("estado")
+        desde = activo_comp.get("desde")
+        if est in _ESTADOS_COMPROMISO_ACTIVO:
+            partes.append(
+                f"El activo {activo_comp.get('activo')} ya figura como {est.replace('_', ' ')}"
+                + (f" desde {desde}" if desde else "")
+                + (" — valorar AISLAR_NODO" if sugerir_aislar else "")
+            )
+        else:
+            partes.append(
+                f"El activo {activo_comp.get('activo')} está en ventana de vigilancia"
+                + (f" hasta {activo_comp.get('vigilancia_hasta')}" if activo_comp.get("vigilancia_hasta") else "")
+            )
+    if origen_comp:
+        est = origen_comp.get("estado")
+        msg = f"El host origen {origen_comp.get('activo')} figura en estado {est.replace('_', ' ')}"
+        if suspendida:
+            msg += " (confianza de origen legítimo suspendida temporalmente)"
+        if prioridad_elevada:
+            msg += " · prioridad elevada +1"
+        partes.append(msg)
+    return {
+        "activo": activo_comp.get("activo") if activo_comp else None,
+        "estado_activo": activo_comp.get("estado") if activo_comp else None,
+        "desde_activo": activo_comp.get("desde") if activo_comp else None,
+        "origen": origen_comp.get("activo") if origen_comp else None,
+        "estado_origen": origen_comp.get("estado") if origen_comp else None,
+        "confianza_suspendida": suspendida,
+        "prioridad_elevada": prioridad_elevada,
+        "sugerir_aislar": sugerir_aislar,
+        "texto": "; ".join(partes),
+    }
 
 
 def aviso_vigilancia(contexto, clase):
@@ -121,8 +218,14 @@ def clasificar(alerta, contexto, registro=None):
     # vp_reconocimiento sigue siendo vp_ con la misma prioridad base, las cifras canónicas no cambian.
     if clase == "vp_intento_acceso" and alerta.get("familia") == "reconocimiento":
         clase = "vp_reconocimiento"
-    salida = {"clase": clase, "prioridad": _priorizar(clase, contexto.get("criticidad")),
-              "confianza": confianza}
+    prioridad = _priorizar(clase, contexto.get("criticidad"))
+    # Medida lógica 1: si el host ORIGEN figura como posiblemente comprometido / en investigación,
+    # cualquier alerta de amenaza emitida por él hacia otro equipo sube +1 de prioridad (hasta P4).
+    origen_comp = contexto.get("origen_comprometido")
+    if (isinstance(origen_comp, dict) and origen_comp.get("estado") in _ESTADOS_COMPROMISO_ACTIVO
+            and clase not in CLASES_SIN_AMENAZA):
+        prioridad = min(4, prioridad + 1)
+    salida = {"clase": clase, "prioridad": prioridad, "confianza": confianza}
     if ruta is not None:
         salida["ruta"] = ruta
     return salida
@@ -146,6 +249,14 @@ def justificar(alerta, contexto, clase):
     umbral = contexto.get("umbral_rafaga")
     if umbral and (contexto.get("rafaga") or 0) >= umbral:
         veredicto += f"; ráfaga de {contexto['rafaga']} alertas del mismo origen en un minuto"
+    if contexto.get("origen_legitimo_suspendido"):
+        veredicto += "; confianza de origen legítimo suspendida porque el host origen figura comprometido"
+    elif isinstance(contexto.get("origen_comprometido"), dict):
+        oc = contexto["origen_comprometido"]
+        veredicto += f"; el host origen ({_sanear(oc.get('activo'))}) figura en estado {oc.get('estado')}"
+    if isinstance(contexto.get("activo_comprometido"), dict):
+        ac = contexto["activo_comprometido"]
+        veredicto += f"; el activo ya figura en estado {ac.get('estado')} (valorar AISLAR_NODO)"
     return (f"Alerta {alerta.get('regla_id')} (técnica {mitre}) desde {alerta.get('origen_ip')} "
             f"contra {act} ({svc}). {veredicto}. "
             f"Clasificada como {clase}. [justificación de plantilla]")

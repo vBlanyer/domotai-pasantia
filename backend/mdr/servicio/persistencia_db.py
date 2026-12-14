@@ -99,15 +99,22 @@ class PuenteDatos:
                 return res
 
             res = self.spool.registrar_evento(tipo, reg, creado_en=ts)
-            if tipo in ("auditoria_conectividad", "maniobra") and isinstance(res, dict) and not res.get("en_spool"):
-                categoria = "maniobra" if tipo == "maniobra" else "conectividad"
+            if tipo in ("auditoria_conectividad", "maniobra", "compromiso_activo") and isinstance(res, dict) and not res.get("en_spool"):
+                categoria = (
+                    "sistema" if tipo == "compromiso_activo"
+                    else ("maniobra" if tipo == "maniobra" else "conectividad")
+                )
+                dim = (
+                    f"compromiso:{reg.get('evento') or 'cambio'}" if tipo == "compromiso_activo"
+                    else (reg.get("dimension") or reg.get("operacion"))
+                )
                 self.repo.registrar_auditoria(
                     categoria=categoria,
-                    dimension=reg.get("dimension") or reg.get("operacion"),
-                    clave=reg.get("clave") or reg.get("equipo"),
-                    antes=reg.get("antes"),
-                    despues=reg.get("despues") or reg.get("params"),
-                    motivo=reg.get("motivo"),
+                    dimension=dim,
+                    clave=reg.get("clave") or reg.get("equipo") or reg.get("activo"),
+                    antes=reg.get("antes") if "antes" in reg else reg.get("estado_anterior"),
+                    despues=reg.get("despues") if "despues" in reg else (reg.get("params") or reg.get("estado_nuevo")),
+                    motivo=reg.get("motivo") or reg.get("nota"),
                     operador_nombre=reg.get("operador"),
                     evento_indice=res.get("indice"),
                     ts=ts,
@@ -179,6 +186,20 @@ class PuenteDatos:
             return bool(est.get("pausada")) if isinstance(est, dict) else None
         except Exception:
             return None
+
+    def obtener_estado_sistema(self, clave, defecto=None):
+        try:
+            return self.repo.obtener_estado(clave, defecto=defecto)
+        except Exception:
+            return defecto
+
+    def guardar_estado_sistema(self, clave, valor, operador=None, ts=None):
+        try:
+            self.repo.guardar_estado(clave, valor, operador=operador, ts=ts or datos.ahora_iso())
+            return True
+        except Exception as e:
+            print(f"[aviso] datos: no se pudo guardar estado {clave}: {type(e).__name__}: {e}", file=sys.stderr)
+            return False
 
     def obtener_caso(self, clave):
         return self.repo.obtener_caso(clave)

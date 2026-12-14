@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import {
-  useSondeo, getSalud, getPendientes, getVerificacion, getLatido, getConectividad, getMetricas, getMetricasHoy, getTrazasPanel,
-  LIMITE_TRAZAS_PANEL, listaConocida, operadorActual, actualizarCaso, ahoraServidor, type Pendiente,
+  useSondeo, getSalud, getPendientes, getVerificacion, getLatido, getConectividad, getMetricas, getMetricasHoy, getTrazasPanel, getCompromisos,
+  LIMITE_TRAZAS_PANEL, listaConocida, operadorActual, actualizarCaso, ahoraServidor, type Pendiente, type CompromisoActivo,
 } from "@/api"
 import { DatosCongelados } from "./bits"
+import { CompromisoBadge } from "./CompromisoPanel"
 import { etiquetaClase, SIN_NOMBRE, textoCausa } from "@/datos"
 import { edadTexto } from "@/alertas"
 import { resumenConectividad, horaCorta } from "@/conectividad"
@@ -105,8 +106,8 @@ function FilaAprobacion({ u, primera, onAbrir }: { u: Urgente; primera: boolean;
   )
 }
 
-function TeToca({ pend, ahora, incidentes, fallidas, sinAcceso, s }: {
-  pend: Pendiente[] | null; ahora: number; incidentes: IncidenteVista[]; fallidas: Fallida[]; sinAcceso: SinAcceso[]; s: Saltos
+function TeToca({ pend, ahora, incidentes, fallidas, sinAcceso, compromisos, s }: {
+  pend: Pendiente[] | null; ahora: number; incidentes: IncidenteVista[]; fallidas: Fallida[]; sinAcceso: SinAcceso[]; compromisos: CompromisoActivo[]; s: Saltos
 }) {
   const toast = useToast()
   const yo = operadorActual().trim()
@@ -114,13 +115,14 @@ function TeToca({ pend, ahora, incidentes, fallidas, sinAcceso, s }: {
   const urg = pend ? urgentes(pend, ahora, 3) : []
   const cola = pend ? colaResumen(pend, ahora) : null
   const sinDueno = incidentesSinResponsable(incidentes.filter((e) => !asignados.has(e.clave)), 2)
+  const compVisibles = compromisos.slice(0, 3)
   const asignarme = async (e: IncidenteVista) => {
     if (await actualizarCaso(e.clave, { asignado: yo })) {
       setAsignados((p) => new Set(p).add(e.clave))
       toast({ type: "success", title: "Caso asignado", description: `${e.cidr} queda a nombre de ${yo}.` })
     } else toast({ type: "error", title: "No se pudo asignar", description: "El daemon no anotó el cambio." })
   }
-  const nada = pend !== null && !urg.length && !sinDueno.length && !fallidas.length && !sinAcceso.length
+  const nada = pend !== null && !urg.length && !sinDueno.length && !fallidas.length && !sinAcceso.length && !compVisibles.length
   return (
     <Bloque titulo="Te toca" extra={<Enlace onClick={s.onVerAprobaciones && (() => s.onVerAprobaciones!())}>Ir a Aprobaciones</Enlace>}>
       <ul>
@@ -128,6 +130,20 @@ function TeToca({ pend, ahora, incidentes, fallidas, sinAcceso, s }: {
         {nada && <li className="border-t border-border px-4 py-8 text-center text-sm text-muted-foreground">Nada pendiente ahora mismo.</li>}
         {urg.length > 0 && <Grupo>Aprobaciones más urgentes · por tiempo que queda de SLA</Grupo>}
         {urg.map((u, i) => <FilaAprobacion key={u.p.id} u={u} primera={i === 0} onAbrir={s.onVerAprobaciones} />)}
+        {compVisibles.length > 0 && <Grupo>Equipos posiblemente comprometidos · requiere remediación</Grupo>}
+        {compVisibles.map((c) => {
+          const vig = c.estado === "vigilancia"
+          return (
+            <Tarea key={`comp-${c.activo}`} tono={vig ? "bg-aviso" : "bg-critico"} letra={vig ? "V" : "!"}
+              claseLetra={vig ? "bg-aviso/15 text-aviso" : "bg-critico/15 text-critico"}
+              l1={<><span className={vig ? "text-aviso" : "text-critico"}>{vig ? "En vigilancia" : "Posiblemente comprometido"}:</span> <span className="font-mono text-[13px]">{c.activo}</span></>}
+              l2={[c.motivo_inicial ? etiquetaClase(c.motivo_inicial) : "post-explotación",
+                c.desde ? `desde ${hora(c.desde)}` : null,
+                vig && c.vigilancia_hasta ? `vigilancia hasta ${hora(c.vigilancia_hasta)}` : "sin cierre automático · valorar AISLAR_NODO"].filter(Boolean).join(" · ")}>
+              {s.onVerRed && <button type="button" onClick={() => s.onVerRed!(c.activo)} className={cn(BOTON, "border-border bg-card hover:bg-muted")}>Revisar en Red</button>}
+            </Tarea>
+          )
+        })}
         {(sinDueno.length > 0 || fallidas.length > 0 || sinAcceso.length > 0) && <Grupo>Incidentes y contención</Grupo>}
         {sinAcceso.map((x) => (
           <Tarea key={`sa-${x.nombre}`} tono="bg-critico" letra={x.ataque ? "!" : "S"}
@@ -243,6 +259,7 @@ export function Dashboard({ conectado, ...s }: { conectado: boolean } & Saltos) 
   // el ruido evitado sale de la sesión: los resúmenes de supresión no llevan fecha y el filtro por día no los ve
   const msR = useSondeo(getMetricas, 10000)
   const trR = useSondeo(getTrazasPanel, 10000)
+  const compR = useSondeo(() => getCompromisos(true), 10000)
   const ahora = useAhora(5000)
 
   // Un fallo CON datos previos conserva lo último bueno bajo el aviso (no vacía el panel ni pinta ceros).
@@ -250,6 +267,8 @@ export function Dashboard({ conectado, ...s }: { conectado: boolean } & Saltos) 
   const fallo = mhR && "error" in mhR ? mhR : null
   const ms = msR && !("error" in msR) ? msR : msR?.datos ?? null
   const pend = listaConocida(pendR)
+  const compromisos = useMemo(() => listaConocida(compR) ?? [], [compR])
+  const compPorEquipo = useMemo(() => new Map(compromisos.map((c) => [c.activo, c])), [compromisos])
   const conTrazas = listaConocida(trR) !== null      // sin traza legible, sus cifras son «—», nunca un 0
   const regs = useMemo(() => listaConocida(trR) ?? [], [trR])
   const minuto = Math.floor(ahora / 60_000)
@@ -318,7 +337,7 @@ export function Dashboard({ conectado, ...s }: { conectado: boolean } & Saltos) 
 
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
         <TeToca pend={pend} ahora={ahora} incidentes={incidentes} fallidas={fallidasRecientes(regs, ahora)}
-          sinAcceso={conect && !("error" in conect) ? sinAccesoDe(conect.equipos) : []} s={s} />
+          sinAcceso={conect && !("error" in conect) ? sinAccesoDe(conect.equipos) : []} compromisos={compromisos} s={s} />
         <Bloque titulo="Actividad · últimas 24 h" extra={<span className="text-xs text-muted-foreground">por hora</span>}>
           <div className="px-4 pb-4">
             <Horas horas={horas} />
@@ -363,7 +382,15 @@ export function Dashboard({ conectado, ...s }: { conectado: boolean } & Saltos) 
         </Bloque>
         <Bloque titulo="Equipos más atacados · 24 h" extra={<Enlace onClick={s.onVerRed ? () => s.onVerRed!() : undefined}>Red</Enlace>}>
           <Barras
-            filas={atacado.equipos.slice(0, 5).map((e) => ({ clave: e.equipo, nombre: <span className="font-mono">{e.equipo}</span>, n: e.n, verde: e.contenidas }))}
+            filas={atacado.equipos.slice(0, 5).map((e) => {
+              const comp = compPorEquipo.get(e.equipo)
+              return {
+                clave: e.equipo,
+                nombre: <span className="inline-flex items-center gap-1.5 font-mono">{e.equipo}{comp && <CompromisoBadge estado={comp.estado} compacto />}</span>,
+                n: e.n,
+                verde: e.contenidas,
+              }
+            })}
             onElegir={s.onVerRed ? (eq) => s.onVerRed!(eq) : undefined}
             tituloAccion={(eq) => `Abrir ficha de ${eq} en Red`}
           />

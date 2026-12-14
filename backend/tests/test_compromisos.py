@@ -1,0 +1,290 @@
+"""Pruebas del ciclo de vida de equipos posiblemente comprometidos (post-explotación) y sus 4 medidas lógicas."""
+import json
+import os
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+
+from mdr.accion import catalogo as catm
+from mdr.motor import analisis, triaje
+from mdr.servicio import asistente_ia, compromisos, persistencia_db, stream, tablero, traza
+
+PERFIL = {
+    "version": "v1",
+    "ip_gestion": "10.100.0.10",
+    "origenes_legitimos": ["10.100.0.10", "10.20.0.20"],
+    "redes_internas": ["10.10.0.0/24", "10.20.0.0/24", "10.100.0.0/24"],
+    "activos": {
+        "web-banking": {"ip": "10.10.0.10", "criticidad": "alta", "servicios_prestados": [443, 22]},
+        "middleware": {"ip": "10.20.0.20", "criticidad": "media", "servicios_prestados": [22, 8080]},
+        "core-db": {"ip": "10.20.0.30", "criticidad": "critica", "servicios_prestados": [5432, 22]},
+        "fw-borde": {"ip": "10.10.0.1", "criticidad": "critica", "servicios_prestados": []},
+    },
+    "topologia": {
+        "web-banking": {"ip": "10.10.0.10", "rol": "host_victima", "gateway": "fw-borde"},
+        "middleware": {"ip": "10.20.0.20", "rol": "host_victima", "gateway": "fw-borde"},
+        "core-db": {"ip": "10.20.0.30", "rol": "host_victima", "gateway": "fw-borde"},
+        "fw-borde": {"ip": "10.10.0.1", "rol": "firewall_perimetral"},
+    },
+    "continuidad": {"reversibilidad_obligatoria": True, "no_cortar_gestion": True},
+}
+
+HALLAZGOS = {
+    "nodos": {
+        "web-banking": [{"servicio": "ssh", "puerto": 22, "estado": "open"}, {"servicio": "https", "puerto": 443, "estado": "open"}],
+        "middleware": [{"servicio": "ssh", "puerto": 22, "estado": "open"}],
+        "core-db": [{"servicio": "ssh", "puerto": 22, "estado": "open"}],
+    }
+}
+
+CATALOGO = catm.cargar_catalogo(os.path.join(os.path.dirname(__file__), "..", "mdr", "catalogo.yml"))
+
+
+class TestCicloCompromisos(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ruta = os.path.join(self.tmp.name, "compromisos.json")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_apertura_automatica_postexplotacion_y_lateral_k1(self):
+        # 1. Exfiltración en web-banking marca el activo destino
+        dec_exfil = {
+            "id_decision": "d1",
+            "timestamp": "2026-12-14T10:00:00Z",
+            "activo": "web-banking",
+            "clase": "vp_exfiltracion",
+            "contexto": {"origen_ip": "10.10.0.10"},
+        }
+        eventos = []
+        cambios = compromisos.registrar_desde_decision(
+            dec_exfil, perfil=PERFIL, ruta=self.ruta, escribir_traza=eventos.append, ahora="2026-12-14T10:00:05Z",
+        )
+        self.assertEqual(len(cambios), 1)
+        self.assertEqual(cambios[0]["activo"], "web-banking")
+        self.assertEqual(cambios[0]["estado_nuevo"], "posiblemente_comprometido")
+        self.assertEqual(eventos[0]["tipo"], "compromiso_activo")
+
+        # 2. Silencio de 10 días NO cierra automáticamente un equipo comprometido
+        mapa_despues = compromisos.cargar(ruta=self.ruta, ahora="2026-12-24T10:00:00Z")
+        self.assertEqual(mapa_despues["web-banking"]["estado"], "posiblemente_comprometido")
+
+        # 3. Ataque lateral interno (K1): middleware (10.20.0.20) ataca a core-db -> marca middleware
+        dec_lat = {
+            "id_decision": "d2",
+            "timestamp": "2026-12-14T10:05:00Z",
+            "activo": "core-db",
+            "clase": "vp_intento_acceso",
+            "contexto": {"origen_ip": "10.20.0.20"},
+        }
+        cambios_lat = compromisos.registrar_desde_decision(
+            dec_lat, perfil=PERFIL, ruta=self.ruta, ahora="2026-12-14T10:05:01Z",
+        )
+        self.assertEqual([c["activo"] for c in cambios_lat], ["middleware"])
+        self.assertEqual(cambios_lat[0]["registro"]["motivo_inicial"], "movimiento_lateral_interno")
+
+    def test_remediacion_erradicado_vigilancia_reapertura_y_vencimiento(self):
+        dec = {"id_decision": "d10", "timestamp": "2026-12-14T10:00:00Z", "activo": "middleware", "clase": "vp_acceso_consumado"}
+        compromisos.registrar_desde_decision(dec, perfil=PERFIL, ruta=self.ruta, ahora="2026-12-14T10:00:00Z")
+
+        # Validaciones fail-closed: sin nota o horas fuera de 24-72 falla
+        with self.assertRaises(ValueError):
+            compromisos.transicionar("middleware", "remediar", nota="", criterio="erradicado", ruta=self.ruta)
+        with self.assertRaises(ValueError):
+            compromisos.transicionar("middleware", "remediar", nota="ok", criterio="erradicado", horas_vigilancia=12, ruta=self.ruta)
+
+        # Erradicado -> vigilancia 48 h
+        reg, ev = compromisos.transicionar(
+            "middleware", "remediar", nota="Proceso malicioso eliminado y claves SSH rotadas",
+            criterio="erradicado", horas_vigilancia=48, verificaciones=["OBS_PROCESOS", "OBS_CONEXIONES"],
+            operador="laura", perfil=PERFIL, ruta=self.ruta, ahora="2026-12-14T12:00:00Z",
+        )
+        self.assertEqual(reg["estado"], "vigilancia")
+        self.assertEqual(reg["vigilancia_hasta"], "2026-12-16T12:00:00Z")
+        self.assertEqual(ev["criterio"], "erradicado")
+        self.assertEqual(ev["verificaciones"], ["OBS_PROCESOS", "OBS_CONEXIONES"])
+
+        # Si llega otra señal durante vigilancia -> REAPERTURA automática
+        dec2 = {"id_decision": "d11", "timestamp": "2026-12-15T08:00:00Z", "activo": "middleware", "clase": "vp_exfiltracion"}
+        cambios = compromisos.registrar_desde_decision(dec2, perfil=PERFIL, ruta=self.ruta, ahora="2026-12-15T08:00:01Z")
+        self.assertEqual(cambios[0]["evento"], "reapertura_automatica")
+        self.assertEqual(cambios[0]["estado_nuevo"], "posiblemente_comprometido")
+        self.assertEqual(cambios[0]["registro"]["reaperturas"], 1)
+
+        # Erradicar de nuevo (24 h) y dejar vencer sin señales -> normal
+        compromisos.transicionar(
+            "middleware", "remediar", nota="Segunda limpieza + cron persistente borrado",
+            criterio="erradicado", horas_vigilancia=24, operador="laura", ruta=self.ruta, ahora="2026-12-15T10:00:00Z",
+        )
+        mapa_fin = compromisos.cargar(ruta=self.ruta, ahora="2026-12-16T11:00:00Z")
+        self.assertEqual(mapa_fin["middleware"]["estado"], "normal")
+
+    def test_cierre_directo_reconstruido_y_falso_positivo(self):
+        compromisos.transicionar("web-banking", "marcar", nota="Hallazgo forense manual", operador="ana", ruta=self.ruta)
+        reg, _ = compromisos.transicionar(
+            "web-banking", "remediar", nota="Re-imaging desde plantilla dorada",
+            criterio="reconstruido", operador="ana", ruta=self.ruta,
+        )
+        self.assertEqual(reg["estado"], "normal")
+        self.assertEqual(reg["ultimo_criterio"], "reconstruido")
+
+
+class TestMedidasLogicasMotorYStream(unittest.TestCase):
+    def test_medida1_suspende_origen_legitimo_y_sube_prioridad(self):
+        alerta = {
+            "id_alerta": "a1", "timestamp": "2026-12-14T10:10:00Z", "regla_id": "5763",
+            "activo": "web-banking", "servicio": "ssh", "familia": "acceso_credenciales",
+            "origen_ip": "10.20.0.20", "mitre": ["T1110"],
+        }
+        # Sin compromiso: 10.20.0.20 está en origenes_legitimos -> fp_actividad_legitima
+        ctx_normal = analisis.enriquecer(alerta, HALLAZGOS, PERFIL)
+        clas_normal = analisis.clasificar(alerta, ctx_normal)
+        self.assertTrue(ctx_normal["origen_legitimo"])
+        self.assertEqual(clas_normal["clase"], "fp_actividad_legitima")
+
+        # Con middleware marcado comprometido: confianza suspendida + prioridad elevada (+1)
+        perfil_comp = {
+            **PERFIL,
+            "activos_comprometidos": {
+                "middleware": {"activo": "middleware", "ip": "10.20.0.20", "estado": "posiblemente_comprometido", "desde": "2026-12-14T10:00:00Z"},
+            },
+        }
+        # Contra activo de criticidad media para verificar +1 (de P3 -> P4)
+        alerta_med = {**alerta, "activo": "middleware", "origen_ip": "10.20.0.20"}
+        ctx_comp = analisis.enriquecer(alerta_med, HALLAZGOS, perfil_comp)
+        clas_comp = analisis.clasificar(alerta_med, ctx_comp)
+        self.assertFalse(ctx_comp["origen_legitimo"])
+        self.assertTrue(ctx_comp["origen_legitimo_suspendido"])
+        self.assertEqual(clas_comp["clase"], "vp_intento_acceso")
+        self.assertEqual(clas_comp["prioridad"], 4)  # base 3 + 1 por origen comprometido
+
+    def test_medida2_triaje_escala_humano_y_sugiere_aislar_y_stream_no_suprime(self):
+        with tempfile.TemporaryDirectory() as td:
+            ruta_comp = os.path.join(td, "compromisos.json")
+            ruta_traza = os.path.join(td, "traza.jsonl")
+            # Marcar web-banking como comprometido
+            compromisos.transicionar(
+                "web-banking", "marcar", nota="Exfiltración C2 detectada",
+                operador="laura", perfil=PERFIL, ruta=ruta_comp, ahora="2026-12-14T10:00:00Z",
+            )
+            perfil_vivo = stream.perfil_con_vigilancia(PERFIL, None, ruta_comp)
+            alerta = {
+                "id_alerta": "a2", "timestamp": "2026-12-14T10:05:00Z", "regla_id": "5763",
+                "activo": "web-banking", "servicio": "ssh", "familia": "acceso_credenciales",
+                "origen_ip": "198.51.100.77", "mitre": ["T1110"],
+            }
+            dec = triaje.procesar(alerta, HALLAZGOS, perfil_vivo, "banco", CATALOGO, "d2", alerta["timestamp"])
+            self.assertTrue(dec["requiere_humano"])
+            self.assertTrue(dec["compromiso_contexto"]["sugerir_aislar"])
+            self.assertIn("AISLAR_NODO", dec["compromiso_contexto"]["texto"])
+
+            # En stream.ejecutar: dos alertas idénticas contra equipo comprometido NO se suprimen en silencio
+            lineas = [
+                json.dumps({"id": "1", "timestamp": "2026-12-14T10:05:00+0000", "rule": {"id": "5763", "level": 10, "groups": ["sshd", "authentication_failures"]}, "agent": {"name": "web-banking"}, "predecoder": {"hostname": "web-banking"}, "data": {"srcip": "198.51.100.77"}}),
+                json.dumps({"id": "2", "timestamp": "2026-12-14T10:05:10+0000", "rule": {"id": "5763", "level": 10, "groups": ["sshd", "authentication_failures"]}, "agent": {"name": "web-banking"}, "predecoder": {"hostname": "web-banking"}, "data": {"srcip": "198.51.100.77"}}),
+            ]
+            with open(ruta_traza, "w", encoding="utf-8") as f:
+                res = stream.ejecutar(
+                    lineas, HALLAZGOS, PERFIL, "banco", CATALOGO, lambda *_: (0, "ok"),
+                    salida_traza=f, escribir=lambda *_: None, leer=lambda *_: "2",
+                    suprimir=True, ruta_traza=ruta_traza, ruta_compromisos=ruta_comp,
+                    perfil_fn=lambda: stream.perfil_con_vigilancia(PERFIL, None, ruta_comp),
+                )
+            self.assertEqual(res["suprimidas"], 0)
+            self.assertEqual(res["incidentes"], 2)
+
+
+class TestApiRbacYPersistenciaDb(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ruta_traza = os.path.join(self.tmp.name, "traza.jsonl")
+        self.ruta_comp = os.path.join(self.tmp.name, "compromisos.json")
+        self.db_url = f"sqlite:///{os.path.join(self.tmp.name, 'mdr.db')}"
+        self.puente = persistencia_db.abrir_desde_entorno(ruta_traza=self.ruta_traza, url=self.db_url)
+        op_an = self.puente.crear_operador_con_token("ana_lectura", rol="analista")
+        op_op = self.puente.crear_operador_con_token("carlos_op", rol="operador")
+        self.tok_an = op_an["token"]["token_plano"]
+        self.tok_op = op_op["token"]["token_plano"]
+
+        self.estado = tablero.EstadoTablero()
+        self.traza_f = traza.abrir_append(self.ruta_traza)
+        self.cadena = traza.Cadena(self.traza_f, ruta=self.ruta_traza, puente_db=self.puente)
+        self.estado.fijar_auditor(self.cadena.escribir)
+
+        self.srv = tablero.crear_servidor(
+            self.estado, self.ruta_traza, puerto=0, async_web=True, perfil=PERFIL,
+            catalogo=CATALOGO, compromisos_ruta=self.ruta_comp, puente_db=self.puente,
+        )
+        self.puerto = self.srv.server_address[1]
+        self.hilo = threading.Thread(target=self.srv.serve_forever, daemon=True)
+        self.hilo.start()
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+        self.traza_f.close()
+        self.puente.cerrar()
+        self.tmp.cleanup()
+
+    def _req(self, metodo, ruta, token, cuerpo=None):
+        data = json.dumps(cuerpo).encode("utf-8") if cuerpo is not None else None
+        headers = {"Authorization": f"Bearer {token}"}
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        req = urllib.request.Request(f"http://127.0.0.1:{self.puerto}{ruta}", data=data, headers=headers, method=metodo)
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read().decode("utf-8"))
+
+    def test_rbac_api_red_pendientes_asistente_ia_y_traza_sha256(self):
+        # Analista puede leer GET /api/compromisos pero NO escribir POST /api/compromisos (403)
+        st, body = self._req("GET", "/api/compromisos", self.tok_an)
+        self.assertEqual(st, 200)
+        self.assertEqual(body, [])
+
+        st, body = self._req("POST", "/api/compromisos", self.tok_an, {
+            "activo": "web-banking", "accion": "marcar", "nota": "Intento de analista",
+        })
+        self.assertEqual(st, 403)
+        self.assertEqual(body["rol_requerido"], "operador")
+
+        # Operador marca web-banking como comprometido -> 200 + traza SHA-256 + auditoría BD
+        st, body = self._req("POST", "/api/compromisos", self.tok_op, {
+            "activo": "web-banking", "accion": "marcar", "nota": "Baliza C2 confirmada en proxy",
+        })
+        self.assertEqual(st, 200)
+        self.assertEqual(body["registro"]["estado"], "posiblemente_comprometido")
+
+        # GET /api/red expone `compromiso` en el nodo web-banking
+        st, red = self._req("GET", "/api/red", self.tok_an)
+        self.assertEqual(st, 200)
+        nodo_wb = next(n for n in red["nodos"] if n["nombre"] == "web-banking")
+        self.assertEqual(nodo_wb["compromiso"]["estado"], "posiblemente_comprometido")
+
+        # Asistente IA incluye `activos_comprometidos_abiertos`
+        snap, res = asistente_ia.recopilar_contexto(self.srv)
+        self.assertIn("web-banking", snap["posibles_equipos_vulnerados_o_comprometidos"]["activos_comprometidos_abiertos"])
+        self.assertEqual(res["activos_comprometidos_abiertos"], 1)
+
+        # Operador remedia -> vigilancia 48 h; la cadena SHA-256 y la BD siguen válidas
+        st, body = self._req("POST", "/api/compromisos", self.tok_op, {
+            "activo": "web-banking", "accion": "remediar", "criterio": "erradicado",
+            "horas_vigilancia": 48, "verificaciones": ["OBS_PROCESOS", "OBS_PUERTOS"],
+            "nota": "Backdoor eliminado y verificado",
+        })
+        self.assertEqual(st, 200)
+        self.assertEqual(body["registro"]["estado"], "vigilancia")
+
+        ver = traza.verificar(traza.leer_registros(self.ruta_traza))
+        self.assertTrue(ver["valida"])
+        self.assertEqual(ver["n"], 2)
+        self.assertTrue(self.puente.verificar_cadena()["valida"])
+
+
+if __name__ == "__main__":
+    unittest.main()

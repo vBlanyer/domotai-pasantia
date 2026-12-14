@@ -52,12 +52,19 @@ def procesar(alerta, hallazgos, perfil_dict, perfil_nombre, catalogo, id_decisio
     reg_corr = registro_correspondencia if registro_correspondencia is not None else correspondencia.registro()
     recomendacion = correspondencia.recomendar(alerta.get("familia"), alerta.get("servicio"),
                                                clas["clase"], reg_corr)
+    aviso_comp = analisis.aviso_compromiso(ctx, clas["clase"], filtro.get("accion_final"))
+    # Medida lógica 2 (post-explotación): si el activo ya está marcado como comprometido o en
+    # investigación y hay una acción de contención que no sea AISLAR_NODO, se escala a Aprobaciones
+    # con aviso contextual para que el analista valore aislar el host en vez de contener a ciegas.
+    if aviso_comp and aviso_comp.get("sugerir_aislar") and filtro.get("accion_final") and not filtro.get("requiere_humano"):
+        filtro = {**filtro, "requiere_humano": True}
     analisis_out = {**clas, "justificacion": just, "version_justificador": version_just, "pasajes_usados": pasajes,
                     "consulta_rag": consulta_rag, "recuperacion_agentica": recuperacion_agentica, "ruta": ruta,
                     "justificacion_descartada": descartada, "recomendacion": recomendacion,
                     # Señal ASESORA del punto ciego 'low-and-slow' desde un origen de confianza (no
                     # cambia clase/accion/filtro): se calcula con el contexto ya enriquecido.
-                    "aviso": analisis.aviso_vigilancia(ctx, clas["clase"])}
+                    "aviso": analisis.aviso_vigilancia(ctx, clas["clase"]),
+                    **({"compromiso_contexto": aviso_comp} if aviso_comp else {})}
     version_perfil = perfil_dict.get("version", "v0")
     return traza.construir(id_decision, timestamp, alerta, analisis_out, accion, impacto, perfil_nombre, filtro,
                             version_perfil=version_perfil, contexto=ctx)

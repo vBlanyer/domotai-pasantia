@@ -449,6 +449,35 @@ def recopilar_contexto(srv, ahora_dt=None):
         if isinstance(s, dict) and s.get("estado") != "ok"
     ]
 
+    # Estado persistente del ciclo de vida de compromisos (post-explotación)
+    estado_compromisos = []
+    comp_ruta = getattr(srv, "compromisos_ruta", None)
+    puente_db = getattr(srv, "puente_db", None)
+    if comp_ruta or puente_db is not None:
+        try:
+            from mdr.servicio import compromisos as compm
+            for c in compm.listar(ruta=comp_ruta, puente_db=puente_db, incluir_cerrados=True)[:20]:
+                estado_compromisos.append({
+                    "activo": c.get("activo"),
+                    "ip": c.get("ip"),
+                    "estado": c.get("estado"),
+                    "desde": (c.get("desde") or "")[:19] or None,
+                    "motivo": c.get("motivo_inicial"),
+                    "vigilancia_hasta": (c.get("vigilancia_hasta") or "")[:19] or None,
+                    "ultimo_criterio": c.get("ultimo_criterio"),
+                    "reaperturas": c.get("reaperturas", 0),
+                })
+        except Exception:
+            pass
+    activos_comprometidos_abiertos = [
+        c["activo"] for c in estado_compromisos
+        if c.get("estado") in ("posiblemente_comprometido", "en_investigacion")
+    ]
+    activos_en_vigilancia = [
+        c["activo"] for c in estado_compromisos
+        if c.get("estado") == "vigilancia"
+    ]
+
     snapshot = {
         "metricas": {
             "total_decisiones": met.get("total", 0),
@@ -473,6 +502,9 @@ def recopilar_contexto(srv, ahora_dt=None):
         },
         "tendencia_temporal": tendencia,
         "posibles_equipos_vulnerados_o_comprometidos": {
+            "activos_comprometidos_abiertos": activos_comprometidos_abiertos,
+            "activos_en_vigilancia": activos_en_vigilancia,
+            "estado_compromiso_activos": estado_compromisos,
             "equipos_con_clases_criticas": sorted(equipos_compromiso),
             "eventos_compromiso_recientes": compromisos[-12:],
             "contenciones_fallidas_recientes": fallidas[-12:],
@@ -511,7 +543,9 @@ def recopilar_contexto(srv, ahora_dt=None):
         "decisiones": met.get("total", 0),
         "contenciones_activas": len(activas),
         "pendientes": len(pendientes),
-        "equipos_compromiso": len(equipos_compromiso),
+        "equipos_compromiso": len(set(equipos_compromiso) | set(activos_comprometidos_abiertos)),
+        "activos_comprometidos_abiertos": len(activos_comprometidos_abiertos),
+        "activos_en_vigilancia": len(activos_en_vigilancia),
         "contenciones_fallidas": len(fallidas),
         "servicios_caidos": len(servicios_caidos),
     }
@@ -537,7 +571,8 @@ def _construir_prompt(pregunta, snapshot, historial=None):
         "2. Basa TODA afirmación exclusivamente en el JSON de telemetría en vivo que aparece abajo. "
         "NUNCA inventes IPs, equipos, ataques, fechas ni cifras que no figuren en el contexto.\n"
         "3. Si preguntan por equipos «vulnerados» o «comprometidos», distingue claramente entre:\n"
-        "   - Evidencia de compromiso real o grave (`vp_acceso_consumado`, `vp_exfiltracion`, `vp_malware`, `vp_integridad`, `vp_abuso_cuenta`),\n"
+        "   - Equipos actualmente marcados en seguimiento de compromiso (`activos_comprometidos_abiertos`, `activos_en_vigilancia` y `estado_compromiso_activos` con su estado, fecha y motivo),\n"
+        "   - Evidencia de compromiso real o grave en trazas (`vp_acceso_consumado`, `vp_exfiltracion`, `vp_malware`, `vp_integridad`, `vp_abuso_cuenta`),\n"
         "   - Ataques cuya contención falló (`contenciones_fallidas_recientes`),\n"
         "   - Servicios actualmente caídos (`servicios_caidos_actualmente`),\n"
         "   - Y simples intentos bloqueados/contenidos (que NO implican compromiso).\n"

@@ -327,15 +327,30 @@ def _contexto(alerta, contexto):
     if contexto is None:
         return None
     postura = contexto.get("postura")
-    return {"familia": alerta.get("familia"), "nivel_wazuh": alerta.get("nivel_wazuh"),
-            "regla_id": alerta.get("regla_id"), "mitre": alerta.get("mitre") or [],
-            "origen_ip": alerta.get("origen_ip"), "servicio": alerta.get("servicio"),
-            "rafaga_60s": contexto.get("rafaga"), "umbral_rafaga": contexto.get("umbral_rafaga"),
-            # ventana larga: sin ella un auditor no puede re-derivar por qué saltó el aviso de vigilancia
-            "rafaga_600s": contexto.get("rafaga_larga"), "umbral_largo": contexto.get("umbral_largo"),
-            "origen_legitimo": contexto.get("origen_legitimo"), "criticidad": contexto.get("criticidad"),
-            "postura": None if postura is None else {"expuesto": postura.get("expuesto"),
-                                                     "servicios_abiertos": postura.get("servicios_abiertos")}}
+    out = {"familia": alerta.get("familia"), "nivel_wazuh": alerta.get("nivel_wazuh"),
+           "regla_id": alerta.get("regla_id"), "mitre": alerta.get("mitre") or [],
+           "origen_ip": alerta.get("origen_ip"), "servicio": alerta.get("servicio"),
+           "rafaga_60s": contexto.get("rafaga"), "umbral_rafaga": contexto.get("umbral_rafaga"),
+           # ventana larga: sin ella un auditor no puede re-derivar por qué saltó el aviso de vigilancia
+           "rafaga_600s": contexto.get("rafaga_larga"), "umbral_largo": contexto.get("umbral_largo"),
+           "origen_legitimo": contexto.get("origen_legitimo"), "criticidad": contexto.get("criticidad"),
+           "postura": None if postura is None else {"expuesto": postura.get("expuesto"),
+                                                    "servicios_abiertos": postura.get("servicios_abiertos")}}
+    if contexto.get("activo_comprometido"):
+        out["activo_comprometido"] = {
+            k: contexto["activo_comprometido"].get(k)
+            for k in ("activo", "estado", "desde", "vigilancia_hasta")
+            if contexto["activo_comprometido"].get(k) is not None
+        }
+    if contexto.get("origen_comprometido"):
+        out["origen_comprometido"] = {
+            k: contexto["origen_comprometido"].get(k)
+            for k in ("activo", "estado", "desde", "vigilancia_hasta")
+            if contexto["origen_comprometido"].get(k) is not None
+        }
+    if contexto.get("origen_legitimo_suspendido"):
+        out["origen_legitimo_suspendido"] = True
+    return out
 
 
 def construir(id_decision, timestamp, alerta, analisis_out, accion_prop, impacto, perfil_nombre, filtro_out, version_perfil,
@@ -376,4 +391,5 @@ def construir(id_decision, timestamp, alerta, analisis_out, accion_prop, impacto
         **({"params_override": filtro_out["params_override"]} if filtro_out.get("params_override") else {}),
         **({"ttl_min": filtro_out["ttl_min"]} if filtro_out.get("ttl_min") is not None else {}),
         **({"regla_equipo": filtro_out["regla_equipo"]} if filtro_out.get("regla_equipo") else {}),
+        **({"compromiso_contexto": analisis_out["compromiso_contexto"]} if analisis_out.get("compromiso_contexto") else {}),
     }

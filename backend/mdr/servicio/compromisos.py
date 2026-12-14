@@ -1,0 +1,556 @@
+"""Ciclo de vida de equipos posiblemente comprometidos (post-explotación).
+
+Responsabilidades:
+- Marcar automáticamente un activo como `posiblemente_comprometido` ante señales de post-explotación
+  (`vp_acceso_consumado`, `vp_abuso_cuenta`, `vp_integridad`, `vp_exfiltracion`, `vp_malware`) o
+  movimiento lateral desde un host interno inventariado (`K1`).
+- Ciclo de vida explícito:
+    normal -> posiblemente_comprometido -> [en_investigacion] -> vigilancia (24-72 h) -> normal
+  El MDR NUNCA da por limpio automáticamente un equipo en `posiblemente_comprometido` ni en
+  `en_investigacion` (el silencio no equivale a limpieza). Solo una ventana de `vigilancia` tras
+  remediación (`erradicado`) transita a `normal` cuando vence sin nuevas señales.
+- Reapertura automática: si un equipo en `vigilancia` dispara de nuevo post-explotación o ataque
+  lateral interno, vuelve automáticamente a `posiblemente_comprometido`.
+- Cierre / transición manual (validado y trazado en SHA-256 por el tablero con RBAC operador/admin):
+  - `falso_positivo` -> `normal`
+  - `erradicado` -> `vigilancia` (24-72 h, por defecto 48 h)
+  - `reconstruido` -> `normal` (re-imaging + rotación de credenciales)
+  - `investigar` -> `en_investigacion`
+  - `marcar` -> `posiblemente_comprometido` (marcado manual por un operador)
+- Persistencia dual fail-safe: fichero JSON atómico (`compromisos.json`) y/o `estado_sistema` en BD
+  (`puente_db`), más registros `tipo: "compromiso_activo"` encadenados en la traza SHA-256.
+"""
+from datetime import datetime, timedelta, timezone
+import json
+import os
+import threading
+
+from mdr.motor import actores
+
+_LOCK = threading.Lock()
+
+CLAVE_ESTADO_DB = "compromisos_activos"
+ESTADOS_ACTIVOS = frozenset({"posiblemente_comprometido", "en_investigacion", "vigilancia"})
+ESTADOS_COMPROMISO_FUERTE = frozenset({"posiblemente_comprometido", "en_investigacion"})
+CRITERIOS_CIERRE = frozenset({"falso_positivo", "erradicado", "reconstruido"})
+VERIFICACIONES_VALIDAS = frozenset({"OBS_PROCESOS", "OBS_CONEXIONES", "OBS_PUERTOS"})
+
+CLASES_POSTEXPLOTACION = frozenset({
+    "vp_acceso_consumado",
+    "vp_abuso_cuenta",
+    "vp_integridad",
+    "vp_exfiltracion",
+    "vp_malware",
+})
+
+HORAS_VIGILANCIA_MIN = 24
+HORAS_VIGILANCIA_MAX = 72
+HORAS_VIGILANCIA_DEFECTO = 48
+_TOPE_NOTA = 500
+_TOPE_HISTORIAL = 40
+_TOPE_DISPARADORES = 20
+
+
+def ahora_iso():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _parsear_ts(ts):
+    if not ts or not isinstance(ts, str):
+        return None
+    s = ts.strip()
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _sumar_horas(ts_iso, horas):
+    base = _parsear_ts(ts_iso) or datetime.now(timezone.utc)
+    return (base + timedelta(hours=horas)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _limpiar(texto, tope=_TOPE_NOTA):
+    if texto is None:
+        return ""
+    return " ".join(str(texto).split()).strip()[:tope]
+
+
+def _cargar_fichero(ruta):
+    if not ruta:
+        return {}
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (FileNotFoundError, ValueError, OSError):
+        return {}
+
+
+def _guardar_fichero(ruta, mapa):
+    if not ruta:
+        return
+    os.makedirs(os.path.dirname(ruta) or ".", exist_ok=True)
+    tmp = ruta + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(mapa, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, ruta)
+
+
+def _leer_mapa(ruta=None, puente_db=None):
+    if puente_db is not None:
+        try:
+            est = puente_db.obtener_estado_sistema(CLAVE_ESTADO_DB)
+            if isinstance(est, dict):
+                return dict(est)
+        except Exception:
+            pass
+    return _cargar_fichero(ruta)
+
+
+def _escribir_mapa(mapa, ruta=None, puente_db=None, operador=None, ts=None):
+    if ruta:
+        _guardar_fichero(ruta, mapa)
+    if puente_db is not None:
+        try:
+            puente_db.guardar_estado_sistema(CLAVE_ESTADO_DB, mapa, operador=operador, ts=ts)
+        except Exception:
+            pass
+
+
+def _aplicar_vencimientos(mapa, ahora=None):
+    """Solo las ventanas de `vigilancia` vencidas pasan a `normal`; `posiblemente_comprometido` y
+    `en_investigacion` JAMÁS caducan solos."""
+    ahora_dt = _parsear_ts(ahora) or datetime.now(timezone.utc)
+    ahora_str = ahora_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+    cambiado = False
+    for activo, reg in list(mapa.items()):
+        if not isinstance(reg, dict):
+            continue
+        if reg.get("estado") != "vigilancia":
+            continue
+        hasta_dt = _parsear_ts(reg.get("vigilancia_hasta"))
+        if hasta_dt is not None and hasta_dt <= ahora_dt:
+            hist = list(reg.get("historial") or [])
+            hist.append({
+                "ts": ahora_str,
+                "evento": "vigilancia_completada",
+                "estado_anterior": "vigilancia",
+                "estado_nuevo": "normal",
+                "operador": "sistema",
+                "nota": "Ventana de vigilancia completada sin nuevas señales de post-explotación.",
+            })
+            mapa[activo] = {
+                **reg,
+                "estado": "normal",
+                "cerrado_en": ahora_str,
+                "vigilancia_hasta": None,
+                "actualizado_en": ahora_str,
+                "historial": hist[-_TOPE_HISTORIAL:],
+            }
+            cambiado = True
+    return cambiado
+
+
+def cargar(ruta=None, puente_db=None, ahora=None):
+    """Devuelve el mapa {activo: registro} actual (aplicando vencimientos de vigilancia)."""
+    with _LOCK:
+        mapa = _leer_mapa(ruta=ruta, puente_db=puente_db)
+        if _aplicar_vencimientos(mapa, ahora=ahora):
+            _escribir_mapa(mapa, ruta=ruta, puente_db=puente_db, ts=ahora or ahora_iso())
+        return mapa
+
+
+def mapa_activos_comprometidos(ruta=None, puente_db=None, perfil=None, ahora=None):
+    """Mapa compacto para inyectar en `perfil['activos_comprometidos']` (solo estados activos:
+    `posiblemente_comprometido`, `en_investigacion` y `vigilancia`), enriquecido con la IP del activo."""
+    mapa = cargar(ruta=ruta, puente_db=puente_db, ahora=ahora)
+    activos_perfil = (perfil or {}).get("activos") or {}
+    topo_perfil = (perfil or {}).get("topologia") or {}
+    salida = {}
+    for nombre, reg in mapa.items():
+        if not isinstance(reg, dict) or reg.get("estado") not in ESTADOS_ACTIVOS:
+            continue
+        ip = reg.get("ip")
+        if not ip:
+            info = activos_perfil.get(nombre) or topo_perfil.get(nombre) or {}
+            ip = info.get("ip") if isinstance(info, dict) else None
+        salida[nombre] = {
+            "activo": nombre,
+            "ip": ip,
+            "estado": reg.get("estado"),
+            "desde": reg.get("desde"),
+            "ultimo_evento": reg.get("ultimo_evento"),
+            "motivo_inicial": reg.get("motivo_inicial"),
+            "vigilancia_hasta": reg.get("vigilancia_hasta"),
+            "reaperturas": reg.get("reaperturas", 0),
+        }
+    return salida
+
+
+def listar(ruta=None, puente_db=None, incluir_cerrados=True, ahora=None):
+    """Lista ordenada: `posiblemente_comprometido`, luego `en_investigacion`, luego `vigilancia`,
+    luego `normal` (recientes), por fecha descendente dentro de cada grupo."""
+    mapa = cargar(ruta=ruta, puente_db=puente_db, ahora=ahora)
+    orden = {"posiblemente_comprometido": 0, "en_investigacion": 1, "vigilancia": 2, "normal": 3}
+    items = [v for v in mapa.values() if isinstance(v, dict)
+             and (incluir_cerrados or v.get("estado") in ESTADOS_ACTIVOS)]
+    items.sort(key=lambda r: (orden.get(r.get("estado"), 9), -(len(str(r.get("actualizado_en") or "")) > 0),
+                              str(r.get("actualizado_en") or "")))
+    # Orden estable: primero prioridad de estado ascendente, luego actualizado_en descendente.
+    items.sort(key=lambda r: str(r.get("actualizado_en") or ""), reverse=True)
+    items.sort(key=lambda r: orden.get(r.get("estado"), 9))
+    return items
+
+
+def _ip_de_activo(activo, perfil):
+    if not activo or not isinstance(perfil, dict):
+        return None
+    a = (perfil.get("activos") or {}).get(activo)
+    if isinstance(a, dict) and a.get("ip"):
+        return a.get("ip")
+    t = (perfil.get("topologia") or {}).get(activo)
+    if isinstance(t, dict) and t.get("ip"):
+        return t.get("ip")
+    return None
+
+
+def _activo_por_ip(ip, perfil):
+    """Si `ip` corresponde a un activo/dispositivo inventariado del perfil, devuelve su nombre."""
+    if not ip or not isinstance(perfil, dict):
+        return None
+    quien = actores.quien_es(ip, perfil)
+    if quien and quien.get("tipo") in ("activo_interno", "dispositivo_red") and quien.get("nombre"):
+        return quien["nombre"]
+    return None
+
+
+def detectar_disparadores(decision, alerta=None, perfil=None):
+    """Detecta qué activos deben marcarse (o reabrirse) a partir de una decisión del motor.
+
+    Devuelve lista de tuplas `(activo, ip, motivo, detalle)` sin mutar estado:
+    1. Post-explotación en el activo destino (`CLASES_POSTEXPLOTACION`).
+    2. Movimiento lateral interno (`K1`): `vp_*` cuyo `origen_ip` corresponde a otro activo interno
+       del perfil (nunca un FP descartado ni una decisión rechazada).
+    """
+    if not isinstance(decision, dict):
+        return []
+    if decision.get("veredicto_humano") == "rechazar":
+        return []
+    clase = decision.get("clase_reclasificada") or decision.get("clase") or ""
+    if not clase.startswith("vp_"):
+        return []
+
+    ctx = decision.get("contexto") or {}
+    activo = decision.get("activo") or (alerta or {}).get("activo")
+    origen_ip = (alerta or {}).get("origen_ip") or ctx.get("origen_ip") or decision.get("origen_ip")
+    id_dec = decision.get("id_decision")
+    ts = decision.get("timestamp") or decision.get("decidido_en") or ahora_iso()
+
+    disparadores = []
+    if clase in CLASES_POSTEXPLOTACION and activo:
+        disparadores.append({
+            "activo": activo,
+            "ip": _ip_de_activo(activo, perfil),
+            "motivo": clase,
+            "tipo_disparador": "post_explotacion",
+            "id_decision": id_dec,
+            "clase": clase,
+            "origen_ip": origen_ip,
+            "ts": ts,
+            "descripcion": f"Señal de post-explotación ({clase}) detectada en {activo}",
+        })
+
+    # K1: ataque lateral originado por un host interno inventariado contra otro equipo
+    origen_activo = _activo_por_ip(origen_ip, perfil)
+    if origen_activo and origen_activo != activo:
+        disparadores.append({
+            "activo": origen_activo,
+            "ip": _ip_de_activo(origen_activo, perfil) or origen_ip,
+            "motivo": "movimiento_lateral_interno",
+            "tipo_disparador": "lateral_k1",
+            "id_decision": id_dec,
+            "clase": clase,
+            "origen_ip": origen_ip,
+            "objetivo": activo,
+            "ts": ts,
+            "descripcion": f"Movimiento lateral interno (K1): {origen_activo} originó {clase} contra {activo or '?'}",
+        })
+    return disparadores
+
+
+def _evento_traza(activo, evento, estado_anterior, estado_nuevo, ts, operador=None,
+                  criterio=None, nota=None, id_decision=None, clase=None,
+                  vigilancia_hasta=None, verificaciones=None):
+    return {
+        "tipo": "compromiso_activo",
+        "timestamp": ts,
+        "activo": activo,
+        "evento": evento,
+        "estado_anterior": estado_anterior,
+        "estado_nuevo": estado_nuevo,
+        "operador": operador or "sistema",
+        **({"criterio": criterio} if criterio else {}),
+        **({"nota": nota} if nota else {}),
+        **({"id_decision": id_decision} if id_decision else {}),
+        **({"clase": clase} if clase else {}),
+        **({"vigilancia_hasta": vigilancia_hasta} if vigilancia_hasta else {}),
+        **({"verificaciones": list(verificaciones)} if verificaciones else {}),
+    }
+
+
+def registrar_desde_decision(decision, alerta=None, perfil=None, ruta=None, puente_db=None,
+                             escribir_traza=None, ahora=None):
+    """Evalúa una decisión y actualiza el estado de compromiso de los activos afectados.
+
+    Devuelve lista de `{activo, estado_anterior, estado_nuevo, evento, registro}` de los cambios
+    efectivamente registrados (incluyendo reaperturas desde `vigilancia`).
+    """
+    disparadores = detectar_disparadores(decision, alerta=alerta, perfil=perfil)
+    if not disparadores:
+        return []
+    ts_ahora = ahora or ahora_iso()
+    cambios = []
+    with _LOCK:
+        mapa = _leer_mapa(ruta=ruta, puente_db=puente_db)
+        _aplicar_vencimientos(mapa, ahora=ts_ahora)
+        modificado = False
+        for d in disparadores:
+            activo = d["activo"]
+            prev = mapa.get(activo) if isinstance(mapa.get(activo), dict) else None
+            est_prev = prev.get("estado") if prev else "normal"
+            ts = d.get("ts") or ts_ahora
+
+            # Evitar duplicar exactamente la misma id_decision ya registrada
+            disps_prev = list((prev or {}).get("disparadores") or [])
+            if d.get("id_decision") and any(x.get("id_decision") == d["id_decision"] and x.get("tipo_disparador") == d["tipo_disparador"] for x in disps_prev):
+                continue
+
+            disps_prev.append({
+                "id_decision": d.get("id_decision"),
+                "clase": d.get("clase"),
+                "tipo_disparador": d.get("tipo_disparador"),
+                "origen_ip": d.get("origen_ip"),
+                "objetivo": d.get("objetivo"),
+                "ts": ts,
+            })
+            hist = list((prev or {}).get("historial") or [])
+            reaperturas = int((prev or {}).get("reaperturas") or 0)
+
+            if est_prev == "vigilancia":
+                evento = "reapertura_automatica"
+                est_nuevo = "posiblemente_comprometido"
+                reaperturas += 1
+                desde = ts
+            elif est_prev in ESTADOS_COMPROMISO_FUERTE:
+                evento = "nueva_senal"
+                est_nuevo = est_prev
+                desde = (prev or {}).get("desde") or ts
+            else:
+                evento = "apertura_automatica"
+                est_nuevo = "posiblemente_comprometido"
+                desde = ts
+
+            hist.append({
+                "ts": ts,
+                "evento": evento,
+                "estado_anterior": est_prev,
+                "estado_nuevo": est_nuevo,
+                "operador": "sistema",
+                "id_decision": d.get("id_decision"),
+                "clase": d.get("clase"),
+                "nota": d.get("descripcion"),
+            })
+
+            reg = {
+                "activo": activo,
+                "ip": d.get("ip") or (prev or {}).get("ip"),
+                "estado": est_nuevo,
+                "desde": desde,
+                "ultimo_evento": ts,
+                "actualizado_en": ts_ahora,
+                "motivo_inicial": (prev or {}).get("motivo_inicial") if est_prev in ESTADOS_COMPROMISO_FUERTE else d["motivo"],
+                "descripcion_inicial": (prev or {}).get("descripcion_inicial") if est_prev in ESTADOS_COMPROMISO_FUERTE else d["descripcion"],
+                "vigilancia_hasta": None,
+                "ultimo_criterio": (prev or {}).get("ultimo_criterio") if est_nuevo == est_prev else None,
+                "cerrado_en": None,
+                "reaperturas": reaperturas,
+                "disparadores": disps_prev[-_TOPE_DISPARADORES:],
+                "historial": hist[-_TOPE_HISTORIAL:],
+            }
+            mapa[activo] = reg
+            modificado = True
+            ev_traza = _evento_traza(
+                activo=activo,
+                evento=evento,
+                estado_anterior=est_prev,
+                estado_nuevo=est_nuevo,
+                ts=ts_ahora,
+                operador="sistema",
+                nota=d.get("descripcion"),
+                id_decision=d.get("id_decision"),
+                clase=d.get("clase"),
+            )
+            cambios.append({
+                "activo": activo,
+                "estado_anterior": est_prev,
+                "estado_nuevo": est_nuevo,
+                "evento": evento,
+                "registro": reg,
+                "evento_traza": ev_traza,
+            })
+        if modificado:
+            _escribir_mapa(mapa, ruta=ruta, puente_db=puente_db, operador="sistema", ts=ts_ahora)
+
+    if escribir_traza is not None:
+        for c in cambios:
+            escribir_traza(c["evento_traza"])
+    return cambios
+
+
+def transicionar(activo, accion, nota="", criterio=None, horas_vigilancia=None,
+                 verificaciones=None, operador=None, perfil=None, ruta=None,
+                 puente_db=None, escribir_traza=None, ahora=None):
+    """Aplica una transición manual auditada sobre un activo.
+
+    Acciones soportadas:
+    - `remediar`: requiere `criterio` en (`falso_positivo`, `erradicado`, `reconstruido`) y `nota` obligatoria.
+      * `erradicado` -> estado `vigilancia` durante `horas_vigilancia` (24-72 h, defecto 48 h).
+      * `falso_positivo` / `reconstruido` -> estado `normal`.
+    - `investigar`: pasa a `en_investigacion` (requiere que esté en `posiblemente_comprometido` o `vigilancia`).
+    - `marcar`: marca manualmente el activo como `posiblemente_comprometido` (requiere `nota` obligatoria).
+
+    Lanza `ValueError` si los parámetros no son válidos.
+    """
+    activo = _limpiar(activo, 128)
+    if not activo:
+        raise ValueError("activo obligatorio")
+    accion = _limpiar(accion, 32).lower()
+    nota = _limpiar(nota, _TOPE_NOTA)
+    operador_limpio = _limpiar(operador, 96) or "operador"
+    ts_ahora = ahora or ahora_iso()
+
+    if accion not in ("remediar", "investigar", "marcar"):
+        raise ValueError("accion debe ser 'remediar', 'investigar' o 'marcar'")
+
+    verifs = []
+    if verificaciones:
+        if not isinstance(verificaciones, (list, tuple)):
+            raise ValueError("verificaciones debe ser una lista")
+        for v in verificaciones:
+            v_str = str(v).strip().upper()
+            if v_str not in VERIFICACIONES_VALIDAS:
+                raise ValueError(f"verificación no reconocida: {v_str}")
+            if v_str not in verifs:
+                verifs.append(v_str)
+
+    if accion == "remediar":
+        criterio = _limpiar(criterio, 32).lower()
+        if criterio not in CRITERIOS_CIERRE:
+            raise ValueError("criterio debe ser 'falso_positivo', 'erradicado' o 'reconstruido'")
+        if not nota:
+            raise ValueError("nota/motivo obligatorio para registrar la remediación")
+        horas = HORAS_VIGILANCIA_DEFECTO if horas_vigilancia is None else horas_vigilancia
+        try:
+            horas = int(horas)
+        except (TypeError, ValueError):
+            raise ValueError("horas_vigilancia debe ser un entero entre 24 y 72")
+        if criterio == "erradicado" and not (HORAS_VIGILANCIA_MIN <= horas <= HORAS_VIGILANCIA_MAX):
+            raise ValueError(f"horas_vigilancia debe estar entre {HORAS_VIGILANCIA_MIN} y {HORAS_VIGILANCIA_MAX}")
+    elif accion == "marcar":
+        if not nota:
+            raise ValueError("nota/motivo obligatorio para marcar manualmente un equipo como comprometido")
+        horas = None
+        criterio = None
+    else:
+        horas = None
+        criterio = None
+
+    with _LOCK:
+        mapa = _leer_mapa(ruta=ruta, puente_db=puente_db)
+        _aplicar_vencimientos(mapa, ahora=ts_ahora)
+        prev = mapa.get(activo) if isinstance(mapa.get(activo), dict) else None
+        est_prev = prev.get("estado") if prev else "normal"
+
+        if accion == "remediar" and est_prev not in ESTADOS_ACTIVOS:
+            raise ValueError(f"{activo} no está marcado como comprometido ni en vigilancia")
+        if accion == "investigar" and est_prev not in ("posiblemente_comprometido", "vigilancia", "en_investigacion"):
+            raise ValueError(f"{activo} no está marcado como comprometido")
+
+        hist = list((prev or {}).get("historial") or [])
+        vig_hasta = None
+        cerrado_en = None
+        if accion == "remediar":
+            if criterio == "erradicado":
+                est_nuevo = "vigilancia"
+                vig_hasta = _sumar_horas(ts_ahora, horas)
+                evento = "remediacion_erradicado"
+            elif criterio == "reconstruido":
+                est_nuevo = "normal"
+                cerrado_en = ts_ahora
+                evento = "cierre_reconstruido"
+            else:
+                est_nuevo = "normal"
+                cerrado_en = ts_ahora
+                evento = "cierre_falso_positivo"
+        elif accion == "investigar":
+            est_nuevo = "en_investigacion"
+            evento = "en_investigacion"
+        else:
+            est_nuevo = "posiblemente_comprometido"
+            evento = "marcado_manual"
+
+        hist.append({
+            "ts": ts_ahora,
+            "evento": evento,
+            "estado_anterior": est_prev,
+            "estado_nuevo": est_nuevo,
+            "operador": operador_limpio,
+            **({"criterio": criterio} if criterio else {}),
+            **({"nota": nota} if nota else {}),
+            **({"vigilancia_hasta": vig_hasta} if vig_hasta else {}),
+            **({"verificaciones": verifs} if verifs else {}),
+        })
+
+        reg = {
+            "activo": activo,
+            "ip": (prev or {}).get("ip") or _ip_de_activo(activo, perfil),
+            "estado": est_nuevo,
+            "desde": (prev or {}).get("desde") if est_prev in ESTADOS_ACTIVOS else ts_ahora,
+            "ultimo_evento": (prev or {}).get("ultimo_evento") or ts_ahora,
+            "actualizado_en": ts_ahora,
+            "motivo_inicial": (prev or {}).get("motivo_inicial") or ("marcado_manual" if accion == "marcar" else None),
+            "descripcion_inicial": (prev or {}).get("descripcion_inicial") or (nota if accion == "marcar" else None),
+            "vigilancia_hasta": vig_hasta,
+            "ultimo_criterio": criterio or (prev or {}).get("ultimo_criterio"),
+            "ultima_nota": nota or (prev or {}).get("ultima_nota"),
+            "ultimo_operador": operador_limpio,
+            "verificaciones": verifs or (prev or {}).get("verificaciones") or [],
+            "cerrado_en": cerrado_en,
+            "reaperturas": int((prev or {}).get("reaperturas") or 0),
+            "disparadores": list((prev or {}).get("disparadores") or []),
+            "historial": hist[-_TOPE_HISTORIAL:],
+        }
+        mapa[activo] = reg
+        _escribir_mapa(mapa, ruta=ruta, puente_db=puente_db, operador=operador_limpio, ts=ts_ahora)
+
+    ev_traza = _evento_traza(
+        activo=activo,
+        evento=evento,
+        estado_anterior=est_prev,
+        estado_nuevo=est_nuevo,
+        ts=ts_ahora,
+        operador=operador_limpio,
+        criterio=criterio,
+        nota=nota or None,
+        vigilancia_hasta=vig_hasta,
+        verificaciones=verifs or None,
+    )
+    if escribir_traza is not None:
+        escribir_traza(ev_traza)
+    return reg, ev_traza

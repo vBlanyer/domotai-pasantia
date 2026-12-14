@@ -78,8 +78,9 @@ export function resumenRedactado(m: Metricas, periodo: string): string {
 
 // Recomendaciones que los datos justifican (ninguna inventada): SLA incumplidos, falsos positivos
 // altos, contenciones fallidas, incidentes abiertos y el equipo más atacado.
-export function recomendaciones(m: Metricas, fallidas: number, abiertos: number): string[] {
+export function recomendaciones(m: Metricas, fallidas: number, abiertos: number, comprometidos = 0): string[] {
   const r: string[] = []
+  if (comprometidos > 0) r.push(comprometidos === 1 ? "Queda un equipo marcado como posiblemente comprometido: completar la erradicación o reconstrucción y registrar el cierre auditado." : `Quedan ${comprometidos} equipos marcados como posiblemente comprometidos: completar su erradicación o reconstrucción y registrar el cierre auditado.`)
   const sla = m.sla_incumplidos ?? 0
   if (sla > 0) r.push(sla === 1 ? "Revisar el caso que superó el SLA de respuesta humana y su causa." : `Revisar los ${sla} casos que superaron el SLA de respuesta humana y su causa.`)
   if (m.total && m.tasa_fp > 0.05) r.push(`Ajustar las reglas del SIEM: el ${pc(m.tasa_fp)} de falsos positivos genera ruido para el equipo.`)

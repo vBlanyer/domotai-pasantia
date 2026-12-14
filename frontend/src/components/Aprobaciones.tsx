@@ -10,6 +10,7 @@ import { useToast } from "@/components/ui/use-toast"
 import { AlertDialog } from "@/components/ui/alert-dialog"
 import { Cargando, SinConexion, Vacio, Prioridad, DatosCongelados } from "./bits"
 import { BloqueOrigen, type Vigilancia } from "./BloqueOrigen"
+import { CompromisoBadge } from "./CompromisoPanel"
 
 // Lo que el aviso confirma tras un veredicto aplicado (mismo vocabulario que el menú del daemon).
 const HECHO: Record<string, string> = {
@@ -114,6 +115,7 @@ function Fila({ p, edadMs, activa, estado, seleccionada, vigilada, onSeleccion, 
           <span className="flex items-center gap-1.5 overflow-hidden whitespace-nowrap">
             <span className="truncate">{resumen}</span>
             {nivel && <span className={cn("shrink-0 rounded px-1.5 text-[11px] font-medium", TONO_PILDORA[nivel.n - 1])}>P{nivel.n}</span>}
+            {p.compromiso && <CompromisoBadge estado={p.compromiso.estado_activo ?? p.compromiso.estado_origen} compacto />}
             {cascada && <span className="shrink-0 rounded bg-critico/15 px-1.5 text-[11px] font-medium text-critico">cascada</span>}
             {p.tipo === "escalada" && <span className="shrink-0 rounded bg-violeta/15 px-1.5 text-[11px] font-medium text-violeta">escalada</span>}
           </span>
@@ -220,6 +222,23 @@ function Inspector({ p, edadMs, estado, trazas, nota, onNota, onPulsar, onUbicac
         </div>
         {p.activo && v.incidente && <div className="truncate text-xs text-muted-foreground">{v.incidente}</div>}
       </div>
+
+      {p.compromiso && (
+        <div role="note" aria-label="Contexto de compromiso activo" className="border-b border-critico/35 bg-critico/10 px-4 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2 font-semibold text-critico">
+            <TriangleAlert className="size-3.5 shrink-0" aria-hidden="true" />
+            <span>Contexto de post-explotación activo</span>
+            <CompromisoBadge estado={p.compromiso.estado_activo ?? p.compromiso.estado_origen} compacto />
+          </div>
+          <p className="mt-1 text-foreground">{p.compromiso.texto}</p>
+          <div className="mt-1 flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
+            {p.compromiso.confianza_suspendida && <span className="rounded bg-card px-1.5 py-0.5 font-medium text-critico">origen_legitimo suspendido</span>}
+            {p.compromiso.prioridad_elevada && <span className="rounded bg-card px-1.5 py-0.5 font-medium text-critico">prioridad +1</span>}
+            <span className="rounded bg-card px-1.5 py-0.5">sin supresión silenciosa</span>
+            {p.compromiso.sugerir_aislar && <span className="rounded bg-card px-1.5 py-0.5 font-medium text-foreground">valorar AISLAR_NODO además de {p.accion_final ?? "la contención"}</span>}
+          </div>
+        </div>
+      )}
 
       {!clasificando && (
         <Seccion titulo="Si apruebas">

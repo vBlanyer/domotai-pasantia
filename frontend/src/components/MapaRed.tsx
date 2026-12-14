@@ -213,10 +213,18 @@ export function MapaRed({ red, seleccionado, onSeleccionar, dependencias, ataque
         const insignia = a.objetivo > 0 ? { n: a.objetivo, cls: "fill-critico" } : a.pendientes > 0 ? { n: a.pendientes, cls: "fill-aviso" } : null
         const relevante = relacionados.has(n.nombre) || (!esHoja(n.nombre) && !externo)
         const sub = [n.ip, n.criticidad, a.estado === "caido" ? "✕ caído" : null].filter(Boolean).join(" · ")
+        const compEstado = n.compromiso?.estado
+        const compActivo = compEstado === "posiblemente_comprometido" || compEstado === "en_investigacion"
+        const compVig = compEstado === "vigilancia"
         return (
-          <g key={n.nombre} role="button" tabIndex={0} aria-pressed={sel} aria-label={`${n.nombre}, ${v.texto}`}
+          <g key={n.nombre} role="button" tabIndex={0} aria-pressed={sel} aria-label={`${n.nombre}, ${v.texto}${compActivo ? ", posiblemente comprometido" : compVig ? ", en vigilancia" : ""}`}
             onClick={() => onSeleccionar(n.nombre)} onKeyDown={teclado(() => onSeleccionar(n.nombre))}
             className={cn("cursor-pointer outline-none transition-opacity focus-visible:[&>rect]:stroke-ring", dim(relevante))}>
+            {(compActivo || compVig) && !externo && (
+              <rect x={p.x - w / 2 - 4} y={p.y - h / 2 - 4} width={w + 8} height={h + 8} rx={8}
+                className={cn("fill-none", compActivo ? "stroke-critico" : "stroke-aviso")}
+                strokeWidth={2} strokeDasharray={compVig ? "4 3" : undefined} data-compromiso={compEstado} />
+            )}
             <rect x={p.x - w / 2} y={p.y - h / 2} width={w} height={h} rx={externo ? h / 2 : 5} className="fill-card" />
             <rect x={p.x - w / 2} y={p.y - h / 2} width={w} height={h} rx={externo ? h / 2 : 5} className={`${v.relleno} ${v.borde}`} strokeWidth={sel ? 3 : 1.4} />
             {externo || !sub ? (
