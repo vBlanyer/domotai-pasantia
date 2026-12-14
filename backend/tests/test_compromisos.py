@@ -313,6 +313,41 @@ class TestQuienSeMarcaYQuienSeDesmarca(unittest.TestCase):
             compromisos.anular_por_reclasificacion("D-1", ruta=ruta, ahora="2026-12-14T11:00:00Z")
             self.assertEqual(compromisos.cargar(ruta=ruta)["web-banking"]["estado"], "posiblemente_comprometido")
 
+    def test_marcado_manual_se_respeta_con_zona_positiva(self):
+        # apertura con la hora de Wazuh en +0100 (09:30Z); marcado manual a las 09:45Z: comparar como texto
+        # daba «manual anterior a la apertura» y el FP deshacía el juicio del analista
+        with tempfile.TemporaryDirectory() as td:
+            ruta = os.path.join(td, "c.json")
+            compromisos.registrar_desde_decision(
+                {"id_decision": "D-1", "clase": "vp_exfiltracion", "activo": "web-banking",
+                 "timestamp": "2026-12-14T10:30:00+0100"}, perfil=PERFIL, ruta=ruta, ahora="2026-12-14T09:30:05Z")
+            compromisos.transicionar("web-banking", "marcar", nota="lo vi yo", operador="laura", perfil=PERFIL,
+                                     ruta=ruta, ahora="2026-12-14T09:45:00Z")
+            compromisos.anular_por_reclasificacion("D-1", ruta=ruta, ahora="2026-12-14T10:00:00Z")
+            self.assertEqual(compromisos.cargar(ruta=ruta)["web-banking"]["estado"], "posiblemente_comprometido")
+
+    def test_fp_en_un_segundo_ciclo_desmarca(self):
+        # D-1 marca, se cierra como FP; D-2 lo vuelve a marcar: reclasificar D-2 lo desmarca (RF-C06)
+        with tempfile.TemporaryDirectory() as td:
+            ruta = os.path.join(td, "c.json")
+            self._marcar_por(ruta, "D-1")
+            compromisos.transicionar("web-banking", "remediar", criterio="falso_positivo", nota="cambio autorizado",
+                                     perfil=PERFIL, ruta=ruta, ahora="2026-12-14T10:30:00Z")
+            compromisos.registrar_desde_decision(
+                {"id_decision": "D-2", "clase": "vp_exfiltracion", "activo": "web-banking",
+                 "timestamp": "2026-12-14T11:00:00Z"}, perfil=PERFIL, ruta=ruta, ahora="2026-12-14T11:00:05Z")
+            cambios = compromisos.anular_por_reclasificacion("D-2", ruta=ruta, ahora="2026-12-14T11:30:00Z")
+            self.assertEqual(compromisos.cargar(ruta=ruta)["web-banking"]["estado"], "normal")
+            self.assertEqual([c["evento"] for c in cambios], ["anulado_por_reclasificacion"])
+
+    def test_anular_no_toca_equipos_ya_cerrados(self):
+        with tempfile.TemporaryDirectory() as td:
+            ruta = os.path.join(td, "c.json")
+            self._marcar_por(ruta, "D-1")
+            compromisos.transicionar("web-banking", "remediar", criterio="falso_positivo", nota="x",
+                                     perfil=PERFIL, ruta=ruta, ahora="2026-12-14T10:30:00Z")
+            self.assertEqual(compromisos.anular_por_reclasificacion("D-1", ruta=ruta), [])
+
     def test_anular_una_decision_que_no_marco_nada_no_cambia_nada(self):
         with tempfile.TemporaryDirectory() as td:
             ruta = os.path.join(td, "c.json")

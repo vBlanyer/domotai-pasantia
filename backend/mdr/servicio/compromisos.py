@@ -467,15 +467,23 @@ def anular_por_reclasificacion(id_decision, operador=None, ruta=None, puente_db=
         for activo, prev in list(mapa.items()):
             if not isinstance(prev, dict):
                 continue
+            est_prev = prev.get("estado") or "normal"
+            if est_prev not in ESTADOS_ACTIVOS:
+                continue                       # ya cerrado: nada que retirar
             disps = list(prev.get("disparadores") or [])
             restantes = [d for d in disps if d.get("id_decision") != id_decision]
             if len(restantes) == len(disps):
                 continue
-            est_prev = prev.get("estado") or "normal"
             hist = list(prev.get("historial") or [])
-            desde = str(prev.get("desde") or "")
-            manual = any(h.get("evento") == "marcado_manual" and str(h.get("ts") or "") >= desde for h in hist)
-            if not restantes and not manual and est_prev == "posiblemente_comprometido":
+            # solo cuenta lo del ciclo actual (desde la última apertura); las horas se comparan como
+            # instantes, no como texto (Wazuh escribe en su zona, el MDR en UTC)
+            desde = _parsear_ts(prev.get("desde"))
+            def _del_ciclo(ts):
+                t = _parsear_ts(ts)
+                return desde is None or t is None or t >= desde
+            senales_ciclo = [d for d in restantes if _del_ciclo(d.get("ts"))]
+            manual = any(h.get("evento") == "marcado_manual" and _del_ciclo(h.get("ts")) for h in hist)
+            if not senales_ciclo and not manual and est_prev == "posiblemente_comprometido":
                 evento, est_nuevo, cerrado_en = "anulado_por_reclasificacion", "normal", ts_ahora
             else:
                 evento, est_nuevo, cerrado_en = "senal_retirada", est_prev, prev.get("cerrado_en")
