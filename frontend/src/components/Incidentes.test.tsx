@@ -2,12 +2,12 @@ import { describe, it, expect, vi, beforeEach } from "vitest"
 import { render, screen, fireEvent, within, waitFor } from "@testing-library/react"
 import { Toaster } from "@/components/ui/toast"
 
-const h = vi.hoisted(() => ({ trazas: [] as unknown[], contenciones: [] as unknown[], caso: { estado: "nuevo", asignado: null, notas: [] } as unknown, actualizar: vi.fn(async () => true) }))
+const h = vi.hoisted(() => ({ trazas: [] as unknown[], contenciones: [] as unknown[], compromisos: [] as unknown[], caso: { estado: "nuevo", asignado: null, notas: [] } as unknown, actualizar: vi.fn(async () => true) }))
 vi.mock("@/api", async (orig) => {
   const real = await orig<typeof import("@/api")>()
   return {
     ...real,
-    useSondeo: (fn: unknown) => (fn === real.getContenciones ? h.contenciones : h.trazas),
+    useSondeo: (fn: unknown) => (fn === real.getContenciones ? h.contenciones : fn === real.getCompromisosAbiertos ? h.compromisos : h.trazas),
     getCaso: () => Promise.resolve(h.caso),
     actualizarCaso: h.actualizar,
   }
@@ -30,7 +30,7 @@ const fila = (clave: string) => document.querySelector(`[data-incidente="${clave
 const caso = () => within(screen.getByRole("region", { name: "Incidente" }))
 
 describe("Incidentes", () => {
-  beforeEach(() => { h.trazas = REGS; h.contenciones = []; h.actualizar.mockClear(); h.caso = { estado: "nuevo", asignado: null, notas: [] } })
+  beforeEach(() => { h.trazas = REGS; h.contenciones = []; h.compromisos = []; h.actualizar.mockClear(); h.caso = { estado: "nuevo", asignado: null, notas: [] } })
 
   it("agrupa las IPs rotadas de un /24 en un incidente con su caso plegado, quién lo lleva y si sigue activo", () => {
     vista()
@@ -48,6 +48,38 @@ describe("Incidentes", () => {
     expect(caso().getAllByText("BLOQUEAR_IP")).toHaveLength(2)             // las decisiones del /24…
     expect(caso().queryByText("MATAR_CONEXION")).not.toBeInTheDocument()   // …y no la de 1.1.1.1
     expect(caso().getByText("Caso")).toBeInTheDocument()                    // panel del caso a nivel incidente
+  })
+
+  it("D9: el caso enseña los equipos que este bloque dejó comprometidos, con la señal que lo marcó", () => {
+    h.compromisos = [
+      { activo: "web-banking", ip: "10.10.0.10", estado: "posiblemente_comprometido", desde: hace(20),
+        disparadores: [{ id_decision: "d1", clase: "vp_acceso_consumado", origen_ip: "203.0.113.9", ts: hace(20) }] },
+      { activo: "middleware", estado: "posiblemente_comprometido", disparadores: [{ id_decision: "dx", clase: "vp_integridad", origen_ip: null }] },
+    ]
+    vista()
+    const bloque = within(caso().getByRole("list", { name: "Equipos comprometidos" }))
+    expect(bloque.getAllByRole("listitem")).toHaveLength(1)
+    expect(bloque.getByText("web-banking")).toBeInTheDocument()
+    expect(bloque.getByText(/comprometido por este ataque/)).toBeInTheDocument()
+    expect(bloque.getByText(/d1/)).toBeInTheDocument()
+    expect(bloque.queryByText("middleware")).not.toBeInTheDocument()
+  })
+
+  it("D9: sin equipos comprometidos que tengan que ver con el bloque no hay bloque", () => {
+    h.compromisos = [{ activo: "middleware", estado: "posiblemente_comprometido", disparadores: [{ id_decision: "dx", origen_ip: null }] }]
+    vista()
+    expect(caso().queryByText("Equipos comprometidos")).not.toBeInTheDocument()
+  })
+
+  it("D9: en un bloque interno cuyo equipo está comprometido, dice que el origen es ese equipo (lateral)", () => {
+    h.trazas = [{ indice: 9, id_decision: "dl", origen_ip: "10.210.0.10", prioridad: 4, timestamp: hace(5), relaciones: { "web-banking": ["objetivo"] },
+      clase: "vp_intento_acceso", accion_final: "AISLAR_NODO" }]
+    h.compromisos = [{ activo: "atm", ip: "10.210.0.10", estado: "posiblemente_comprometido", desde: hace(30),
+      disparadores: [{ id_decision: "d0", clase: "vp_acceso_consumado", origen_ip: "198.51.100.10" }] }]
+    vista()
+    const bloque = within(caso().getByRole("list", { name: "Equipos comprometidos" }))
+    expect(bloque.getByText("atm")).toBeInTheDocument()
+    expect(bloque.getByText(/el origen de este bloque es un equipo interno comprometido/)).toBeInTheDocument()
   })
 
   it("por defecto solo los abiertos; «Resueltos» y «Todos» cambian la lista", () => {

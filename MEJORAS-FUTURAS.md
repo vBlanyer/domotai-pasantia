@@ -11,8 +11,8 @@ Registro cronológico de ideas, dudas de arquitectura y mejoras surgidas durante
   - El aviso **no retiene** la contención (D1): avisa y sube prioridad; la acción la decide el perfil.
   - Reclasificar como falso positivo la decisión que lo marcó lo desmarca (D2); el lateral solo cuenta desde un `activo_interno` (D3).
   - `erradicado` exige al menos una verificación declarada (D5); `TRIAJE_CORRELACION_LATERAL=0` lo apaga (D6).
-  - Sin etiquetas en la lista de Aprobaciones ni en «Equipos más atacados» (D7); sin bloque en Incidentes (D9).
-  - **Pendiente:** la respuesta lateral del diseño del 25/11 (AISLAR_NODO del origen, D8) y ejecutar de verdad las verificaciones (hoy se declaran). El estado se guarda en `estado_sistema` de la base de datos cuando está activa; el Informe PDF y el Asistente IA ya lo incluyen.
+  - Sin etiquetas en la lista de Aprobaciones ni en «Equipos más atacados» (D7); el bloque en Incidentes (D9) se añadió el 15/12: «Equipos comprometidos» en el detalle de la campaña.
+  - **Pendiente:** ejecutar de verdad las verificaciones (hoy se declaran). El estado se guarda en `estado_sistema` de la base de datos cuando está activa; el Informe PDF y el Asistente IA ya lo incluyen.
 - **Origen de la duda:** Al analizar un caso de exfiltración / C2 (`web-banking → 203.0.113.66`), bloquear la IP maliciosa externa (`BLOQUEAR_DESTINO`) detiene la fuga inmediata sin tumbar el servicio, pero **no remedia el equipo** (el atacante podría cambiar la IP C2 o mantener persistencia).
 - **Qué falta hoy:** El MDR rastrea IPs vigiladas (*Watchlist*) y reglas aplicadas (*Contenciones activas*), pero **no** mantiene un estado persistente por activo de *«Posiblemente comprometido»*.
 - **Propuesta inicial:**

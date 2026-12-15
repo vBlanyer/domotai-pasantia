@@ -8,6 +8,12 @@ capítulo de resultados, y `evaluacion/resultados/`).
 ## [Sin publicar]
 
 ### Añadido
+- **Incidentes: bloque «Equipos comprometidos» en el detalle de una campaña (D9).** Solo aparece cuando
+  la campaña tiene que ver con un equipo posiblemente comprometido: un equipo atacado que una señal del
+  propio bloque dejó comprometido («comprometido por este ataque», con la clase y la decisión), o un bloque
+  que es el de un equipo interno comprometido («el origen de este bloque es un equipo interno
+  comprometido», el caso lateral). Sale de `/api/compromisos`, sin cambios en el backend ni etiquetas en la
+  lista (D7); los cerrados no cuentan.
 - **Respuesta lateral (D8): si un equipo interno ataca a otro, desde el primer ataque, el MDR propone
   aislar al atacante** en su cortafuegos de borde (AISLAR_NODO sobre el origen) en lugar de bloquear su IP en la
   víctima. Diseño en `docs/05-fase5-implementacion-del-prototipo/diseno-respuesta-lateral.md`.

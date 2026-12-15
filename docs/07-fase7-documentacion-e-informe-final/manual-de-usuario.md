@@ -611,6 +611,16 @@ cuántas decisiones y bloqueos, y la cronología.
 
 El historial de un caso no se puede borrar.
 
+Si la campaña tiene que ver con un equipo posiblemente comprometido, el detalle lo dice en
+«Equipos comprometidos». Ese bloque solo aparece cuando hay algo que contar:
+
+- **«comprometido por este ataque»**: un equipo atacado por este bloque quedó marcado por una
+  señal del propio bloque. Se ve la clase y la decisión que lo marcó.
+- **«el origen de este bloque es un equipo interno comprometido»**: el bloque es el de un equipo
+  de tu red que ya figura como comprometido; el ataque sale de dentro (movimiento lateral).
+
+Los equipos cerrados («normal») no salen. Para revisarlo o cerrarlo, ve a su ficha en «Red».
+
 ## 13. Cómo leer el mapa de la red
 
 «Red» dibuja la red del cliente con la actividad de cada equipo. Se lee de arriba abajo: el carril

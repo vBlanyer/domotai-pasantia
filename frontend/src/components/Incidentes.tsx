@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react"
-import { useSondeo, getTrazas, getContenciones, operadorActual, type Decision } from "@/api"
+import { useSondeo, getTrazas, getContenciones, getCompromisosAbiertos, operadorActual, type Decision, type CompromisoActivo } from "@/api"
 import { Cargando, SinConexion, Vacio, Prioridad } from "@/components/bits"
-import { eventosDeEntidad, claveIncidenteDe, paginar, TAM_PAGINA } from "@/datos"
+import { eventosDeEntidad, claveIncidenteDe, comprometidosDeIncidente, etiquetaClase, paginar, TAM_PAGINA } from "@/datos"
+import { CompromisoBadge } from "@/components/CompromisoPanel"
 import { Paginador } from "@/components/Paginador"
 import { LineaTiempo } from "@/components/LineaTiempo"
 import { PanelCaso, ESTADO_CASO } from "@/components/PanelCaso"
@@ -48,8 +49,14 @@ function Cifra({ k, v, sub, cls }: { k: string; v: number; sub?: string; cls?: s
   )
 }
 
-function Caso({ e, regs, ahora, bloqueos, onVerDecisiones, onVerRed, onVerAtacante, onVerContenciones }: {
-  e: IncidenteVista; regs: Decision[]; ahora: number; bloqueos: number
+// D9: «desde hace X» de un instante de la traza; sin fecha válida no se dice nada.
+const desdeTexto = (ts: string | null | undefined, ahora: number) => {
+  const t = ts ? Date.parse(ts) : NaN
+  return isNaN(t) ? "" : ` · desde ${edadTexto(ahora - t)}`
+}
+
+function Caso({ e, regs, ahora, bloqueos, compromisos, onVerDecisiones, onVerRed, onVerAtacante, onVerContenciones }: {
+  e: IncidenteVista; regs: Decision[]; ahora: number; bloqueos: number; compromisos: CompromisoActivo[]
   onVerDecisiones?: (prefijo: string) => void; onVerRed?: () => void; onVerAtacante?: (ip: string) => void; onVerContenciones?: () => void
 }) {
   const [todo, setTodo] = useState(false)
@@ -59,6 +66,7 @@ function Caso({ e, regs, ahora, bloqueos, onVerDecisiones, onVerRed, onVerAtacan
   const ipEjemplo = regs.find((d) => claveIncidenteDe(d.origen_ip) === e.clave && d.origen_ip)?.origen_ip
   const max = Math.max(1, ...e.objetivos.map((o) => o.n))
   const estado = ESTADO_CASO[e.caso.estado] ?? ESTADO_CASO.nuevo
+  const comp = comprometidosDeIncidente(e.clave, compromisos)
   return (
     <section aria-label="Incidente" className="inspector overflow-hidden rounded-lg border border-border bg-card text-sm">
       <div className="border-b border-border px-4 py-3">
@@ -101,6 +109,31 @@ function Caso({ e, regs, ahora, bloqueos, onVerDecisiones, onVerRed, onVerAtacan
         </Seccion>
       )}
 
+      {(comp.origen.length > 0 || comp.atacados.length > 0) && (
+        <Seccion titulo="Equipos comprometidos" extra={<span>siguen así hasta que alguien los cierre</span>}>
+          <ul aria-label="Equipos comprometidos" className="space-y-1.5 text-[12.5px]">
+            {comp.origen.map((c) => (
+              <li key={`o-${c.activo}`} className="flex flex-wrap items-center gap-1.5">
+                <CompromisoBadge estado={c.estado} compacto />
+                <span className="font-medium">{c.activo}</span>
+                <span className="text-muted-foreground">
+                  — el origen de este bloque es un equipo interno comprometido{desdeTexto(c.desde, ahora)}: el ataque sale de dentro de la red
+                </span>
+              </li>
+            ))}
+            {comp.atacados.map(({ compromiso: c, senal }) => (
+              <li key={`a-${c.activo}`} className="flex flex-wrap items-center gap-1.5">
+                <CompromisoBadge estado={c.estado} compacto />
+                <span className="font-medium">{c.activo}</span>
+                <span className="text-muted-foreground">
+                  — comprometido por este ataque ({[senal.clase ? etiquetaClase(senal.clase) : null, senal.id_decision].filter(Boolean).join(", ")}){desdeTexto(c.desde, ahora)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Seccion>
+      )}
+
       <Seccion titulo="Cronología" extra={eventos.length > MAX_CRONO
         ? <button onClick={() => setTodo((v) => !v)} className="font-medium text-info hover:underline">{todo ? "ver solo las últimas" : `ver toda (${eventos.length})`}</button>
         : null}>
@@ -128,6 +161,7 @@ export function Incidentes({ claveInicial = null, onVerDecisiones, onVerRed, onV
 } = {}) {
   const t = useSondeo(getTrazas)
   const c = useSondeo(getContenciones, 10000)
+  const comp = useSondeo(getCompromisosAbiertos, 10000)   // D9: equipos comprometidos del bloque abierto
   // Llegando desde otra vista se abre ese incidente: cada salto vuelve a montar la vista, así que basta
   // con el valor inicial.
   const [actual, setActual] = useState<string | null>(claveInicial)
@@ -234,7 +268,7 @@ export function Incidentes({ claveInicial = null, onVerDecisiones, onVerRed, onV
           <Paginador pagina={pag.pagina} paginas={pag.paginas} total={pag.total} tam={tam} onPagina={setPagina} onTam={elegirTam} />
         </div>
         {elegido
-          ? <Caso key={elegido.clave} e={elegido} regs={regs} ahora={ahora} bloqueos={bloqueosDe(elegido)}
+          ? <Caso key={elegido.clave} e={elegido} regs={regs} ahora={ahora} bloqueos={bloqueosDe(elegido)} compromisos={Array.isArray(comp) ? comp : []}
               onVerDecisiones={onVerDecisiones} onVerRed={onVerRed} onVerAtacante={onVerAtacante} onVerContenciones={onVerContenciones} />
           : <div className="rounded-lg border border-dashed border-border bg-card px-4 py-5 text-sm text-muted-foreground">Ningún incidente con este filtro.</div>}
       </div>

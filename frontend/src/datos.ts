@@ -1,4 +1,4 @@
-import type { CausaFallo, Decision, Detalle } from "@/api"
+import type { CausaFallo, CompromisoActivo, Decision, Detalle } from "@/api"
 
 // Etiquetas legibles de las clases del motor — ÚNICA fuente (A1: vivían triplicadas en Dashboard,
 // Métricas y Aprobaciones, y dos copias no conocían exfiltración/malware). El orden es canónico y
@@ -371,6 +371,27 @@ export function eventosDeEntidad(todos: Decision[], pertenece: (d: Decision) => 
 export function claveIncidenteDe(ip?: string | null): string {
   const m = /^(\d+)\.(\d+)\.(\d+)\.\d+$/.exec(ip ?? "")
   return "inc:" + (m ? `${m[1]}.${m[2]}.${m[3]}` : (ip ?? ""))
+}
+
+type SenalCompromiso = NonNullable<CompromisoActivo["disparadores"]>[number]
+
+// D9: qué equipos comprometidos tienen que ver con un incidente (un bloque /24 de origen), sacado solo de
+// /api/compromisos. `origen`: el bloque es el de un equipo interno comprometido (ataque lateral: el que
+// ataca es él). `atacados`: equipos a los que una señal DE ESTE bloque dejó comprometidos, con la señal más
+// reciente del bloque. Los cerrados (`normal`) no cuentan; un equipo que es origen no se repite como atacado.
+export function comprometidosDeIncidente(clave: string, compromisos: CompromisoActivo[] | null | undefined):
+  { origen: CompromisoActivo[]; atacados: { compromiso: CompromisoActivo; senal: SenalCompromiso }[] } {
+  const abiertos = (Array.isArray(compromisos) ? compromisos : []).filter((c) => c && c.estado && c.estado !== "normal")
+  const origen = abiertos.filter((c) => !!c.ip && claveIncidenteDe(c.ip) === clave)
+  const atacados: { compromiso: CompromisoActivo; senal: SenalCompromiso }[] = []
+  for (const c of abiertos) {
+    if (origen.includes(c)) continue
+    const del = (c.disparadores ?? []).filter((d) => !!d.origen_ip && claveIncidenteDe(d.origen_ip) === clave)
+    if (!del.length) continue
+    const senal = del.reduce((a, b) => ((b.ts ?? "") >= (a.ts ?? "") ? b : a))
+    atacados.push({ compromiso: c, senal })
+  }
+  return { origen, atacados }
 }
 
 // Correlación de atacantes por dispositivo: los orígenes que ATACARON `equipo` (relación objetivo),
