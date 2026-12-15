@@ -37,6 +37,16 @@ def detectar(alerta, clase, perfil):
     return {"origen": origen, "origen_ip": origen_ip, "atacado": atacado}
 
 
+def extras_del_filtro(filtro):
+    """Lo que el filtro original añade a la decisión además de la acción (TTL, parámetros y regla del
+    equipo), con las mismas condiciones que `traza.construir`. La sustitución lo saca de la decisión, y
+    la alternativa («solo bloquear su IP») tiene que ejecutarse exactamente como la acción original."""
+    f = filtro or {}
+    return {**({"params_override": f["params_override"]} if f.get("params_override") else {}),
+            **({"ttl_min": f["ttl_min"]} if f.get("ttl_min") is not None else {}),
+            **({"regla_equipo": f["regla_equipo"]} if f.get("regla_equipo") else {})}
+
+
 def aplicar(alerta, clase, confianza, accion, params, filtro, perfil, catalogo, hallazgos):
     """(accion, params, filtro, lateral). Sin sustitución devuelve lo recibido; `lateral` es None salvo
     que la regla sustituiría y el filtro de AISLAR_NODO del origen lo veta (entonces `aislable: false`)."""
@@ -48,7 +58,8 @@ def aplicar(alerta, clase, confianza, accion, params, filtro, perfil, catalogo, 
     f_aislar = perfilm.filtrar(perfil, "AISLAR_NODO", {}, catalogo, origen, None, confianza, hallazgos=hallazgos)
     ejecutor = perfilm.ejecutor_aislamiento(perfil, origen)[0]
     base = {**lat, "accion_original": final,
-            "params_original": dict(params or {}), "nodo_original": lat["atacado"], "ejecutor": ejecutor}
+            "params_original": dict(params or {}), "nodo_original": lat["atacado"], "ejecutor": ejecutor,
+            "extras_original": extras_del_filtro(filtro)}
     if f_aislar.get("accion_final") != "AISLAR_NODO":
         motivo = ((f_aislar.get("impacto") or {}).get("motivo")
                   or "el filtro del perfil no permite aislar al equipo de origen")

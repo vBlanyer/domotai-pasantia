@@ -107,6 +107,17 @@ class TestAplicar(unittest.TestCase):
         self.assertNotEqual(d["accion_final"], "AISLAR_NODO")
         self.assertNotIn("lateral", d)
 
+    def test_guarda_los_extras_del_filtro_original(self):
+        # La alternativa («solo bloquear su IP») tiene que ejecutarse como la original: con su TTL,
+        # sus parámetros y su regla de equipo, que la sustitución por AISLAR_NODO saca de la decisión.
+        filtro = {"resultado": "veta", "accion_final": "BLOQUEAR_IP", "requiere_humano": True, "ttl_min": 30,
+                  "regla_equipo": "r1", "params_override": {"puerto": 22}}
+        _a, _p, _f, lat = lateral.aplicar(alerta(), "vp_intento_acceso", 0.9, "BLOQUEAR_IP",
+                                          {"ip": "10.200.0.10"}, filtro, PERFIL, CATALOGO, None)
+        self.assertEqual(lat["extras_original"], {"ttl_min": 30, "regla_equipo": "r1", "params_override": {"puerto": 22}})
+        d = procesar(alerta())
+        self.assertEqual(d["lateral"]["extras_original"], {})
+
     def test_determinista(self):
         a, b = procesar(alerta()), procesar(alerta())
         self.assertEqual(a["lateral"], b["lateral"])

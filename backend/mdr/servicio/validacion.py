@@ -3,7 +3,8 @@
 Veredictos: "aprobar" ejecuta la acción propuesta; "rechazar" retiene sin ejecutar; "reclasificar"
 retiene sin ejecutar y captura la **clase corregida** por el analista, que el lazo registra como
 feedback (RF-12) — si el triaje se equivocó de clase, no se ejecuta su acción. `pedir` devuelve un
-dict `{"veredicto", "clase_nueva"}` (`clase_nueva` solo con "reclasificar").
+dict `{"veredicto", "clase_nueva"}` (`clase_nueva` solo con "reclasificar"; con la alternativa de la
+respuesta lateral, la opción 4, además `"alternativa": True`).
 
 La clase corregida se elige de un **menú cerrado** (las clases de `analisis.CLASES` menos la actual
 del incidente), no por texto libre: así no entran typos ni clases inexistentes al feedback (misma
@@ -104,9 +105,32 @@ _ETIQUETAS_VEREDICTO = ("aprobar       — ejecuta la acción propuesta",
                         "rechazar      — retiene sin ejecutar",
                         "reclasificar  — corrige la clase")
 
+# Respuesta lateral (D8): la cuarta opción ejecuta la acción original en la víctima en vez de aislar al origen.
+_ETIQUETA_ALTERNATIVA = {"BLOQUEAR_IP": "solo bloquear su IP — en {atacado}",
+                         "MATAR_CONEXION": "solo cortar su conexión — en {atacado}"}
+
+
+def etiqueta_alternativa(decision):
+    """El texto de la opción 4 si la decisión propone aislar al origen interno (`lateral` aislable con
+    su acción original); None en cualquier otro caso: sin aislamiento propuesto no hay alternativa."""
+    lat = (decision or {}).get("lateral") or {}
+    plantilla = _ETIQUETA_ALTERNATIVA.get(lat.get("accion_original"))
+    if not (lat.get("aislable") is True and plantilla and lat.get("atacado")):
+        return None
+    return plantilla.format(atacado=texto_terminal(lat["atacado"]))
+
+
+def etiquetas_veredicto(decision):
+    """Las opciones del menú de veredicto: las tres de siempre, más la alternativa lateral si la hay."""
+    alt = etiqueta_alternativa(decision)
+    return _ETIQUETAS_VEREDICTO + ((alt,) if alt else ())
+
+
 def pedir(decision, alerta, leer=input, escribir=print):
     escribir(mostrar(decision, alerta))
-    i = _menu(escribir, leer, "¿Qué hacer con este incidente?", _ETIQUETAS_VEREDICTO)
+    i = _menu(escribir, leer, "¿Qué hacer con este incidente?", etiquetas_veredicto(decision))
+    if i == len(_VEREDICTOS):                     # la opción 4 (solo existe con la alternativa lateral)
+        return {"veredicto": "aprobar", "clase_nueva": None, "alternativa": True}
     veredicto = _VEREDICTOS[i] if i is not None else "rechazar"   # en blanco -> rechazar seguro
     if veredicto == "aprobar":
         return {"veredicto": "aprobar", "clase_nueva": None}

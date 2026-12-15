@@ -94,23 +94,53 @@ def _fuera_del_perfil(orden, perfil):
             + (f" (¿quizá «{parecido[0]}»?)" if parecido else ""))
 
 
+_EXTRAS_FILTRO = ("params_override", "ttl_min", "regla_equipo")
+
+
+def decision_alternativa(decision, catalogo=None):
+    """La decisión que ejecuta la alternativa de la respuesta lateral (D8, opción 4): la acción original
+    en la víctima, con los extras de su filtro (TTL, parámetros, regla del equipo) y sin `lateral`, para
+    que la orden no aísle al origen. Los extras del aislamiento no pasan: eran de otra acción. None si la
+    decisión no propone aislar a un origen interno (sin alternativa que ejecutar)."""
+    lat = (decision or {}).get("lateral") or {}
+    original = lat.get("accion_original")
+    if lat.get("aislable") is not True or not original:
+        return None
+    base = {k: v for k, v in decision.items() if k != "lateral" and k not in _EXTRAS_FILTRO}
+    impacto = ((catalogo or {}).get(original) or {}).get("impacto") or decision.get("impacto")
+    return {**base, "accion_final": original, "impacto": impacto, **(lat.get("extras_original") or {})}
+
+
 def aplicar_veredicto(decision, alerta, perfil, catalogo, ejecutor, id_decision, timestamp,
-                      veredicto=None, clase_reclasificada=None, leer=input, diferir_escalada=None, pausa=None):
+                      veredicto=None, clase_reclasificada=None, leer=input, diferir_escalada=None, pausa=None,
+                      alternativa=False):
     """2ª fase: dado el veredicto (None=automático, 'aprobar', 'rechazar', 'reclasificar'), ejecuta la
     contención + verifica + escala, o retiene. Es lo que corre DESPUÉS de que el humano responde (o
     inline en el camino automático). Devuelve el registro finalizado para la traza.
 
     Con `diferir_escalada(parcial, alerta, desde, lineas)` (modo web), si la escalada necesita
-    preguntar no se bloquea: se entrega el contexto para reanudarla y se devuelve `en_cola`."""
+    preguntar no se bloquea: se entrega el contexto para reanudarla y se devuelve `en_cola`.
+
+    Respuesta lateral (D8): aprobar una decisión con `lateral` aísla al origen; con `alternativa=True`
+    ejecuta la acción original en la víctima (`decision_alternativa`), con su verificación y su escalada
+    de siempre. Las dos dejan `accion_elegida` en el registro, que conserva el bloque `lateral`."""
     if veredicto in ("rechazar", "reclasificar"):
         # "reclasificar" retiene la alerta sin ejecutar la acción propuesta y registra la clase
         # corregida por el analista como feedback (RF-08/RF-12): si el triaje se equivocó de clase,
         # no se ejecuta su acción.
         return {**decision, "veredicto_humano": veredicto, "clase_reclasificada": clase_reclasificada,
                 "orden": None, "ejecucion": None, "verificacion": None}
+    # Solo las decisiones laterales llevan `accion_elegida`: las demás quedan en la traza como siempre.
+    marca = {}
+    if veredicto == "aprobar" and decision.get("lateral"):
+        alt = decision_alternativa(decision, catalogo) if alternativa else None
+        if alt is not None:
+            marca = {"lateral": decision["lateral"]}     # la traza sigue contando qué se propuso
+            decision = alt
+        marca["accion_elegida"] = decision.get("accion_final")
     o = ordenm.construir(decision, alerta, perfil)
     if o is None:
-        return {**decision, "veredicto_humano": veredicto, "clase_reclasificada": clase_reclasificada,
+        return {**decision, **marca, "veredicto_humano": veredicto, "clase_reclasificada": clase_reclasificada,
                 "orden": None, "ejecucion": None, "verificacion": None}
     # TRIAJE_PRECHECK_APROVISIONADO (fase 4): solo si la consola SABE que el equipo no tiene su clave del
     # host fijada (F2 de antemano) no se intenta. Un equipo con huella que falla se sigue intentando.
@@ -155,7 +185,7 @@ def aplicar_veredicto(decision, alerta, perfil, catalogo, ejecutor, id_decision,
     # contencion hacia el perimetro, con el filtro del perfil en cada salto. Sin topologia no hay
     # a donde escalar y la traza lo deja como esta: exito=False, verificado=False.
     escalada = None
-    parcial = {**decision, "veredicto_humano": veredicto, "clase_reclasificada": clase_reclasificada,
+    parcial = {**decision, **marca, "veredicto_humano": veredicto, "clase_reclasificada": clase_reclasificada,
                "orden": o, "ejecucion": ejecucion, "verificacion": verif, **({"causa_fallo": causa} if causa else {})}
     # La escalada sube por la cadena de contención bloqueando el ORIGEN (su IP): solo tiene sentido para
     # acciones sobre el origen. Una acción sobre CUENTA (FORZAR_CAMBIO_PASS) o sobre NODO (AISLAR_NODO:
@@ -201,6 +231,7 @@ def procesar_lazo(alerta, hallazgos, perfil, perfil_nombre, catalogo, ejecutor, 
         # Lo que el analista necesita para aprobar: la decisión y su justificación. En la web, la
         # tarjeta se arma con lo escrito aquí y con lo que escribe el agente (mismo canal).
         veredicto = None
+        marca = {}
         if decision.get("requiere_humano"):
             # Lo que el perfil retiene para el humano se decide ANTES de que el agente actúe (B4):
             # rechazar o reclasificar no lo invoca, y la aprobación queda como veredicto en la traza.
@@ -209,13 +240,19 @@ def procesar_lazo(alerta, hallazgos, perfil, perfil_nombre, catalogo, ejecutor, 
             if veredicto != "aprobar":
                 return aplicar_veredicto(decision, alerta, perfil, catalogo, ejecutor, id_decision, timestamp,
                                          veredicto=veredicto, clase_reclasificada=v.get("clase_nueva"))
+            if decision.get("lateral"):                  # D8: el agente mitiga lo que eligió el analista
+                alt = decision_alternativa(decision, catalogo) if v.get("alternativa") else None
+                if alt is not None:
+                    marca = {"lateral": decision["lateral"]}   # para la traza, no para el agente
+                    decision = alt
+                marca["accion_elegida"] = decision.get("accion_final")
         else:
             escribir(validacion.mostrar(decision, alerta))
         # El ejecutor del lazo es el que anota lo que toca el MDR (stream.ActividadMDR): con él, el eco
         # del login de gestión tras la contención del agente se reconoce como actividad propia.
         dec_para_agente = {**decision, "veredicto_humano": veredicto} if veredicto else decision
         plan = mitigar_fn(dec_para_agente, alerta, leer, escribir=escribir, ejecutor=ejecutor)
-        return {**decision, "veredicto_humano": veredicto, "clase_reclasificada": None,
+        return {**decision, **marca, "veredicto_humano": veredicto, "clase_reclasificada": None,
                 "mitigacion_agente": plan, "orden": None, "ejecucion": None, "verificacion": None}
     # Modo web no bloqueante: si requiere humano y hay `encolar`, se encola y se difiere; el veredicto
     # se aplica (ejecuta + traza) cuando el analista responde, sin bloquear el lazo.
@@ -223,13 +260,14 @@ def procesar_lazo(alerta, hallazgos, perfil, perfil_nombre, catalogo, ejecutor, 
         encolar(decision, alerta)
         return {**decision, "veredicto_humano": None, "clase_reclasificada": None, "en_cola": True,
                 "orden": None, "ejecucion": None, "verificacion": None}
-    veredicto, clase_reclasificada = None, None
+    veredicto, clase_reclasificada, alternativa = None, None, False
     if decision.get("requiere_humano"):
         v = validacion.pedir(decision, alerta, leer=leer, escribir=escribir)
         veredicto, clase_reclasificada = v["veredicto"], v.get("clase_nueva")
+        alternativa = bool(v.get("alternativa"))
     return aplicar_veredicto(decision, alerta, perfil, catalogo, ejecutor, id_decision, timestamp,
                              veredicto=veredicto, clase_reclasificada=clase_reclasificada, leer=leer,
-                             diferir_escalada=diferir_escalada, pausa=pausa)
+                             diferir_escalada=diferir_escalada, pausa=pausa, alternativa=alternativa)
 
 class _EjecutorAuto:
     """Ejecutor falso para --auto (sin laboratorio), con estado como el EjecutorFalso de los tests:

@@ -533,5 +533,77 @@ class TestFronteraDeFicheros(unittest.TestCase):
         self.assertEqual(os.stat(salida).st_mode & 0o077, 0)
 
 
+class TestRespuestaLateral(unittest.TestCase):
+    """D8 (§5.5 del diseño de la respuesta lateral): aprobar aísla al origen interno; la alternativa
+    ejecuta la acción original (bloquear su IP en la víctima) con su verificación y escalada de siempre."""
+    TS = "2026-12-15T10:00:00Z"
+
+    def _decision(self, perfil=None):
+        from mdr.motor import triaje
+        from backend.tests.test_lateral import PERFIL, alerta
+        perfil = perfil or PERFIL
+        a = alerta()
+        return triaje.procesar(a, {}, perfil, "t", CAT, "ID-1", self.TS), a, perfil
+
+    def _aprobar(self, d, a, perfil, **kw):
+        return lazo.aplicar_veredicto(d, a, perfil, CAT, lazo._EjecutorAuto(), "ID-1", self.TS,
+                                      veredicto="aprobar", **kw)
+
+    def test_aprobar_lateral_aisla_el_origen(self):
+        d, a, perfil = self._decision()
+        r = self._aprobar(d, a, perfil)
+        self.assertEqual(r["orden"]["accion_id"], "AISLAR_NODO")
+        self.assertEqual(r["orden"]["nodo_objetivo"], "taquilla")
+        self.assertEqual(r["accion_elegida"], "AISLAR_NODO")
+        self.assertEqual(r["veredicto_humano"], "aprobar")
+
+    def test_alternativa_bloquea_en_la_victima(self):
+        d, a, perfil = self._decision()
+        r = self._aprobar(d, a, perfil, alternativa=True)
+        self.assertEqual(r["orden"]["accion_id"], "BLOQUEAR_IP")
+        self.assertEqual(r["orden"]["nodo_objetivo"], "web-banking")
+        self.assertEqual(r["orden"]["params"]["ip"], "10.200.0.10")
+        self.assertEqual(r["veredicto_humano"], "aprobar")
+        self.assertEqual(r["accion_elegida"], "BLOQUEAR_IP")
+        self.assertEqual(r["accion_final"], "BLOQUEAR_IP")
+        self.assertTrue(r["ejecucion"]["exito"])
+        self.assertTrue(r["verificacion"]["verificado"])
+        self.assertEqual(r["lateral"]["origen"], "taquilla")      # la traza sigue contando qué se propuso
+
+    def test_alternativa_conserva_el_ttl_del_filtro_original(self):
+        from backend.tests.test_lateral import PERFIL
+        perfil = {**PERFIL, "politicas_equipo": {"web-banking": {"ttl_defecto_min": 30}}}
+        d, a, perfil = self._decision(perfil)
+        self.assertEqual(d["accion_final"], "AISLAR_NODO")
+        self.assertNotIn("ttl_min", d)                           # la sustitución lo sacó de la decisión
+        r = self._aprobar(d, a, perfil, alternativa=True)
+        self.assertEqual(r["orden"]["accion_id"], "BLOQUEAR_IP")
+        self.assertEqual(r["orden"]["ttl_min"], 30)
+        self.assertEqual(r["ttl_min"], 30)
+
+    def test_aprobar_sin_lateral_no_anade_accion_elegida(self):
+        r = lazo.aplicar_veredicto({"id_decision": "x", "activo": "objetivo-vuln", "accion_final": "BLOQUEAR_IP"},
+                                   {"origen_ip": "1.2.3.4", "activo": "objetivo-vuln"}, y("perfil.yml"), CAT,
+                                   lazo._EjecutorAuto(), "x", self.TS, veredicto="aprobar")
+        self.assertNotIn("accion_elegida", r)
+
+    def test_pedir_por_terminal_ofrece_la_alternativa(self):
+        from mdr.servicio import validacion
+        d, a, _perfil = self._decision()
+        salida = []
+        respuestas = iter(["4", ""])                    # sin la opción 4, el «4» repregunta y el vacío rechaza
+        v = validacion.pedir(d, a, leer=lambda *_: next(respuestas), escribir=salida.append)
+        self.assertEqual(v, {"veredicto": "aprobar", "clase_nueva": None, "alternativa": True})
+        self.assertTrue(any("4) solo bloquear su IP — en web-banking" in s for s in salida))
+
+    def test_procesar_lazo_bloqueante_con_la_opcion_4(self):
+        from backend.tests.test_lateral import PERFIL, alerta
+        respuestas = iter(["4", ""])
+        r = lazo.procesar_lazo(alerta(), {}, PERFIL, "t", CAT, lazo._EjecutorAuto(), "ID-1", self.TS,
+                               leer=lambda *_: next(respuestas), escribir=lambda *_: None)
+        self.assertEqual(r["orden"]["accion_id"], "BLOQUEAR_IP")
+        self.assertEqual(r["accion_elegida"], "BLOQUEAR_IP")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -155,6 +155,17 @@ class TestEstadoYLector(unittest.TestCase):
         self.assertNotIn("decision", vista)
         self.assertNotIn("justificacion_estructurada", vista)
 
+    def test_vista_pendiente_lleva_el_bloque_lateral(self):
+        # D8: la consola necesita `lateral` para el detalle («Por qué es lateral») y el botón de la opción 4.
+        lat = {"origen": "taquilla", "atacado": "web-banking", "accion_original": "BLOQUEAR_IP", "aislable": True}
+        e = tablero.EstadoTablero()
+        e.encolar_decision({"clave": None, "severidad": 3, "alerta": {"activo": "web-banking"},
+                            "decision": {"id_decision": "d-9", "lateral": lat}})
+        e.encolar_decision({"clave": ("x",), "severidad": 1, "alerta": {"activo": "web"}, "decision": {"id_decision": "d-10"}})
+        vistas = {v["id_decision"]: v for v in map(tablero._vista_pendiente, e.decisiones_pendientes())}
+        self.assertEqual(vistas["d-9"]["lateral"], lat)
+        self.assertIsNone(vistas["d-10"]["lateral"])
+
     def test_vista_pendiente_sin_decision_no_rompe(self):
         e = tablero.EstadoTablero()
         e.encolar_decision({"clave": None, "severidad": 1, "alerta": {"activo": "x"}})

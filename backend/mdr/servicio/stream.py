@@ -548,6 +548,8 @@ def perfil_con_vigilancia(perfil, ruta_watchlist, ruta_compromisos=None, puente_
     from mdr.servicio import watchlist
     out = {**(perfil or {}), "origenes_vigilados": watchlist.cargar(ruta_watchlist) if ruta_watchlist else []}
     from mdr.servicio import compromisos
+    # Respuesta lateral (D8): el motor no lee el entorno; TRIAJE_CORRELACION_LATERAL=0 la apaga aquí.
+    out["respuesta_lateral"] = compromisos.habilitado()
     if (ruta_compromisos or puente_db is not None) and compromisos.habilitado():
         out["activos_comprometidos"] = compromisos.mapa_activos_comprometidos(
             ruta=ruta_compromisos, puente_db=puente_db, perfil=perfil,
@@ -631,8 +633,13 @@ def _procesar_incidente(inc, hallazgos, perfil, perfil_nombre, catalogo, ejecuto
     kw = {} if justificar_fn is None else {"justificar_fn": justificar_fn}
     if mitigar_fn is not None:
         kw["mitigar_fn"] = mitigar_fn
+    suprimida = []
     if encolar is not None:
-        kw["encolar"] = lambda decision, alerta: encolar({**decision, **meta}, alerta)
+        def _encolar(decision, alerta):
+            # False: no se encoló, se trazó como repetición suprimida (D8, el origen ya está aislado)
+            if encolar({**decision, **meta}, alerta) is False:
+                suprimida.append(True)
+        kw["encolar"] = _encolar
     if diferir_escalada is not None:
         kw["diferir_escalada"] = (lambda parcial, alerta, desde, lineas:
                                   diferir_escalada({**parcial, **meta}, alerta, desde, lineas))
@@ -640,6 +647,8 @@ def _procesar_incidente(inc, hallazgos, perfil, perfil_nombre, catalogo, ejecuto
         kw["pausa"] = pausa
     d = lazo.procesar_lazo(rep, hallazgos, perfil, perfil_nombre, catalogo, ejecutor,
                            id_decision, rep.get("timestamp", ""), leer=leer, escribir=escribir, **kw)
+    if suprimida:                   # ya trazada como repetición: ni tarjeta, ni decisión, ni recuento
+        return None
     d = {**d, **meta, "decidido_en": conector.ahora_iso()}
     operador = getattr(leer, "ultimo_operador", None)
     if operador and (d.get("veredicto_humano") or d.get("veredicto_escalada")) and not d.get("veredicto_por"):
@@ -760,14 +769,15 @@ def _entrada_cola(decision, alerta, ampliado=None):
     prompt de la terminal, para que el visor las presente igual). `ampliado`: el análisis ampliado
     (contexto por reglas para el analista; no cambia la decisión)."""
     from mdr.servicio import validacion
+    etiquetas = validacion.etiquetas_veredicto(decision)   # con `lateral` aislable, la opción 4 (D8)
     menu = "¿Qué hacer con este incidente?\n" + "\n".join(
-        f"  {i}) {e}" for i, e in enumerate(validacion._ETIQUETAS_VEREDICTO, 1))
+        f"  {i}) {e}" for i, e in enumerate(etiquetas, 1))
     incid = (f"⚠ Incidente: {alerta.get('origen_ip')} -> {alerta.get('activo')} "
              f"({alerta.get('servicio')})")
     return {"clave": _clave_supresion(alerta),
             "severidad": decision.get("prioridad") or 0,
             "decision": decision, "alerta": alerta, "recibido_en": time.time(),
-            "tipo": "menu", "prompt": "Elige [1-3]: ",
+            "tipo": "menu", "prompt": f"Elige [1-{len(etiquetas)}]: ",
             # None = vetada sin sustituta (p. ej. el canal de gestión): aprobar no ejecuta nada, y el
             # visor no debe prometer una contención
             "accion_final": decision.get("accion_final"),
@@ -838,7 +848,7 @@ def _construir_resolutor(estado, perfil, catalogo, ejecutor, escribir_traza, esc
         _cerrar({**r, "veredicto_escalada": "aprobar" if respuesta.lower().startswith("s") else "rechazar"},
                 entrada, alerta, operador)
 
-    def _resolver_menu(entrada, veredicto, clase, operador=None):
+    def _resolver_menu(entrada, veredicto, clase, operador=None, alternativa=False):
         decision = {**entrada["decision"], "recibido_en": entrada.get("recibido_en")}
         alerta = entrada["alerta"]
         try:
@@ -846,7 +856,7 @@ def _construir_resolutor(estado, perfil, catalogo, ejecutor, escribir_traza, esc
                                        decision.get("id_decision", ""), alerta.get("timestamp", ""),
                                        veredicto=veredicto, clase_reclasificada=clase,
                                        diferir_escalada=diferir_escalada, leer=lambda *_: "",
-                                       pausa=estado.pausada)
+                                       pausa=estado.pausada, alternativa=alternativa)
         except Exception as e:
             # No se reencola (podría reejecutar a medias): se traza la decisión con el fallo, en vez
             # de un 500 que la hacía desaparecer sin rastro.
@@ -895,6 +905,13 @@ def _construir_resolutor(estado, perfil, catalogo, ejecutor, escribir_traza, esc
                                                  "menu_previo": {"lineas": entrada["lineas"],
                                                                  "prompt": entrada.get("prompt")}})
                 return True
+            if respuesta == "4":
+                # D8: la alternativa lateral («solo bloquear su IP»). En una tarjeta sin ella, un «4» no es
+                # un rechazo: no se toca nada y la API responde 409 «pendiente no vigente».
+                if not validacion.etiqueta_alternativa(entrada["decision"]):
+                    return False
+                return _con_la_tarjeta_tomada(
+                    pid, lambda: _resolver_menu(entrada, "aprobar", None, operador, alternativa=True))
             veredicto, clase = {"1": "aprobar", "2": "rechazar"}.get(respuesta, "rechazar"), None
         else:
             previo = entrada.get("menu_previo")
@@ -1087,7 +1104,35 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
             if pid is not None and pid not in trazadas:
                 trazadas.add(pid)
                 escribir_traza(registro_pendiente(decision, pid, _ahora_iso(), restaurar=tarjeta))
+        def _aislamiento_del_origen(decision):
+            # D8 (§5.2): la contención viva que ya aísla al origen interno de una decisión lateral, o None.
+            # Se lee de la traza (la fuente de las contenciones); si no se puede leer, se encola como siempre.
+            origen = (decision.get("lateral") or {}).get("origen")
+            if not origen or not ruta_traza:
+                return None
+            from mdr.accion import contenciones
+            try:
+                with _traza_lock:
+                    regs = traza.leer_registros(ruta_traza)
+                vivas = contenciones.activas(regs, catalogo)
+            except (OSError, ValueError):
+                return None
+            return next((c for c in vivas if c.get("accion_id") == "AISLAR_NODO" and c.get("nodo") == origen), None)
+        def _suprimir_origen_aislado(decision, alerta, aislada):
+            # La misma forma que la supresión por (IP, familia): un `actividad_suprimida` que referencia la
+            # decisión que aisló al origen.
+            inc = {"origen_ip": alerta.get("origen_ip"), "activo": alerta.get("activo"),
+                   "familia": alerta.get("familia"), "conteo": 1, **(decision.get("incidente") or {})}
+            inc["conteo"] = inc.get("conteo") or 1
+            _suprimir(inc, {"id_decision": aislada.get("id_decision"), "veredicto": None,
+                            "desenlace": f"origen {decision['lateral']['origen']} ya aislado"})
         def encolar(decision, alerta, encolado_en=None):
+            # Una tarjeta recuperada tras un reinicio (`encolado_en`) vuelve siempre: su `pendiente` sigue abierto.
+            if encolado_en is None and decision.get("lateral"):
+                aislada = _aislamiento_del_origen(decision)
+                if aislada is not None:
+                    _suprimir_origen_aislado(decision, alerta, aislada)
+                    return False
             pid = estado_web.encolar_decision(_entrada_cola(decision, alerta, _ampliado(decision, alerta)))
             _conservar_hora(pid, encolado_en)
             _anotar_pendiente(decision, pid, {"tipo": "menu", "decision": decision, "alerta": alerta,

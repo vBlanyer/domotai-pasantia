@@ -1918,6 +1918,7 @@ def _vista_pendiente(p, perfil=None, compromisos_mapa=None):
             "confianza": dec.get("confianza"), "tecnica_mitre": dec.get("tecnica_mitre") or [],
             "motivo": (dec.get("impacto_determinado") or {}).get("motivo"),
             "cadena": dec.get("cadena"),      # la cadena del origen (motor/correlacion), para el detalle
+            "lateral": dec.get("lateral"),    # respuesta lateral (D8): «Por qué es lateral» y la opción 4
             "activo": alerta.get("activo"), "origen_ip": origen_ip,
             "sla_seg": _SLA_SEG,       # el mismo umbral que /api/metricas: la consola cuenta con él
             "enriquecimiento_origen": actores.enriquecer_origen(

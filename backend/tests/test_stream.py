@@ -879,6 +879,141 @@ class TestTopeLineaStdin(unittest.TestCase):
         self.assertFalse(any(len(l) > stream._MAX_LINEA for l in lineas))   # la gigante se descartó
 
 
+def _linea_lateral(srcip="10.200.0.10", host="web-banking", seg=0):
+    """Fuerza bruta SSH de un equipo interno (taquilla) contra otro (D8, perfil de test_lateral)."""
+    d = json.loads(_linea_wazuh(srcip=srcip))
+    d["predecoder"]["hostname"] = host
+    d["timestamp"] = "2026-08-31T00:00:%02dZ" % seg
+    return json.dumps(d)
+
+
+class TestRespuestaLateral(unittest.TestCase):
+    """D8 en el daemon y la cola (§5.2 y §5.5 del diseño): la tarjeta lateral tiene la opción 4 («solo
+    bloquear su IP»), un «4» en otra tarjeta no es un rechazo, y un origen ya aislado no reabre tarjeta."""
+
+    def setUp(self):
+        from backend.tests.test_lateral import PERFIL
+        self.perfil = {**PERFIL,
+                       "activos": {**PERFIL["activos"],
+                                   "core-db": {"ip": "10.10.0.20", "criticidad": "alta", "servicios_prestados": [22]}},
+                       "topologia": {**PERFIL["topologia"],
+                                     "core-db": {"ip": "10.10.0.20", "rol": "host_victima", "gateway": "fw-core"}}}
+
+    def _ejecutar(self, fuente, estado, buf, **kw):
+        stream.ejecutar(fuente, hallazgos={}, perfil=self.perfil, perfil_nombre="t", catalogo=CAT,
+                        ejecutor=lazo._EjecutorAuto(), justificar_fn=None, ventana_agrupacion=0,
+                        salida_traza=buf, escribir=lambda *a, **k: None, estado_web=estado, **kw)
+
+    def _tarjeta(self, linea=None):
+        estado, buf = tablero.EstadoTablero(), io.StringIO()
+        self._ejecutar([linea or _linea_lateral(), None], estado, buf)
+        [p] = estado.decisiones_pendientes()
+        return estado, buf, p
+
+    def test_menu_lateral_tiene_cuatro_opciones(self):
+        _e, _b, p = self._tarjeta()
+        self.assertEqual(p["decision"]["accion_final"], "AISLAR_NODO")
+        self.assertIn("  4) solo bloquear su IP — en web-banking", p["lineas"][-1])
+        self.assertEqual(p["prompt"], "Elige [1-4]: ")
+        normal = stream._entrada_cola({"accion_final": "BLOQUEAR_IP"}, {"activo": "x", "origen_ip": "1.2.3.4"})
+        self.assertNotIn("4)", normal["lineas"][-1])
+        self.assertEqual(normal["prompt"], "Elige [1-3]: ")
+
+    def test_menu_lateral_con_matar_conexion(self):
+        lat = {"origen": "taquilla", "atacado": "web-banking", "accion_original": "MATAR_CONEXION", "aislable": True}
+        e = stream._entrada_cola({"accion_final": "AISLAR_NODO", "lateral": lat}, {"activo": "web-banking"})
+        self.assertIn("  4) solo cortar su conexión — en web-banking", e["lineas"][-1])
+
+    def test_lateral_no_aislable_sigue_con_tres_opciones(self):
+        lat = {"origen": "taquilla", "atacado": "web-banking", "accion_original": "BLOQUEAR_IP", "aislable": False}
+        e = stream._entrada_cola({"accion_final": "BLOQUEAR_IP", "lateral": lat}, {"activo": "web-banking"})
+        self.assertNotIn("4)", e["lineas"][-1])
+        self.assertEqual(e["prompt"], "Elige [1-3]: ")
+
+    def test_respuesta_4_sin_lateral_no_rechaza(self):
+        estado, buf = tablero.EstadoTablero(), io.StringIO()
+        TestColaNoBloqueante._ejecutar(TestColaNoBloqueante(), estado, buf)
+        [p] = estado.decisiones_pendientes()
+        self.assertNotIn("lateral", p["decision"])
+        self.assertFalse(estado.resolver_decision(p["id"], "4"))
+        self.assertEqual([q["id"] for q in estado.decisiones_pendientes()], [p["id"]])   # sigue en la cola
+        self.assertEqual(_sin_pendientes(buf), [])                                        # sin trazar
+
+    def test_respuesta_4_con_lateral_ejecuta_la_alternativa(self):
+        estado, buf, p = self._tarjeta()
+        self.assertTrue(estado.resolver_decision(p["id"], "4"))
+        self.assertEqual(estado.decisiones_pendientes(), [])
+        [r] = [json.loads(l) for l in _sin_pendientes(buf)]
+        self.assertEqual(r["veredicto_humano"], "aprobar")
+        self.assertEqual(r["accion_elegida"], "BLOQUEAR_IP")
+        self.assertEqual(r["orden"]["accion_id"], "BLOQUEAR_IP")
+        self.assertEqual(r["orden"]["nodo_objetivo"], "web-banking")
+
+    def test_respuesta_1_con_lateral_aisla_el_origen(self):
+        estado, buf, p = self._tarjeta()
+        self.assertTrue(estado.resolver_decision(p["id"], "1"))
+        [r] = [json.loads(l) for l in _sin_pendientes(buf)]
+        self.assertEqual(r["accion_elegida"], "AISLAR_NODO")
+        self.assertEqual(r["orden"]["nodo_objetivo"], "taquilla")
+
+    def test_restaurar_tarjeta_lateral_conserva_la_opcion_4(self):
+        _e, buf, _p = self._tarjeta()
+        regs = [json.loads(l) for l in buf.getvalue().splitlines()]
+        restaurables, _perdidas = stream.pendientes_restaurables(regs)
+        estado2 = tablero.EstadoTablero()
+        self._ejecutar([None], estado2, io.StringIO(), restaurar=restaurables)
+        [p] = estado2.decisiones_pendientes()
+        self.assertIn("  4) solo bloquear su IP — en web-banking", p["lineas"][-1])
+        self.assertEqual(p["prompt"], "Elige [1-4]: ")
+        self.assertEqual(tablero._vista_pendiente(p)["lateral"]["origen"], "taquilla")
+
+    def test_origen_ya_aislado_no_reabre_tarjeta(self):
+        from mdr.servicio import traza as tm
+        with tempfile.TemporaryDirectory() as d:
+            ruta = os.path.join(d, "t.jsonl")
+            estado = tablero.EstadoTablero()
+            def fuente():
+                yield _linea_lateral()                                  # taquilla -> web-banking
+                [p] = estado.decisiones_pendientes()
+                self.assertTrue(estado.resolver_decision(p["id"], "1"))  # aprobar: aísla taquilla
+                yield _linea_lateral(host="core-db", seg=5)             # taquilla -> core-db
+                yield None
+            with open(ruta, "a", encoding="utf-8") as f:
+                self._ejecutar(fuente(), estado, f, ruta_traza=ruta)
+            regs = tm.leer_registros(ruta)
+        self.assertEqual(estado.decisiones_pendientes(), [])            # no se abrió otra tarjeta
+        aislada = next(r for r in regs if r.get("accion_elegida") == "AISLAR_NODO")
+        [sup] = [r for r in regs if r.get("tipo") == "actividad_suprimida"]
+        self.assertEqual(sup["referencia"], aislada["id_decision"])
+        self.assertEqual(sup["clave"]["activo"], "core-db")
+        self.assertIn("origen taquilla ya aislado", sup["desenlace"])
+        self.assertFalse([r for r in regs if r.get("tipo") == "pendiente" and r.get("activo") == "core-db"])
+        self.assertTrue(tm.verificar(regs)["valida"])
+
+    def test_sin_aislamiento_vivo_la_segunda_victima_si_abre_tarjeta(self):
+        # Control del anterior: sin el AISLAR_NODO vivo, la misma alerta contra core-db sí se encola.
+        with tempfile.TemporaryDirectory() as d:
+            ruta = os.path.join(d, "t.jsonl")
+            estado = tablero.EstadoTablero()
+            with open(ruta, "a", encoding="utf-8") as f:
+                self._ejecutar([_linea_lateral(host="core-db"), None], estado, f, ruta_traza=ruta)
+        [p] = estado.decisiones_pendientes()
+        self.assertEqual(p["decision"]["lateral"]["atacado"], "core-db")
+
+    def test_interruptor_apagado_en_el_daemon(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"TRIAJE_CORRELACION_LATERAL": "0"}):
+            self.assertIs(stream.perfil_con_vigilancia(self.perfil, None)["respuesta_lateral"], False)
+            estado, buf = tablero.EstadoTablero(), io.StringIO()
+            self._ejecutar([_linea_lateral(), None], estado, buf,
+                           perfil_fn=lambda: stream.perfil_con_vigilancia(self.perfil, None))
+        [p] = estado.decisiones_pendientes()
+        self.assertNotIn("lateral", p["decision"])
+        self.assertEqual(p["decision"]["accion_final"], "BLOQUEAR_IP")
+        with mock.patch.dict(os.environ, {"TRIAJE_CORRELACION_LATERAL": "1"}):
+            self.assertIs(stream.perfil_con_vigilancia(self.perfil, None)["respuesta_lateral"], True)
+
+
 class TestColaQueSobreviveAlReinicio(unittest.TestCase):
     """La cola de Aprobaciones vive en memoria: un reinicio la vaciaba (23/11: 9 tarjetas perdidas). Al
     encolar, el registro `pendiente` guarda lo necesario para reconstruir la tarjeta; al arrancar, las que
