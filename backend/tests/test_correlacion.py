@@ -159,3 +159,291 @@ class TestEnElDaemon(unittest.TestCase):
             decisiones = self._correr()
         self.assertFalse([d for d in decisiones if d.get("correlacion")])
         self.assertTrue([d for d in decisiones if d.get("clase") == "no_soportada"])
+
+
+def _fase(fase, minuto, id_decision=None, desenlace="contenida", activo="web-banking", seg=0, dia=24):
+    return {"fase": fase, "hora": f"2026-11-{dia:02d}T19:{minuto:02d}:{seg:02d}+0000",
+            "id_decision": id_decision or f"BCO-{fase}-{minuto}", "activo": activo, "desenlace": desenlace}
+
+
+def _llega(familia, minuto, ip="198.51.100.10", dia=24):
+    return {"familia": familia, "origen_ip": ip, "activo": "web-banking",
+            "timestamp": f"2026-11-{dia:02d}T19:{minuto:02d}:00+0000"}
+
+
+class TestCadenaOrigen(unittest.TestCase):
+    IP = "198.51.100.10"
+
+    def test_reconocimiento_y_despues_fuerza_bruta(self):
+        c = co.CadenaOrigen()
+        c.observar(self.IP, _fase("reconocimiento", 18))
+        a = _llega("acceso_credenciales", 20)
+        self.assertTrue(c.anotar(a))
+        self.assertEqual(a["cadena"]["regla"], "reconocimiento→fuerza_bruta")
+        self.assertEqual(a["cadena"]["fase_actual"], "fuerza_bruta")
+        self.assertFalse(a["cadena"]["fase_avanzada"])
+        self.assertEqual([f["fase"] for f in a["cadena"]["fases"]], ["reconocimiento"])
+
+    def test_fuerza_bruta_y_despues_acceso_es_fase_avanzada(self):
+        c = co.CadenaOrigen()
+        c.observar(self.IP, _fase("reconocimiento", 18))
+        c.observar(self.IP, _fase("fuerza_bruta", 20))
+        c.observar(self.IP, _fase("fuerza_bruta", 20, seg=30, id_decision="BCO-otra"))   # la última de cada tipo
+        a = _llega("acceso_consumado", 21)
+        self.assertTrue(c.anotar(a))
+        self.assertEqual(a["cadena"]["regla"], "fuerza_bruta→acceso")
+        self.assertTrue(a["cadena"]["fase_avanzada"])
+        self.assertEqual([f["fase"] for f in a["cadena"]["fases"]], ["reconocimiento", "fuerza_bruta"])
+        self.assertEqual(a["cadena"]["fases"][1]["id_decision"], "BCO-otra")
+
+    def test_una_fase_suelta_no_es_cadena(self):
+        c = co.CadenaOrigen()
+        c.observar(self.IP, _fase("fuerza_bruta", 20))
+        sola = _llega("acceso_credenciales", 21)
+        self.assertFalse(c.anotar(sola))
+        self.assertNotIn("cadena", sola)
+        c2 = co.CadenaOrigen()
+        c2.observar(self.IP, _fase("reconocimiento", 18))
+        acceso = _llega("acceso_consumado", 21)                    # acceso sin fuerza bruta previa
+        self.assertFalse(c2.anotar(acceso))
+        self.assertNotIn("cadena", acceso)
+
+    def test_una_fase_igual_o_posterior_a_la_actual_no_se_repite(self):
+        # Reproducción con alertas reales (25/11): el segundo acceso del mismo origen decía
+        # «… → acceso consumado → acceso consumado». Solo cuentan las fases anteriores en el orden.
+        c = co.CadenaOrigen()
+        c.observar(self.IP, _fase("reconocimiento", 18))
+        c.observar(self.IP, _fase("fuerza_bruta", 20))
+        c.observar(self.IP, _fase("acceso", 21))
+        a = _llega("acceso_consumado", 22)
+        self.assertTrue(c.anotar(a))
+        self.assertEqual([f["fase"] for f in a["cadena"]["fases"]], ["reconocimiento", "fuerza_bruta"])
+        self.assertEqual(co.frases(a), ["Fase avanzada: el atacante ya entró (reconocimiento → fuerza bruta → acceso consumado)."])
+        b = _llega("acceso_credenciales", 23)                     # otra fuerza bruta: sin la de antes ni el acceso
+        self.assertTrue(c.anotar(b))
+        self.assertEqual([f["fase"] for f in b["cadena"]["fases"]], ["reconocimiento"])
+
+    def test_fuera_de_la_ventana_no_cuenta(self):
+        c = co.CadenaOrigen()
+        c.observar(self.IP, _fase("reconocimiento", 20, seg=0, dia=23))
+        a = {**_llega("acceso_credenciales", 20), "timestamp": "2026-11-24T19:20:01+0000"}   # 24 h + 1 s
+        self.assertFalse(c.anotar(a))
+        b = {**_llega("acceso_credenciales", 20), "timestamp": "2026-11-24T19:19:59+0000"}   # dentro
+        self.assertTrue(c.anotar(b))
+
+    def test_solo_cuentan_las_fases_anteriores(self):
+        c = co.CadenaOrigen()
+        c.observar(self.IP, _fase("reconocimiento", 25))
+        self.assertFalse(c.anotar(_llega("acceso_credenciales", 20)))
+
+    def test_la_ip_de_gestion_nunca_se_encadena(self):
+        c = co.CadenaOrigen(excluir={"10.100.0.10"})
+        c.observar("10.100.0.10", _fase("reconocimiento", 18))
+        self.assertFalse(c.anotar(_llega("acceso_credenciales", 20, ip="10.100.0.10")))
+
+    def test_pendiente_y_luego_resuelta_es_una_sola_fase(self):
+        c = co.CadenaOrigen()
+        c.observar(self.IP, _fase("reconocimiento", 18, id_decision="BCO-1", desenlace="pendiente"))
+        c.observar(self.IP, _fase("reconocimiento", 18, id_decision="BCO-1", desenlace="contenida"))
+        a = _llega("acceso_credenciales", 20)
+        c.anotar(a)
+        self.assertEqual(len(a["cadena"]["fases"]), 1)
+        self.assertEqual(a["cadena"]["fases"][0]["desenlace"], "contenida")
+
+    def test_reclasificada_como_falso_positivo_no_cuenta(self):
+        c = co.CadenaOrigen()
+        c.observar(self.IP, _fase("reconocimiento", 18, desenlace="falso_positivo"))
+        self.assertFalse(c.anotar(_llega("acceso_credenciales", 20)))
+
+    def test_sin_hora_sin_origen_o_sin_fase(self):
+        c = co.CadenaOrigen()
+        c.observar(self.IP, _fase("reconocimiento", 18))
+        for a in ({**_llega("acceso_credenciales", 20), "timestamp": None},
+                  {**_llega("acceso_credenciales", 20), "origen_ip": None},
+                  _llega("malware", 20), {}):
+            self.assertFalse(c.anotar(a))
+            self.assertNotIn("cadena", a)
+
+    def test_fase_de_registro(self):
+        dec = {"tipo": "decision", "id_decision": "BCO-20261124-0029", "timestamp": "2026-11-24T19:20:45.000+0000",
+               "activo": "web-banking", "clase": "vp_intento_acceso", "accion_final": "BLOQUEAR_IP",
+               "contexto": {"familia": "acceso_credenciales", "origen_ip": self.IP},
+               "ejecucion": {"exito": True}, "verificacion": {"verificado": True}}
+        ip, f = co.fase_de_registro(dec)
+        self.assertEqual(ip, self.IP)
+        self.assertEqual(f, {"fase": "fuerza_bruta", "hora": "2026-11-24T19:20:45.000+0000",
+                             "id_decision": "BCO-20261124-0029", "activo": "web-banking", "desenlace": "contenida"})
+        pend = {"tipo": "pendiente", "id_decision": "BCO-2", "timestamp": "t", "activo": "web-banking",
+                "origen_ip": self.IP, "restaurar": {"alerta": {"familia": "reconocimiento"}}}
+        self.assertEqual(co.fase_de_registro(pend)[1]["desenlace"], "pendiente")
+        self.assertEqual(co.fase_de_registro(pend)[1]["fase"], "reconocimiento")
+        casos = [({"veredicto_humano": "rechazar"}, "rechazada"),
+                 ({"veredicto_humano": "reclasificar", "clase_reclasificada": "fp_actividad_legitima"}, "falso_positivo"),
+                 ({"ejecucion": {"exito": False}, "escalada": {"resultado": "mitigado"}}, "contenida"),
+                 ({"accion_final": None, "ejecucion": None, "verificacion": None}, "sin_accion"),
+                 ({"ejecucion": {"exito": False}, "verificacion": {"verificado": False}}, "fallida")]
+        for extra, esperado in casos:
+            self.assertEqual(co.fase_de_registro({**dec, **extra})[1]["desenlace"], esperado, extra)
+        self.assertIsNone(co.fase_de_registro({**dec, "contexto": {"familia": "acceso_credenciales"}}))   # sin origen
+        self.assertIsNone(co.fase_de_registro({**dec, "contexto": {"familia": "malware", "origen_ip": self.IP}}))
+        self.assertIsNone(co.fase_de_registro({"tipo": "actividad_propia", "origen_ip": self.IP}))
+
+    def test_la_fase_pendiente_usa_la_hora_del_evento_no_la_de_pared(self):
+        # La tarjeta pendiente guarda la hora de PARED en timestamp (registro_pendiente usa _ahora_iso);
+        # la fase debe tomar la hora del EVENTO (restaurar.alerta.timestamp), o la cadena «fuerza bruta →
+        # acceso» se pierde en modo web cuando la fuerza bruta aún espera a un analista.
+        pend = {"tipo": "pendiente", "id_decision": "BCO-9", "timestamp": "2026-11-24T19:25:00+0000",
+                "activo": "web-banking", "origen_ip": self.IP,
+                "restaurar": {"alerta": {"familia": "acceso_credenciales", "timestamp": "2026-11-24T19:20:00+0000"}}}
+        self.assertEqual(co.fase_de_registro(pend)[1]["hora"], "2026-11-24T19:20:00+0000")
+
+    def test_desde_registros_reconstruye(self):
+        reg = {"tipo": "decision", "id_decision": "BCO-1", "timestamp": "2026-11-24T19:18:00+0000",
+               "activo": "api-movil", "accion_final": "BLOQUEAR_IP",
+               "contexto": {"familia": "reconocimiento", "origen_ip": self.IP},
+               "ejecucion": {"exito": True}, "verificacion": {"verificado": True}}
+        c = co.CadenaOrigen.desde_registros([reg, {"tipo": "politica_cargada"}], excluir={"10.100.0.10"})
+        self.assertEqual(len(c), 1)
+        self.assertTrue(c.anotar(_llega("acceso_credenciales", 20)))
+
+    def test_la_memoria_no_crece_sin_limite(self):
+        c = co.CadenaOrigen(max_origenes=50)
+        for i in range(500):
+            c.observar(f"203.0.{i // 250}.{i % 250}", _fase("reconocimiento", 18, id_decision=f"x{i}"))
+        self.assertLessEqual(len(c), 50)
+
+
+class TestEndurecerPorCadena(unittest.TestCase):
+    R1 = {"regla": "reconocimiento→fuerza_bruta", "fase_actual": "fuerza_bruta", "fase_avanzada": False,
+          "fases": [_fase("reconocimiento", 18)]}
+    R2 = {"regla": "fuerza_bruta→acceso", "fase_actual": "acceso", "fase_avanzada": True,
+          "fases": [_fase("reconocimiento", 18), _fase("fuerza_bruta", 20)]}
+
+    def test_sube_uno_con_reconocimiento_y_fuerza_bruta(self):
+        self.assertEqual(co.endurecer_prioridad(2, {"cadena": self.R1}), 3)
+
+    def test_fase_avanzada_es_prioridad_4(self):
+        self.assertEqual(co.endurecer_prioridad(2, {"cadena": self.R2}), 4)
+
+    def test_nunca_baja(self):
+        self.assertEqual(co.endurecer_prioridad(4, {"cadena": self.R1}), 4)
+        self.assertEqual(co.endurecer_prioridad(3, {}), 3)
+        self.assertEqual(co.endurecer_prioridad(3, {"cadena": {"regla": "otra"}}), 3)
+
+    def test_frases(self):
+        self.assertEqual(co.frases({"cadena": self.R1}),
+                         ["Forma parte de una cadena del mismo origen: reconocimiento → fuerza bruta."])
+        self.assertEqual(co.frases({"cadena": self.R2}),
+                         ["Fase avanzada: el atacante ya entró (reconocimiento → fuerza bruta → acceso consumado)."])
+        sin_recon = {**self.R2, "fases": [_fase("fuerza_bruta", 20)]}
+        self.assertEqual(co.frases({"cadena": sin_recon}),
+                         ["Fase avanzada: el atacante ya entró (fuerza bruta → acceso consumado)."])
+        self.assertEqual(co.frases({}), [])
+
+    def _decidir(self, **extra):
+        a = {**_fx("alerta_vp.json"), "familia": "acceso_consumado", **extra}
+        return lazo.decidir_incidente(a, _fx("hallazgos.json"), _fx("perfil.yml"), "prueba", CAT, "d1", "t")
+
+    def test_no_retiene_ni_cambia_la_accion(self):
+        sin = self._decidir()
+        con = self._decidir(cadena=self.R2)
+        for k in ("accion_final", "requiere_humano", "resultado_filtro", "accion_propuesta"):
+            self.assertEqual(con[k], sin[k], k)
+        self.assertGreaterEqual(con["prioridad"], sin["prioridad"])
+        self.assertEqual(con["prioridad"], 4)
+
+    def test_la_justificacion_lo_dice_antes_de_la_marca(self):
+        j = self._decidir(cadena=self.R2)["justificacion"]
+        self.assertIn("Fase avanzada: el atacante ya entró", j)
+        self.assertTrue(j.endswith("[justificación de plantilla]"), j)
+
+    def test_login_y_cadena_juntos(self):
+        j = self._decidir(cadena=self.R2, correlacion={"texto": "login correcto tras 6 fallos …; lo correlacionó el MDR"})["justificacion"]
+        self.assertLess(j.index("Login correcto tras 6 fallos"), j.index("Fase avanzada"))
+
+    def test_la_decision_lleva_cadena_y_prioridad_antes(self):
+        sin, con = self._decidir(), self._decidir(cadena=self.R2)
+        self.assertEqual(con["cadena"]["regla"], "fuerza_bruta→acceso")
+        self.assertEqual(con["cadena"]["prioridad_antes"], sin["prioridad"])
+
+    def test_sin_cadena_nada_cambia(self):
+        self.assertNotIn("cadena", self._decidir())
+
+
+def _cruda_t(ts, rule_id, grupos, ip="198.51.100.10"):
+    return json.dumps({"id": f"w{rule_id}{ts}", "timestamp": ts,
+                       "rule": {"id": rule_id, "level": 6, "groups": ["syslog", "sshd", *grupos], "mitre": {"id": ["T1078"]}},
+                       "predecoder": {"hostname": "objetivo-vuln", "program_name": "sshd"}, "data": {"srcip": ip},
+                       "full_log": f"sshd {rule_id} {ip}"})
+
+
+class TestCadenaEnElDaemon(unittest.TestCase):
+    RECON = [_cruda_t("2026-11-24T19:18:00+0000", "5706", ["recon"])]
+    FALLOS = [_cruda_t(f"2026-11-24T19:20:{s:02d}+0000", "5760", ["authentication_failed"]) for s in range(10, 16)]
+    LOGIN = [_cruda_t("2026-11-24T19:20:40+0000", "5715", ["authentication_success"])]
+
+    def _correr(self, lineas, **kw):
+        buf = io.StringIO()
+        stream.ejecutar(lineas, hallazgos=_fx("hallazgos.json"), perfil=_fx("perfil.yml"), perfil_nombre="prueba",
+                        catalogo=CAT, ejecutor=lazo._EjecutorAuto(), justificar_fn=None, ventana_agrupacion=0,
+                        salida_traza=buf, escribir=lambda *a, **k: None, leer=lambda *_: "2", **kw)
+        regs = [json.loads(l) for l in buf.getvalue().splitlines() if l.strip()]
+        return regs, [r for r in regs if r.get("tipo") == "decision"]
+
+    def _sin_variable(self):
+        return mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if k != "TRIAJE_CORRELACION_CADENA"}, clear=True)
+
+    def test_la_secuencia_completa_deja_la_cadena_en_las_decisiones(self):
+        with self._sin_variable():
+            _, decs = self._correr(self.RECON + self.FALLOS + self.LOGIN)
+        por_familia = {d["contexto"]["familia"]: d for d in decs}
+        self.assertEqual(por_familia["acceso_credenciales"]["cadena"]["regla"], "reconocimiento→fuerza_bruta")
+        acceso = por_familia["acceso_consumado"]
+        self.assertEqual(acceso["cadena"]["regla"], "fuerza_bruta→acceso")
+        self.assertTrue(acceso["cadena"]["fase_avanzada"])
+        self.assertEqual(acceso["prioridad"], 4)
+        self.assertNotIn("cadena", por_familia["reconocimiento"])
+
+    def test_mismo_desenlace_con_y_sin_cadena(self):
+        with self._sin_variable():
+            _, con = self._correr(self.RECON + self.FALLOS + self.LOGIN)
+        with mock.patch.dict(os.environ, {"TRIAJE_CORRELACION_CADENA": "0"}):
+            _, sin = self._correr(self.RECON + self.FALLOS + self.LOGIN)
+        clave = lambda d: (d["contexto"]["familia"], d.get("accion_final"), d.get("requiere_humano"), d.get("resultado_filtro"))
+        self.assertEqual([clave(d) for d in con], [clave(d) for d in sin])
+
+    def test_se_puede_apagar(self):
+        with mock.patch.dict(os.environ, {"TRIAJE_CORRELACION_CADENA": "0"}):
+            _, decs = self._correr(self.RECON + self.FALLOS + self.LOGIN)
+        self.assertFalse([d for d in decs if d.get("cadena")])
+
+    INTRUSION = [_cruda_t("2026-11-24T19:21:00+0000", "100600", ["intrusion"])]
+
+    def test_tras_reiniciar_se_reconstruye_desde_la_traza(self):
+        with self._sin_variable():
+            regs, _ = self._correr(self.RECON + self.FALLOS)
+            previa = co.CadenaOrigen.desde_registros(regs)
+            _, decs = self._correr(self.INTRUSION, cadena_origen=previa)
+        self.assertEqual(decs[-1]["cadena"]["regla"], "fuerza_bruta→acceso")
+
+    def test_con_ventana_de_agrupacion_la_cadena_no_se_pierde(self):
+        # El camino real del daemon agrupa 5 s; si la fase anterior solo se recuerda al ESCRIBIR su
+        # decision, una alerta del mismo lote no la ve. Con un reloj fijo, todo se decide en un lote.
+        buf = io.StringIO()
+        with self._sin_variable():
+            stream.ejecutar(self.RECON + self.FALLOS + self.LOGIN, hallazgos=_fx("hallazgos.json"),
+                            perfil=_fx("perfil.yml"), perfil_nombre="prueba", catalogo=CAT,
+                            ejecutor=lazo._EjecutorAuto(), justificar_fn=None, ventana_agrupacion=5,
+                            reloj=lambda: 1000.0, salida_traza=buf, escribir=lambda *a, **k: None, leer=lambda *_: "2")
+        decs = [json.loads(l) for l in buf.getvalue().splitlines() if l.strip() and json.loads(l).get("tipo") == "decision"]
+        acceso = [d for d in decs if d["contexto"]["familia"] == "acceso_consumado"]
+        self.assertTrue(acceso, "ninguna decision de acceso consumado")
+        self.assertEqual(acceso[0].get("cadena", {}).get("regla"), "fuerza_bruta→acceso")
+
+    def test_decisiones_de_hace_mas_de_24h_no_cuentan(self):
+        with self._sin_variable():
+            regs, _ = self._correr(self.RECON + self.FALLOS)
+            previa = co.CadenaOrigen.desde_registros(regs)
+            tarde = [_cruda_t("2026-11-25T19:21:00+0000", "100600", ["intrusion"])]
+            _, decs = self._correr(tarde, cadena_origen=previa)
+        self.assertNotIn("cadena", decs[-1])

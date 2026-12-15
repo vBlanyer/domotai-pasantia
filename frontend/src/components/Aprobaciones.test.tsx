@@ -29,6 +29,42 @@ const boton = (nombre: string) => screen.getByRole("button", { name: nombre })
 // ids de las pendientes que la bandeja muestra en esta página
 const enBandeja = () => [...document.querySelectorAll("[data-pendiente]")].map((e) => e.getAttribute("data-pendiente"))
 
+describe("Aprobaciones: cadena del origen", () => {
+  const CAD = {
+    regla: "fuerza_bruta→acceso", fase_actual: "acceso", fase_avanzada: true, prioridad_antes: 3,
+    fases: [{ fase: "reconocimiento", hora: "2026-11-24T19:18:00Z", id_decision: "d-1", activo: "api-movil", desenlace: "contenida" },
+            { fase: "fuerza_bruta", hora: "2026-11-24T19:20:00Z", id_decision: "d-2", activo: "web-banking", desenlace: "contenida" }],
+  }
+  beforeEach(() => { h.watch = [] })
+
+  it("con cadena, el detalle enseña el bloque con la fase avanzada y la subida de prioridad", () => {
+    h.pendientes = [tarjeta({ severidad: 4, origen_ip: "198.51.100.10", activo: "web-banking", cadena: CAD })]
+    render(vista())
+    const bloque = screen.getByRole("region", { name: "Cadena de este origen" })
+    expect(within(bloque).getByText(/Fase avanzada: el atacante ya entró/)).toBeInTheDocument()
+    expect(within(bloque).getByText(/Prioridad subida de P3 a P4/)).toBeInTheDocument()
+    expect(within(bloque).getByText(/Reconocimiento contra api-movil/)).toBeInTheDocument()
+    expect(within(bloque).getByText("esta decisión")).toBeInTheDocument()
+  })
+
+  it("sin cadena no hay bloque", () => {
+    h.pendientes = [tarjeta({ origen_ip: "198.51.100.10", activo: "web-banking" })]
+    render(vista())
+    expect(screen.queryByRole("region", { name: "Cadena de este origen" })).not.toBeInTheDocument()
+  })
+
+  it("la lista no cambia: ni etiqueta ni filtro «Correlacionadas»", () => {
+    h.pendientes = [tarjeta({ origen_ip: "198.51.100.10", activo: "web-banking" })]
+    const { unmount } = render(vista())
+    const sin = document.querySelector("[data-pendiente]")?.textContent
+    unmount()
+    h.pendientes = [tarjeta({ origen_ip: "198.51.100.10", activo: "web-banking", cadena: CAD })]
+    render(vista())
+    expect(document.querySelector("[data-pendiente]")?.textContent).toBe(sin)
+    expect(screen.queryByText(/Correlacionadas/)).not.toBeInTheDocument()
+  })
+})
+
 describe("Aprobaciones: origen en vigilancia", () => {
   it("la tarjeta y su fila lo dicen, con la nota", () => {
     h.watch = [{ indicador: "198.51.100.11", nota: "revertida la contención BLOQUEAR_IP (s4)", agregado_en: "2026-11-23T16:00:00Z" }]

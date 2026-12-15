@@ -392,4 +392,6 @@ def construir(id_decision, timestamp, alerta, analisis_out, accion_prop, impacto
         **({"ttl_min": filtro_out["ttl_min"]} if filtro_out.get("ttl_min") is not None else {}),
         **({"regla_equipo": filtro_out["regla_equipo"]} if filtro_out.get("regla_equipo") else {}),
         **({"compromiso_contexto": analisis_out["compromiso_contexto"]} if analisis_out.get("compromiso_contexto") else {}),
+        # la cadena del origen (motor/correlacion), con la prioridad que tenía antes de subirla
+        **({"cadena": alerta["cadena"]} if alerta.get("cadena") else {}),
     }

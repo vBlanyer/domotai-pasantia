@@ -1497,6 +1497,7 @@ es `/opt/mdr/deploy/triaje.env.ejemplo`.
 | `TRIAJE_CORRELACION_LOGIN` | `0` apaga la correlación «login correcto tras fuerza bruta» (Anexo D). Encendida por defecto |
 | `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODELO` | Opcional (`--con-llm`): endpoint compatible OpenAI (servidor local o gateway privado de la empresa, p. ej. Pepo), credencial Bearer y nombre del modelo |
 | `LLM_TLS_INSEGURO`, `LLM_TLS_CA`, `LLAMA_ROL`, `LLM_SLOTS` | Opciones TLS para endpoints HTTPS internos, rol del mensaje (`system`/`user`) y concurrencia máxima hacia el LLM |
+| `TRIAJE_CORRELACION_CADENA` | `0` apaga la cadena del origen (Anexo D). Encendida por defecto |
 
 > **Nota:** no fijes `TRIAJE_CONSOLA_TOKEN` (un token compartido, sin nombre: nadie firmaría sus
 > acciones), `TRIAJE_SSH_MODO=password`, `TRIAJE_CONECTIVIDAD_ABIERTA`,
@@ -1567,6 +1568,13 @@ intrusión y su login llega suelto. El MDR lo correlaciona él: un login correct
 autenticación del mismo origen contra el mismo equipo en los 240 s anteriores pasa a acceso_consumado. La
 justificación termina con «…lo correlacionó el MDR». No toca los logins del propio MDR.
 `TRIAJE_CORRELACION_LOGIN=0` la apaga.
+
+**Cadena del origen.** El MDR recuerda 24 h las fases que ya decidió de cada origen. Si una fuerza bruta
+llega después de un reconocimiento del mismo origen, la prioridad sube un nivel; si un acceso consumado
+llega después de una fuerza bruta, sube a P4 y la decisión dice «fase avanzada: el atacante ya entró». No
+retiene nada: la acción y si espera o no a un analista son las mismas que sin la cadena. No encadena la IP
+de gestión, y una fase que el analista reclasificó como falso positivo no cuenta.
+`TRIAJE_CORRELACION_CADENA=0` la apaga.
 
 Lo que no encaja en ninguna familia se marca «no soportada» y no se actúa. Si es grave (nivel del SIEM
 igual o mayor que `continuidad.revisar_no_soportada_nivel`, 10 en la plantilla), pasa a un analista.

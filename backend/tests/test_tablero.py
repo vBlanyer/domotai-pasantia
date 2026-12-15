@@ -125,6 +125,19 @@ class TestEstadoYLector(unittest.TestCase):
         self.assertIn("encolado_en", vista)                      # se serializa al visor
         self.assertNotIn("alerta", vista)                        # el contexto interno no
 
+    def test_vista_pendiente_lleva_la_cadena_del_origen(self):
+        # La cadena del origen (motor/correlacion) se enseña en el detalle de Aprobaciones.
+        cad = {"regla": "fuerza_bruta→acceso", "fase_actual": "acceso", "fase_avanzada": True, "prioridad_antes": 3,
+               "fases": [{"fase": "fuerza_bruta", "hora": "2026-11-24T19:20:45+0000", "id_decision": "d-6",
+                          "activo": "web", "desenlace": "contenida"}]}
+        e = tablero.EstadoTablero()
+        e.encolar_decision({"clave": None, "severidad": 4, "alerta": {"activo": "web", "origen_ip": "1.2.3.4"},
+                            "decision": {"id_decision": "d-7", "cadena": cad}})
+        e.encolar_decision({"clave": ("x",), "severidad": 1, "alerta": {"activo": "web"}, "decision": {"id_decision": "d-8"}})
+        vistas = {v["id_decision"]: v for v in map(tablero._vista_pendiente, e.decisiones_pendientes())}
+        self.assertEqual(vistas["d-7"]["cadena"], cad)
+        self.assertIsNone(vistas["d-8"]["cadena"])
+
     def test_vista_pendiente_expone_el_resumen_de_la_decision(self):
         # La bandeja de Aprobaciones explica «por qué» (clase, confianza, ATT&CK, motivo) y anota la
         # traza con el id de la decisión; la decisión completa (contexto interno) sigue sin salir.

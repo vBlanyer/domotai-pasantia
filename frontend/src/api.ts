@@ -119,7 +119,19 @@ const PlanSchema = z.object({
     causa: CausaSchema.nullable().optional(), observacion: z.string().nullable().optional(),
   }).passthrough()).nullable().optional(),
 }).passthrough()
+// Cadena del origen (prototipo/motor/correlacion.CadenaOrigen): las fases previas del mismo origen que
+// esta decisión continúa. Solo sube la prioridad; la acción no cambia.
+export const CadenaSchema = z.object({
+  regla: z.string(), fase_actual: z.string(), fase_avanzada: z.boolean(),
+  prioridad_antes: z.number().nullable().optional(),
+  fases: z.array(z.object({
+    fase: z.string(), hora: z.string().nullable().optional(), id_decision: z.string().nullable().optional(),
+    activo: z.string().nullable().optional(), desenlace: z.string().nullable().optional(),
+  })),
+})
+export type Cadena = z.infer<typeof CadenaSchema>
 export const DetalleSchema = z.object({
+  cadena: CadenaSchema.nullable().optional(),
   id_decision: z.string().nullable().optional(),
   justificacion: z.string().nullable().optional(),
   version_justificador: z.string().nullable().optional(),
@@ -276,6 +288,7 @@ export const PendienteSchema = z.object({
   analisis_ampliado: AnalisisAmpliadoSchema.nullable().optional(),
   // estado de compromiso activo (activo destino u origen ya comprometido/en vigilancia)
   compromiso: CompromisoContextoSchema.nullable().optional(),
+  cadena: CadenaSchema.nullable().optional(),       // la cadena del origen, para el detalle
 })
 export const VerificacionSchema = z.object({
   ok: z.boolean(), roto_en: z.number().nullable().optional(), motivo: z.string().optional(),

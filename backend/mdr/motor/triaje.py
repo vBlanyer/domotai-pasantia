@@ -3,6 +3,7 @@
 import re
 
 from mdr.motor import analisis, politica, perfil as perfilm, correspondencia
+from mdr.motor import correlacion as correlacionm
 from mdr.servicio import traza
 
 def procesar(alerta, hallazgos, perfil_dict, perfil_nombre, catalogo, id_decision, timestamp,
@@ -19,13 +20,12 @@ def procesar(alerta, hallazgos, perfil_dict, perfil_nombre, catalogo, id_decisio
         just, version_just, pasajes = res, "plantilla-0", []
         consulta_rag, recuperacion_agentica = "", False
         descartada = None
-    correlacion = alerta.get("correlacion")
-    if correlacion and correlacion.get("texto"):
-        # La clase la decidió una correlación del MDR, no el SIEM (motor/correlacion): el analista lo lee.
-        # La frase va antes de la marca de origen del texto («[justificación de plantilla]»), si la hay.
-        frase = f"{correlacion['texto'][:1].upper()}{correlacion['texto'][1:]}."
+    anadidas = correlacionm.frases(alerta)
+    if anadidas:
+        # Lo decidió o lo matizó una correlación del MDR, no el SIEM (motor/correlacion): el analista lo lee.
+        # Las frases van antes de la marca de origen del texto («[justificación de plantilla]»), si la hay.
         cuerpo, marca = re.match(r"(.*?)\s*(\[[^\]]*\])?\s*$", just or "", re.S).groups()
-        just = " ".join(x for x in (f"{cuerpo.rstrip().rstrip('.')}." if cuerpo.strip() else "", frase, marca) if x)
+        just = " ".join(x for x in (f"{cuerpo.rstrip().rstrip('.')}." if cuerpo.strip() else "", *anadidas, marca) if x)
     accion, params = politica.proponer(clas["clase"], alerta)
     impacto = catalogo[accion]["impacto"] if accion else "ninguno"
     filtro = perfilm.filtrar(perfil_dict, accion, params, catalogo, alerta.get("activo"),
@@ -65,6 +65,10 @@ def procesar(alerta, hallazgos, perfil_dict, perfil_nombre, catalogo, id_decisio
                     # cambia clase/accion/filtro): se calcula con el contexto ya enriquecido.
                     "aviso": analisis.aviso_vigilancia(ctx, clas["clase"]),
                     **({"compromiso_contexto": aviso_comp} if aviso_comp else {})}
+    # Cadena del origen (motor/correlacion): solo sube la prioridad; acción y filtro quedan como estaban.
+    if alerta.get("cadena"):
+        alerta = {**alerta, "cadena": {**alerta["cadena"], "prioridad_antes": analisis_out.get("prioridad")}}
+        analisis_out["prioridad"] = correlacionm.endurecer_prioridad(analisis_out.get("prioridad"), alerta)
     version_perfil = perfil_dict.get("version", "v0")
     return traza.construir(id_decision, timestamp, alerta, analisis_out, accion, impacto, perfil_nombre, filtro,
                             version_perfil=version_perfil, contexto=ctx)

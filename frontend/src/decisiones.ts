@@ -2,6 +2,7 @@
 // desenlace y el recorrido de la decisión en seis pasos (alerta → clasificación → propuesta → política
 // → analista → ejecución). La vista Trazas es la de la integridad; esta, la de cómo razonó el motor.
 import type { Decision, Detalle } from "@/api"
+import { recorridoCadena } from "@/cadena"
 import { contencionDe, etiquetaClase, filtroLegible, type EstadoContencion, quienDecidio, esperaTexto, VERBO_VEREDICTO } from "@/datos"
 
 const horaLocal = (iso?: string | null) => (iso ? new Date(iso).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : null)
@@ -105,7 +106,9 @@ export function pasosDe(d: Decision, det: Detalle | null): Paso[] {
       etiqueta: d.confianza != null ? `confianza ${d.confianza}` : undefined,
       texto: `${d.clase ? etiquetaClase(d.clase) : "—"}${d.prioridad ? ` · prioridad P${d.prioridad}` : ""}`
         + (d.clase_reclasificada ? ` · el analista la corrigió a ${etiquetaClase(d.clase_reclasificada)}` : "")
-        + (avisoCompromiso ? ` · ${avisoCompromiso}` : "") },
+        + (avisoCompromiso ? ` · ${avisoCompromiso}` : "")
+        // la cadena del origen (backend/mdr/motor/correlacion): solo subió la prioridad
+        + (det?.cadena ? ` · forma parte de una cadena del mismo origen: ${recorridoCadena(det.cadena)}` : "") },
     { titulo: "Propuesta del motor", estado: cascada.length ? "aviso" : propuesta ? "ok" : "neutro",
       texto: `${propuesta ?? "ninguna acción"}${det?.impacto_determinado?.nivel ? ` · impacto ${det.impacto_determinado.nivel}` : ""}`
         + (cascada.length ? ` · tumba en cascada: ${cascada.join(", ")}` : "") },
