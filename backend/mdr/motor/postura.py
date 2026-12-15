@@ -21,11 +21,14 @@ def _protocolos(servicio):
     return _PROTOCOLOS.get(servicio, frozenset({servicio}))
 
 
-def postura_de(hallazgos, activo, servicio):
-    # I1: la alerta no identifica el servicio atacado -> caso gris, no FP.
+def postura_de(hallazgos, activo, servicio, puerto=None):
+    """`puerto`: el puerto atacado, si la alerta lo trae. Un puerto abierto en el escaneo expone el
+    servicio aunque los nombres no casen: el SIEM nombra por el programa que escribió el log
+    (`ossec-swift`) y Nmap por el protocolo que adivina (`nimhub`). Sin puerto, se compara por nombre."""
+    # I1: la alerta no identifica el servicio atacado (ni por nombre ni por puerto) -> caso gris, no FP.
     # Adivinar aquí (asumir "no coincide con nada abierto" = no expuesto)
     # corrompería el ground truth en silencio.
-    if not servicio or servicio == "desconocido":
+    if (not servicio or servicio == "desconocido") and puerto is None:
         return None
     nodos = hallazgos.get("nodos", {})
     # I2: un nodo ausente de "nodos" es "no escaneado con éxito" (desconocido
@@ -33,15 +36,25 @@ def postura_de(hallazgos, activo, servicio):
     # del nodo cuando el escaneo falla, precisamente para caer en esta rama.
     if activo not in nodos:
         return None  # nodo desconocido → caso gris, decide un humano
-    servicios = {s.get("servicio") for s in nodos[activo] if s.get("estado") == "open"}
-    return {"expuesto": bool(_protocolos(servicio) & servicios), "servicios_abiertos": sorted(servicios)}
+    sin_nombre = not servicio or servicio == "desconocido"
+    if sin_nombre and not any(s.get("puerto") == puerto for s in nodos[activo]):
+        return None  # solo hay puerto y el auditor no lo escaneó: no se sabe (RNF-07), decide un humano
+    abiertos = [s for s in nodos[activo] if s.get("estado") == "open"]
+    servicios = {s.get("servicio") for s in abiertos}
+    expuesto = bool(_protocolos(servicio) & servicios)
+    p = {"expuesto": expuesto, "servicios_abiertos": sorted(servicios)}
+    en_puerto = next((s.get("servicio") for s in abiertos if puerto is not None and s.get("puerto") == puerto), None)
+    if en_puerto is not None:
+        p["expuesto"] = True
+        p["servicio_en_puerto"] = en_puerto   # el nombre del auditor: no se repite en «otros expuestos»
+    return p
 
 def otros_servicios_expuestos(postura, servicio):
     """Otros servicios abiertos del activo, distintos del atacado — contexto que enriquece la
     justificación (RF-02). Vacío si no hay postura, no está expuesto, o no se conocen otros."""
     if not postura or not postura.get("expuesto"):
         return []
-    propios = _protocolos(servicio)
+    propios = _protocolos(servicio) | ({postura["servicio_en_puerto"]} if postura.get("servicio_en_puerto") else set())
     return [s for s in postura.get("servicios_abiertos", []) if s not in propios]
 
 def resumen_otros_expuestos(postura, servicio, tope=4):

@@ -38,6 +38,13 @@ capítulo de resultados, y `evaluacion/resultados/`).
   `documentacion/05-fase5-implementacion-del-prototipo/observaciones-revision-15-11.md`, junto a su plan.
 
 ### Corregido
+- **La postura compara también por el puerto atacado.** El SIEM nombra el servicio por el programa que
+  escribió el log (`ossec-swift`) y Nmap por el protocolo que adivina (`nimhub`). Al no casar los nombres,
+  un sondeo real al SWIFT o al HSM del banco salía «servicio no expuesto» (falso positivo) en vez de
+  reconocimiento con bloqueo de la IP. Ahora, si la alerta trae el puerto (`puerto_destino`), un puerto
+  abierto en el escaneo basta. Sin nombre, un puerto que el auditor no escaneó sigue en gris (decide un
+  humano). Los decodificadores de SWIFT y HSM del banco extraen el puerto. Las cifras canónicas no se
+  mueven: ninguna alerta del dataset trae puerto.
 - **«Prioridad +1» solo cuando la prioridad subió de verdad.** El aviso de un origen comprometido decía
   «prioridad elevada +1» aunque la prioridad ya estuviera en el máximo (4), que es lo habitual en las
   familias graves, y también en las tarjetas de Aprobaciones decididas antes de marcar el equipo, cuya

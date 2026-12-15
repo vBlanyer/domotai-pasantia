@@ -70,7 +70,7 @@ def _compromisos_en_perfil(alerta, perfil):
 
 def enriquecer(alerta, hallazgos, perfil):
     activo = alerta.get("activo")
-    postura = postura_de(hallazgos, activo, alerta.get("servicio"))
+    postura = postura_de(hallazgos, activo, alerta.get("servicio"), alerta.get("puerto_destino"))
     # Criticidad del SERVICIO atacado (no solo la del equipo): un golpe a un servicio crítico pesa
     # más. Fallback a la del activo cuando el servicio no declara criticidad propia (RF-17).
     criticidad = servicios.criticidad_servicio(perfil, activo, alerta.get("servicio"), hallazgos)

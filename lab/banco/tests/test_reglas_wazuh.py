@@ -62,3 +62,21 @@ class TestReglasDeServicio(unittest.TestCase):
         for nombre in ("banco-swift", "banco-hsm"):
             self.assertIn(nombre, por_nombre, f"falta el decoder {nombre}")
             self.assertIn("srcip", (por_nombre[nombre].findtext("order") or ""))
+
+    def test_decoders_de_swift_y_hsm_sacan_el_puerto_atacado(self):
+        """Sin el puerto, el motor compara la postura por nombre (ossec-swift contra el nimhub de Nmap)
+        y el sondeo salía falso positivo. Se traduce la regex de Wazuh a la de Python para probarla."""
+        import re
+        from lab.banco import casos
+        por_nombre = {d.get("name"): d for d in _decoders().iter("decoder")}
+        for nombre, puerto in (("banco-swift", 48002), ("banco-hsm", 9000)):
+            d = por_nombre[nombre]
+            campos = [c.strip() for c in (d.findtext("order") or "").split(",")]
+            self.assertIn("dstport", campos, nombre)
+            linea = casos.SERVICIOS_ATACABLES[puerto]["fn"]("-", "203.0.113.62", puerto)
+            cuerpo = linea.split(": ", 1)[1].split("' >>")[0]
+            m = re.search(d.findtext("regex").replace("\\S", "\\S"), cuerpo)
+            self.assertIsNotNone(m, f"{nombre}: la regex no casa con {cuerpo!r}")
+            valores = dict(zip(campos, m.groups()))
+            self.assertEqual(valores["dstport"], str(puerto))
+            self.assertEqual(valores["srcip"], "203.0.113.62")

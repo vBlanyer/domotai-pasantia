@@ -85,3 +85,42 @@ class TestNombresDeServicioFtp(unittest.TestCase):
     def test_sin_ftp_abierto_sigue_sin_exponer(self):
         self.assertFalse(postura.postura_de(self.H, "otro", "vsftpd")["expuesto"])
 
+
+
+class TestPosturaPorPuerto(unittest.TestCase):
+    """El SIEM nombra el servicio por el programa que escribió el log (ossec-swift) y el auditor por el
+    protocolo que adivina Nmap (nimhub). Si la alerta trae el puerto atacado, el puerto abierto en el
+    escaneo basta: sin esto, un sondeo real al SWIFT del banco salía «no expuesto» (falso positivo)."""
+    H = {"nodos": {"swift-alliance": [{"puerto": 22, "servicio": "ssh", "estado": "open"},
+                                      {"puerto": 48002, "servicio": "nimhub", "estado": "open"},
+                                      {"puerto": 1521, "servicio": "oracle", "estado": "closed"}]}}
+
+    def test_el_puerto_abierto_expone_aunque_el_nombre_no_case(self):
+        p = postura.postura_de(self.H, "swift-alliance", "ossec-swift", puerto=48002)
+        self.assertTrue(p["expuesto"])
+
+    def test_un_puerto_cerrado_o_no_escaneado_no_expone(self):
+        self.assertFalse(postura.postura_de(self.H, "swift-alliance", "ossec-db", puerto=1521)["expuesto"])
+        self.assertFalse(postura.postura_de(self.H, "swift-alliance", "ossec-x", puerto=9999)["expuesto"])
+
+    def test_sin_puerto_se_sigue_comparando_por_nombre(self):
+        self.assertFalse(postura.postura_de(self.H, "swift-alliance", "ossec-swift")["expuesto"])
+        self.assertTrue(postura.postura_de(self.H, "swift-alliance", "ssh")["expuesto"])
+
+    def test_servicio_desconocido_con_puerto_decide_por_el_puerto(self):
+        self.assertTrue(postura.postura_de(self.H, "swift-alliance", "desconocido", puerto=48002)["expuesto"])
+        self.assertIsNone(postura.postura_de(self.H, "swift-alliance", "desconocido"))   # sin puerto: gris
+
+    def test_servicio_desconocido_y_puerto_no_escaneado_es_gris(self):   # RNF-07: no inferir
+        self.assertIsNone(postura.postura_de(self.H, "swift-alliance", "desconocido", puerto=9999))
+
+    def test_los_otros_expuestos_no_repiten_el_servicio_del_puerto(self):
+        p = postura.postura_de(self.H, "swift-alliance", "ossec-swift", puerto=48002)
+        self.assertEqual(postura.otros_servicios_expuestos(p, "ossec-swift"), ["ssh"])
+
+    def test_enriquecer_pasa_el_puerto_de_la_alerta(self):
+        from mdr.motor import analisis
+        alerta = {"activo": "swift-alliance", "servicio": "ossec-swift", "puerto_destino": 48002,
+                  "familia": "reconocimiento", "origen_ip": "203.0.113.62"}
+        ctx = analisis.enriquecer(alerta, self.H, {})
+        self.assertTrue(ctx["postura"]["expuesto"])
