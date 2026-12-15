@@ -271,8 +271,9 @@ class TestDemo(unittest.TestCase):
         i_cdb = objetivos.index("core-db") + 1                     # core-db presta sql (1521), no web
         tipos = casos.tipos_para(red.SERVICIOS["core-db"]["puertos"])
         self.assertNotIn("exploit_web", [t["clave"] for t in tipos])
-        # elegir el "cuarto tipo" ya no existe: la opción 4 es inválida y cancela
-        self.assertIsNone(demo.elegir_a_medida(self._resp([str(i_cdb), "4"])))
+        self.assertIn("sqli", [t["clave"] for t in tipos])          # core-db sí tiene su ataque de servicio
+        # hay 4 tipos (ssh, recon, telnet, sqli): la opción 5 no existe y cancela
+        self.assertIsNone(demo.elegir_a_medida(self._resp([str(i_cdb), "5"])))
 
     def test_elegir_a_medida_cancela_con_cero(self):
         self.assertIsNone(demo.elegir_a_medida(self._resp(["0"])))
@@ -368,11 +369,11 @@ class TestTandaContinua(unittest.TestCase):
     def _ids_lanzados(self, lineas):
         """Los ids de ataque en el orden en que la tanda los narró ('  [N] vuelta V · ID — ...')."""
         import re
-        return [m.group(1) for l in lineas for m in [re.search(r"· (\S+) —", l)] if m]
+        return [m.group(1) for l in lineas for m in [re.search(r"[·(]\s*(\S+) —", l)] if m]
 
     def _pool_por_vuelta(self):
         rotables = demo.casos_de_tanda()
-        return len(rotables) + len(demo.ATAQUES_HOST)
+        return len(rotables) + len(demo.ATAQUES_HOST) + 1   # +1: el movimiento lateral (ítem compuesto)
 
     def test_para_tras_las_vueltas_pedidas_y_cubre_todas_las_familias(self):
         llamadas, ejecutar = self._fake()
@@ -551,6 +552,109 @@ class TestDetalleDeComandos(unittest.TestCase):
         out = self._main_out(["v", "2", "N", "0"], ejecutar)           # v apaga; luego lanza D1
         self.assertIn("Detalle de comandos: OFF", out)
         self.assertNotIn("↳", out)
+
+
+
+class TestCampanas(unittest.TestCase):
+    def _fake(self):
+        llamadas = []
+        def ejecutar(args, **kw):
+            llamadas.append(args)
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return llamadas, ejecutar
+
+    def test_campana_lateral_comete_el_origen_y_luego_ataca_desde_el(self):
+        pasos = demo.campana_lateral("taquilla", "web-banking")
+        self.assertEqual(len(pasos), 2)
+        self.assertEqual(pasos[1]["origen"], red.NODOS["taquilla"]["ip"])     # ataca DESDE taquilla
+        self.assertNotEqual(pasos[1]["origen"], demo.IP_EXTERNA)
+        self.assertEqual(pasos[1]["destino_ip"], red.NODOS["web-banking"]["ip"])
+
+    def test_campana_cadena_son_tres_pasos_desde_la_misma_ip_sin_exfil(self):
+        pasos = demo.campana_cadena("web-banking")
+        self.assertEqual(len(pasos), 3)
+        self.assertEqual({p["origen"] for p in pasos}, {demo.IP_EXTERNA})      # misma IP externa en los tres
+        titulos = " ".join(p["titulo"].lower() for p in pasos)
+        for fase in ("reconocimiento", "fuerza bruta", "acceso"):
+            self.assertIn(fase, titulos, fase)
+        self.assertNotIn("exfil", titulos)
+
+    def test_lanzar_campana_narra_cada_paso_y_cuenta(self):
+        llamadas, ejecutar = self._fake()
+        salida = io.StringIO()
+        r = demo.lanzar_campana(demo.campana_cadena("web-banking"), ejecutar=ejecutar,
+                                dormir=lambda *_: None, escribir=salida.write, gap=0)
+        self.assertEqual(r["pasos"], 3)
+        self.assertIn("▶", salida.getvalue())                                 # usa la cabecera de la consola
+
+    def test_bloqueo_de_cuenta_se_mapea_a_abuso_de_cuenta(self):
+        from mdr.entrada import adaptador_wazuh as ad
+        llamadas, ejecutar = self._fake()
+        demo.ataque_bloqueo_cuenta(ejecutar=ejecutar)
+        cmd = llamadas[0][-1]
+        self.assertIn("ossec-lockout", cmd)
+        self.assertEqual(ad.familia_de({"groups": ["account_changed"]}), "abuso_de_cuenta")
+
+
+
+class TestIntegracion(unittest.TestCase):
+    def _resp(self, respuestas):
+        r = iter(respuestas)
+        return lambda _="": next(r)
+
+    def _fake(self):
+        llamadas = []
+        def ejecutar(args, **kw):
+            llamadas.append(args)
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return llamadas, ejecutar
+
+    def test_el_menu_a_medida_ofrece_el_ataque_de_servicio_solo_en_su_puerto(self):
+        titulos_swift = [t["titulo"] for t in casos.tipos_para([48002])]
+        self.assertTrue(any("SWIFT" in t for t in titulos_swift))
+        titulos_coredb = [t["titulo"] for t in casos.tipos_para([1521])]
+        self.assertFalse(any("SWIFT" in t for t in titulos_coredb))      # Review Focus 1
+        self.assertTrue(any("SQL" in t for t in titulos_coredb))
+
+    def test_la_tanda_continua_incluye_el_lateral_en_el_pool(self):
+        llamadas, ejecutar = self._fake()
+        salida = io.StringIO()
+        demo.tanda_continua(ejecutar=ejecutar, dormir=lambda *_: None, restaurar_cada=0,
+                            vueltas=1, escribir=salida.write)
+        self.assertIn("movimiento lateral", salida.getvalue())           # el lateral aparece en el soak
+
+    def test_auto_y_continuo_usan_la_consola(self):
+        _, ejecutar = self._fake()
+        salida = io.StringIO()
+        demo.tanda_automatica(ejecutar=ejecutar, dormir=lambda *_: None, escribir=salida.write)
+        self.assertIn("▶", salida.getvalue())
+
+    def test_elegir_un_ataque_de_servicio_construye_su_caso_sin_estrellarse(self):
+        # Crítico: elegir SQLi contra core-db (objetivo 4, tipo 4 = sqli, origen 1 = internet) debe
+        # construir el caso de servicio, no lanzar StopIteration.
+        objetivos = sorted(red.NODOS)
+        i_cdb = objetivos.index("core-db") + 1
+        caso = demo.elegir_a_medida(self._resp([str(i_cdb), "4", "1"]))
+        self.assertIsNotNone(caso)
+        self.assertEqual(caso["id"], "SQLI")
+        self.assertEqual(caso["ataque"][0], "core-db")          # el log se inyecta en el destino
+
+    def test_las_tandas_no_pintan_None_como_familia(self):
+        _, ejecutar = self._fake()
+        salida = io.StringIO()
+        demo.tanda_automatica(ejecutar=ejecutar, dormir=lambda *_: None, escribir=salida.write)
+        self.assertNotIn("None ·", salida.getvalue())
+        self.assertIn("espera del MDR: bloquea la IP del atacante", salida.getvalue())   # un rojo con familia
+
+    def test_la_tanda_imprime_el_resumen_de_tres_cortes(self):
+        _, ejecutar = self._fake()
+        salida = io.StringIO()
+        demo.tanda_continua(ejecutar=ejecutar, dormir=lambda *_: None, restaurar_cada=0,
+                            vueltas=1, escribir=salida.write)
+        t = salida.getvalue().lower()
+        self.assertIn("por familia", t)
+        self.assertIn("por servicio", t)
+        self.assertIn("por origen", t)
 
 
 if __name__ == "__main__":

@@ -35,7 +35,8 @@ class TestAtaqueAMedida(unittest.TestCase):
         self.assertTrue(web <= set(claves([443, 80])))         # web-banking: todos los web
         self.assertTrue(web <= set(claves([8080])))            # atm
         for p in ([1521], [443], [], None):                    # ssh/recon/telnet, siempre
-            self.assertEqual({"fuerza_bruta", "recon", "telnet"}, set(claves(p)) - web)
+            self.assertTrue({"fuerza_bruta", "recon", "telnet"} <= set(claves(p)))
+        self.assertIn("sqli", claves([1521]))                  # y el ataque de servicio de su puerto
 
     def test_caso_a_medida_externo_ssh_trae_ataque_origen_y_deshacer(self):
         c = casos.caso_a_medida("fuerza_bruta", "internet", "198.51.100.10", "web-banking", "10.10.0.10")
@@ -78,6 +79,30 @@ class TestAtaquesWebRealistas(unittest.TestCase):
     def test_sqli_sigue_igual(self):
         _, cmd = casos._exploit_web("internet", "10.10.0.10")
         self.assertIn("OR", cmd); self.assertIn("10.10.0.10", cmd)
+
+
+
+class TestAtaquesDeServicio(unittest.TestCase):
+    def test_ataque_db_escribe_la_firma_sql_en_el_auth_log_del_destino(self):
+        cmd = casos._ataque_db("10.50.0.10", "198.51.100.10")
+        self.assertIn("sql injection", cmd.lower())
+        self.assertIn("/var/log/banco/auth.log", cmd)
+
+    def test_ataque_swift_y_hsm_llevan_el_srcip_del_atacante(self):
+        self.assertIn("src=198.51.100.10", casos._ataque_swift("10.30.0.10", "198.51.100.10"))
+        self.assertIn("src=198.51.100.10", casos._ataque_hsm("10.60.0.10", "198.51.100.10"))
+
+    def test_servicios_atacables_cubre_los_puertos_1521_48002_9000(self):
+        self.assertEqual(set(casos.SERVICIOS_ATACABLES), {1521, 48002, 9000})
+        self.assertFalse(casos.SERVICIOS_ATACABLES[1521]["bloquea"])     # SQLi se enruta
+        self.assertTrue(casos.SERVICIOS_ATACABLES[48002]["bloquea"])     # SWIFT se contiene
+        self.assertEqual(casos.SERVICIOS_ATACABLES[9000]["familia"], "reconocimiento")
+
+    def test_caso_servicio_contenido_lleva_su_deshacer_y_el_origen(self):
+        c = casos.caso_servicio(48002, "internet", "198.51.100.10", "swift-alliance", "10.30.0.10")
+        self.assertEqual(c["origen"], "198.51.100.10")
+        self.assertEqual(c["ataque"][0], "swift-alliance")               # el log se escribe en el destino
+        self.assertTrue(c["deshacer"])                                   # se contiene -> quita el DROP
 
 
 if __name__ == "__main__":

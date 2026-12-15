@@ -267,6 +267,12 @@ capítulo de resultados, y `evaluacion/resultados/`).
     mueven. Coste medido: 0,13 ms por incidente con 20 equipos marcados.
   - Validado en vivo en el banco (14/12): FIM en middleware, K1 desde middleware, bloqueo automático de
     web-banking marcado, remediación y reapertura.
+- **Lanzador de ataques del banco v2.** Consola más clara (cabecera por ataque con origen → destino,
+  servicio y qué espera que haga el MDR; resumen por familia, servicio y origen; la tabla familia→respuesta
+  está anclada a `backend/mdr/familias.yml` por una prueba). Ataques nuevos: **movimiento lateral**
+  (`banco.sh atacar lateral`), **cadena** de un mismo origen (`atacar cadena`), **bloqueo de cuenta**, y un
+  ataque **por servicio** (SQLi a Oracle 1521 enrutado; SWIFT 48002 y HSM 9000 contenidos con su decoder y
+  regla de Wazuh). Todo en `lab/banco/` y `lab/wazuh/`; el motor y la consola no se tocan.
 - **Login correcto tras fuerza bruta: lo correlaciona el MDR.** La regla de fuerza bruta de Wazuh (5763)
   calla 60 s para todos los orígenes; un segundo ataque en ese minuto no dejaba la intrusión (100600) y su
   login llegaba suelto como `no_soportada`. Ahora un login correcto con ≥ 5 fallos del mismo origen contra

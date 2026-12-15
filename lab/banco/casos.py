@@ -98,7 +98,11 @@ def tipos_para(puertos):
     """Los tipos de ataque que tienen sentido contra un objetivo con esos puertos: la explotación
     web solo si presta un servicio HTTP; SSH, reconocimiento y telnet siempre."""
     tiene_web = bool(set(puertos or ()) & PUERTOS_WEB)
-    return [t for t in TIPOS_ATAQUE if tiene_web or not t["web"]]
+    base = [t for t in TIPOS_ATAQUE if tiene_web or not t["web"]]
+    # y el ataque de servicio de cada puerto presente en el objetivo (solo en su puerto): Review Focus 1.
+    servicios = [{"clave": SERVICIOS_ATACABLES[p]["clave"], "titulo": SERVICIOS_ATACABLES[p]["titulo"],
+                  "puerto": p, "servicio": True} for p in (puertos or ()) if p in SERVICIOS_ATACABLES]
+    return base + servicios
 
 
 def caso_a_medida(tipo, origen_nodo, origen_ip, destino_nodo, destino_ip, puerto=None):
@@ -124,12 +128,12 @@ CASOS = [
      "preparar": [("core-db", "pkill -f 'servicio.py --nombre core-db'")],
      "esperado": {"caen": K1_CAEN | {"core-db"}},
      "deshacer": [("core-db", "REARRANCAR")]},
-    {"nivel": "vivo", "id": "D1", "titulo": "Atacante externo contra web-banking: bloqueo automatico",
+    {"nivel": "vivo", "id": "D1", "familia": "acceso_credenciales", "titulo": "Atacante externo contra web-banking: bloqueo automatico",
      "ataque": _fuerza_bruta("internet", "10.10.0.10"), "origen": "198.51.100.10", "destino_ip": "10.10.0.10",
      "esperado": {"requiere_humano": False, "accion_final": "BLOQUEAR_IP", "preguntas": 0,
                   "regla": ("web-banking", "-A INPUT -s 198.51.100.10/32 -j DROP"), "caen": set()},
      "deshacer": [("web-banking", "iptables -D INPUT -s 198.51.100.10 -j DROP")]},
-    {"nivel": "vivo", "id": "A1", "titulo": "Equipo interno (taquilla) contra web-banking: retenida, el analista rechaza",
+    {"nivel": "vivo", "id": "A1", "familia": "acceso_credenciales", "titulo": "Equipo interno (taquilla) contra web-banking: retenida, el analista rechaza",
      "ataque": _fuerza_bruta("taquilla", "10.10.0.10"), "origen": "10.200.0.10", "destino_ip": "10.10.0.10", "menu": "2",
      "esperado": {"requiere_humano": True, "veredicto": "rechazar", "preguntas": 1,
                   "sin_reglas": True, "caen": set()},
@@ -137,7 +141,7 @@ CASOS = [
     # Bloquear la IP del middleware en core-db avisa ahora la cascada de sus dependientes DECLARADOS
     # (api-movil, web-banking). `atm` también cae en el laboratorio pero NO se predice: su dependencia
     # de middleware no está declarada en el perfil (K3, limitación aparte del inventario).
-    {"nivel": "vivo", "id": "K1", "titulo": "middleware comprometido contra core-db: aprobado; avisa la cascada de dependencias",
+    {"nivel": "vivo", "id": "K1", "familia": "acceso_credenciales", "titulo": "middleware comprometido contra core-db: aprobado; avisa la cascada de dependencias",
      "ataque": _fuerza_bruta("middleware", "10.50.0.10"), "origen": "10.40.0.10", "destino_ip": "10.50.0.10", "menu": "1",
      "esperado": {"requiere_humano": True, "veredicto": "aprobar", "preguntas": 1,
                   "prediccion_cascada": ["api-movil", "middleware", "web-banking"],
@@ -155,17 +159,17 @@ CASOS = [
                   ("web-banking", "iptables -D INPUT -s 198.51.100.10 -j DROP")]},
 
     # Cobertura de familias EN VIVO (además de la fuerza bruta): reconocimiento y explotación conocida.
-    {"nivel": "vivo", "id": "RECON", "titulo": "Reconocimiento externo (escaneo SSH) -> VP, se contiene",
-     "ataque": _recon("internet", "10.10.0.10"), "origen": "198.51.100.10",
+    {"nivel": "vivo", "id": "RECON", "familia": "reconocimiento", "titulo": "Reconocimiento externo (escaneo SSH) -> VP, se contiene",
+     "ataque": _recon("internet", "10.10.0.10"), "origen": "198.51.100.10", "destino_ip": "10.10.0.10",
      "esperado": {"clase": "vp_reconocimiento", "accion_final": "BLOQUEAR_IP",
                   "regla": ("web-banking", "-A INPUT -s 198.51.100.10/32 -j DROP"), "caen": set()},
      "deshacer": [("web-banking", "iptables -D INPUT -s 198.51.100.10 -j DROP")]},
-    {"nivel": "vivo", "id": "EXPLOIT", "titulo": "Explotación conocida (SQLi web) -> amenaza enrutada, sin contener",
-     "ataque": _exploit_web("internet", "10.10.0.10"), "origen": "198.51.100.10",
+    {"nivel": "vivo", "id": "EXPLOIT", "familia": "explotacion_conocida", "titulo": "Explotación conocida (SQLi web) -> amenaza enrutada, sin contener",
+     "ataque": _exploit_web("internet", "10.10.0.10"), "origen": "198.51.100.10", "destino_ip": "10.10.0.10",
      "esperado": {"clase": "amenaza_enrutada", "accion_final": None, "sin_reglas": True, "caen": set()},
      "deshacer": []},
-    {"nivel": "vivo", "id": "TELNET", "titulo": "Servicio telnet EXPUESTO en atm -> VP, se contiene",
-     "ataque": _telnet("internet", "10.210.0.10"), "origen": "198.51.100.10",
+    {"nivel": "vivo", "id": "TELNET", "familia": "servicio_expuesto", "titulo": "Servicio telnet EXPUESTO en atm -> VP, se contiene",
+     "ataque": _telnet("internet", "10.210.0.10"), "origen": "198.51.100.10", "destino_ip": "10.210.0.10",
      "esperado": {"clase": "vp_intento_acceso", "accion_final": "BLOQUEAR_IP",
                   "regla": ("atm", "-A INPUT -s 198.51.100.10/32 -j DROP"), "caen": set()},
      "deshacer": [("atm", "iptables -D INPUT -s 198.51.100.10 -j DROP")]},
@@ -282,3 +286,47 @@ CASOS = [
      "perfil_sintetico": {"activos": {"a": {"depende_de": ["b"]}, "b": {"depende_de": ["a"]}}},
      "esperado": {"termina": True}},
 ]
+
+
+# --- Ataques POR SERVICIO (frente 3 del diseño banco-ataques) -----------------------------------
+# Cada servicio del banco recibe un ataque con firma propia. El ataque escribe en el auth.log del
+# DESTINO la línea que un IDS/monitor del servicio levantaría (mismo patrón que exfil/malware), con el
+# `src=<ip>` del atacante cuando la respuesta es contener. Su regla de Wazuh (grupo) decide la familia:
+#   - Oracle 1521 (SQLi): grupo `attack` -> explotacion_conocida -> ENRUTADA a appsec (no bloquea).
+#   - SWIFT 48002 / HSM 9000: grupo `recon` -> reconocimiento -> BLOQUEAR_IP (contiene). Decoder saca srcip.
+# No se toca el motor: `servicio_expuesto` solo lo alcanza telnet, así que los contenidos van a recon.
+_AUTH_LOG = "/var/log/banco/auth.log"
+
+
+def _ataque_db(destino_ip, src_ip, puerto=1521):
+    linea = f"ossec-db[1600]: sql injection attempt on {puerto}: \"' OR '1'='1\" src={src_ip}"
+    return f"echo \"{linea}\" >> {_AUTH_LOG}"
+
+
+def _ataque_swift(destino_ip, src_ip, puerto=48002):
+    linea = f"ossec-swift[1700]: unauthorized gateway probe on {puerto}: src={src_ip}"
+    return f"echo '{linea}' >> {_AUTH_LOG}"
+
+
+def _ataque_hsm(destino_ip, src_ip, puerto=9000):
+    linea = f"ossec-hsm[1800]: unauthorized key access on {puerto}: src={src_ip}"
+    return f"echo '{linea}' >> {_AUTH_LOG}"
+
+
+SERVICIOS_ATACABLES = {
+    1521:  {"clave": "sqli",  "titulo": "SQL injection contra Oracle (1521)",             "fn": _ataque_db,    "bloquea": False, "familia": "explotacion_conocida"},
+    48002: {"clave": "swift", "titulo": "sondeo no autorizado de la pasarela SWIFT (48002)", "fn": _ataque_swift, "bloquea": True,  "familia": "reconocimiento"},
+    9000:  {"clave": "hsm",   "titulo": "acceso no autorizado al HSM (9000)",             "fn": _ataque_hsm,   "bloquea": True,  "familia": "reconocimiento"},
+}
+
+
+def caso_servicio(puerto, origen_nodo, origen_ip, destino_nodo, destino_ip):
+    """Caso 'vivo' del ataque de servicio del `puerto` contra `destino_nodo`, lanzado por `origen_nodo`
+    (IP `origen_ip`). El log se inyecta en el DESTINO (es su servicio el que lo registra)."""
+    s = SERVICIOS_ATACABLES[puerto]
+    cmd = s["fn"](destino_ip, origen_ip, puerto)
+    deshacer = [(destino_nodo, f"iptables -D INPUT -s {origen_ip} -j DROP")] if s["bloquea"] else []
+    return {"id": s["clave"].upper(), "nivel": "vivo",
+            "titulo": f"{s['titulo']} desde {origen_nodo} contra {destino_nodo}",
+            "ataque": (destino_nodo, cmd), "origen": origen_ip, "destino_ip": destino_ip,
+            "deshacer": deshacer, "familia": s["familia"], "servicio": f"{s['clave']}:{puerto}"}

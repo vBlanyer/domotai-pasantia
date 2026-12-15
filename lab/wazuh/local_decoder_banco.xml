@@ -20,3 +20,20 @@
   <regex offset="after_prematch">^src=(\S+) dst=(\S+)</regex>
   <order>srcip, dstip</order>
 </decoder>
+
+<!-- Ataques por servicio contenidos (SWIFT, HSM): sacan el srcip del atacante de la linea
+     "ossec-swift[...]: ... src=<ip>" para que el MDR sepa a quien bloquear (BLOQUEAR_IP). El de Oracle
+     (ossec-db) se enruta y no necesita srcip (como ossec-vt de malware). -->
+<decoder name="banco-swift">
+  <program_name>^ossec-swift</program_name>
+  <prematch>src=</prematch>
+  <regex offset="after_prematch">^(\S+)</regex>
+  <order>srcip</order>
+</decoder>
+
+<decoder name="banco-hsm">
+  <program_name>^ossec-hsm</program_name>
+  <prematch>src=</prematch>
+  <regex offset="after_prematch">^(\S+)</regex>
+  <order>srcip</order>
+</decoder>

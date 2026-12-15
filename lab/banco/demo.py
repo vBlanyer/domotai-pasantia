@@ -45,7 +45,7 @@ import subprocess
 import sys
 import time
 
-from lab.banco import casos, red
+from lab.banco import casos, consola, red
 
 P = "clab-banco"
 ESPERA_WAZUH = 65          # la regla 5763 de Wazuh se silencia 60 s tras dispararse
@@ -201,9 +201,12 @@ def ataque_acceso_consumado(destino="web-banking", src_ip=IP_EXTERNA, ejecutar=s
     # 10 fallos ESPACIADOS (para que la frecuencia de fuerza bruta 5763 acumule en su ventana y Wazuh
     # dispare la regla de fábrica 40112 "fallos seguidos de éxito") y luego un login aceptado desde la
     # MISMA IP -> 40112 -> regla local 100600 (grupo 'intrusion') -> acceso_consumado -> MATAR_CONEXION.
+    return _exec(destino, _cmd_acceso_consumado(src_ip), ejecutar)
+
+
+def _cmd_acceso_consumado(src_ip):
     fallos = "".join(f"echo '{_linea_sshd_fallo(src_ip)}' >> {_SSHD_LOG}; sleep 0.4; " for _ in range(10))
-    cmd = fallos + f"sleep 1.5; echo '{_linea_sshd_exito(src_ip)}' >> {_SSHD_LOG}"
-    return _exec(destino, cmd, ejecutar)
+    return fallos + f"sleep 1.5; echo '{_linea_sshd_exito(src_ip)}' >> {_SSHD_LOG}"
 
 def deshacer_acceso_consumado(destino="web-banking", src_ip=IP_EXTERNA, ejecutar=subprocess.run):
     # MATAR_CONEXION es transitoria; si además se bloqueó la IP, se limpia el DROP.
@@ -328,8 +331,77 @@ def elegir_a_medida(leer):
     if org is None:
         return None
     origen_nodo, origen_ip = ("internet", IP_EXTERNA) if org == "internet" else (org, red.NODOS[org]["ip"])
+    if tipo.get("servicio"):      # ataque de servicio (SQLi/SWIFT/HSM): lo construye caso_servicio
+        return casos.caso_servicio(tipo["puerto"], origen_nodo, origen_ip, obj, red.NODOS[obj]["ip"])
     puerto = next((p for p in puertos if p in casos.PUERTOS_WEB), None)
     return casos.caso_a_medida(tipo["clave"], origen_nodo, origen_ip, obj, red.NODOS[obj]["ip"], puerto)
+
+
+# --- Campañas de varios pasos (frente 2, diseno-banco-ataques): lateral, cadena y bloqueo de cuenta.
+# Son flujos de demo/en-vivo (subcomandos `banco.sh atacar lateral|cadena`), no casos de un paso de la
+# regresión. `campana_*` devuelve una lista de casos 'vivo' que `lanzar_campana` ejecuta en orden.
+_LOCKOUT_LOG = "/var/log/banco/auth.log"
+
+
+def _linea_lockout(usuario, fallos):
+    return f"ossec-lockout[1900]: account locked: user={usuario} after {fallos} failures"
+
+
+def ataque_bloqueo_cuenta(destino="web-banking", usuario="cliente", fallos=5, ejecutar=subprocess.run):
+    """Bloqueo de cuenta: inyecta el evento de cuenta bloqueada tras N fallos (grupo account_changed en
+    su regla -> abuso_de_cuenta -> FORZAR_CAMBIO_PASS, humano). No es de red: evento en el host."""
+    return _exec(destino, f"echo '{_linea_lockout(usuario, fallos)}' >> {_LOCKOUT_LOG}", ejecutar)
+
+
+def campana_lateral(origen_nodo="taquilla", destino_nodo="web-banking"):
+    """Movimiento lateral: (1) comprometer el origen interno (acceso consumado en él), (2) atacar DESDE
+    él al destino (fuerza bruta con la IP del equipo comprometido). El MDR lo etiqueta «lateral» con la
+    parte 2 de la correlación; sin ella, un ataque interno más."""
+    origen_ip, destino_ip = red.NODOS[origen_nodo]["ip"], red.NODOS[destino_nodo]["ip"]
+    comprometer = {"id": "LAT-COMETE", "nivel": "vivo", "familia": "acceso_consumado",
+                   "titulo": f"comprometer {origen_nodo} (acceso consumado)",
+                   "ataque": (origen_nodo, _cmd_acceso_consumado(IP_EXTERNA)),
+                   "origen": IP_EXTERNA, "destino_ip": origen_ip,
+                   "deshacer": [(origen_nodo, f"iptables -D INPUT -s {IP_EXTERNA} -j DROP 2>/dev/null || true")]}
+    desde = casos.caso_a_medida("fuerza_bruta", origen_nodo, origen_ip, destino_nodo, destino_ip)
+    desde["id"] = "LAT-DESDE"; desde["familia"] = "acceso_credenciales"
+    return [comprometer, desde]
+
+
+def campana_cadena(destino_nodo="web-banking", src_ip=IP_EXTERNA):
+    """Cadena de un origen: recon -> fuerza bruta -> acceso consumado contra `destino_nodo`, los tres
+    desde la MISMA IP externa, para ejercitar la correlación de cadena. Sin exfiltración (su origen es
+    el host que baliza, no el atacante)."""
+    destino_ip = red.NODOS[destino_nodo]["ip"]
+    recon = casos.caso_a_medida("recon", "internet", src_ip, destino_nodo, destino_ip)
+    bruta = casos.caso_a_medida("fuerza_bruta", "internet", src_ip, destino_nodo, destino_ip)
+    acceso = {"id": "CAD-ACCESO", "nivel": "vivo", "familia": "acceso_consumado",
+              "titulo": f"acceso consumado desde internet contra {destino_nodo}",
+              "ataque": (destino_nodo, _cmd_acceso_consumado(src_ip)),
+              "origen": src_ip, "destino_ip": destino_ip,
+              "deshacer": [(destino_nodo, f"iptables -D INPUT -s {src_ip} -j DROP 2>/dev/null || true")]}
+    recon["titulo"] = f"reconocimiento desde internet contra {destino_nodo}"
+    bruta["titulo"] = f"fuerza bruta desde internet contra {destino_nodo}"
+    return [recon, bruta, acceso]
+
+
+def lanzar_campana(pasos, ejecutar=subprocess.run, dormir=time.sleep, escribir=print, gap=2):
+    """Lanza los casos de una campaña en orden, narrando cada paso con la consola. Devuelve {pasos, tally}."""
+    tally = {}
+    for i, caso in enumerate(pasos, 1):
+        fam = caso.get("familia", "")
+        escribir(consola.cabecera(i, fam, caso.get("origen", "?"), _nombre_destino(caso),
+                                  caso.get("servicio")))
+        lanzar(caso, ejecutar=ejecutar)
+        tally[caso["id"]] = tally.get(caso["id"], 0) + 1
+        if i < len(pasos):
+            dormir(gap)
+    return {"pasos": len(pasos), "tally": tally}
+
+
+def _nombre_destino(caso):
+    ip = caso.get("destino_ip")
+    return next((n for n, d in red.NODOS.items() if d["ip"] == ip), ip or "?")
 
 
 def lanzar(caso, ejecutar=subprocess.run, src_ip=None):
@@ -372,6 +444,16 @@ def restaurar_banco(ejecutar=subprocess.run):
     return ejecutar(["sh", _ruta_banco_sh(), "restaurar"], capture_output=True, text=True)
 
 
+def _acumular(cortes, caso, src=None):
+    """Suma un ataque a los tres cortes (familia, servicio, origen) para el resumen final."""
+    fam, serv, orig = cortes
+    fam[caso.get("familia") or caso.get("id", "?")] = fam.get(caso.get("familia") or caso.get("id", "?"), 0) + 1
+    if caso.get("servicio"):
+        serv[caso["servicio"]] = serv.get(caso["servicio"], 0) + 1
+    o = src or caso.get("origen", "?")
+    orig[o] = orig.get(o, 0) + 1
+
+
 def tanda_automatica(ejecutar=subprocess.run, dormir=time.sleep, repeticiones=1, gap=6, escribir=print):
     """Lanza TODA la batería de ataques vivos (los que atacan desde un origen), uno tras otro y solos,
     con IP de origen ROTADA: sin esperas de 60 s ni supresión, y cada uno aparece como incidente
@@ -381,20 +463,25 @@ def tanda_automatica(ejecutar=subprocess.run, dormir=time.sleep, repeticiones=1,
     vivos = casos_de_tanda()
     # +len(ATAQUES_HOST): los ataques de host (cuenta/FIM/DoS), sin origen de red, se lanzan al final.
     contadores, total, hecho = {}, repeticiones * len(vivos) + len(ATAQUES_HOST), 0
+    cortes = ({}, {}, {})
     escribir(f"== Tanda automática: {total} ataque(s), IP de origen rotada (ve el tablero) ==")
     for _ in range(repeticiones):
         for caso in vivos:
             src = _siguiente_rotada(caso, contadores)
             hecho += 1
-            escribir(f"  [{hecho}/{total}] {caso['id']} — {caso['titulo']} desde {src}")
+            escribir(consola.cabecera(hecho, caso.get("familia"), src, _nombre_destino(caso), caso.get("servicio")) + f"    ({caso['id']} — {caso['titulo']})")
+            _acumular(cortes, caso, src)
             lanzar(caso, ejecutar=ejecutar, src_ip=src)
             dormir(gap)
     # Ataques de host: no rotan (no tienen IP de origen); se lanzan una vez cada uno, al final.
     for host in ATAQUES_HOST:
         hecho += 1
-        escribir(f"  [{hecho}/{total}] {host['id']} — {host['titulo']}")
+        escribir(consola.cabecera(hecho, host.get("familia"), "host", "web-banking", None) + f"    ({host['id']} — {host['titulo']})")
+        _acumular(cortes, host)
         host["lanzar"](ejecutar=ejecutar)
         dormir(gap)
+    for linea in consola.resumen(*cortes, total):
+        escribir(linea)
     escribir(f"  tanda completa ({total} ataques). Deshaz con: sh lab/banco/banco.sh restaurar")
 
 
@@ -411,6 +498,7 @@ def tanda_continua(ejecutar=subprocess.run, dormir=time.sleep, gap=6, restaurar_
     rng = random.Random(semilla)
     rotables = casos_de_tanda()
     contadores, tally, lanzados, vuelta = {}, {}, 0, 0
+    cortes = ({}, {}, {})
     limite = "sin fin (Ctrl+C para parar)" if vueltas is None else f"{vueltas} vuelta(s)"
     escribir(f"== Tanda CONTINUA — {limite}: ataques variados, IP de origen rotada, "
              f"restaura cada {restaurar_cada or 'nunca'} ==")
@@ -421,12 +509,21 @@ def tanda_continua(ejecutar=subprocess.run, dormir=time.sleep, gap=6, restaurar_
             # para que el orden no sea siempre el mismo (un soak realista, no un guion fijo).
             pool = [("red", c, _siguiente_rotada(c, contadores)) for c in rotables]
             pool += [("host", h, None) for h in ATAQUES_HOST]
+            pool += [("campana", campana_lateral(), None)]      # movimiento lateral como ítem compuesto
             rng.shuffle(pool)
             for tipo, item, src in pool:
                 lanzados += 1
+                if tipo == "campana":
+                    escribir(f"  [{lanzados}] vuelta {vuelta} · LAT — movimiento lateral")
+                    lanzar_campana(item, ejecutar=ejecutar, dormir=lambda *_: None, escribir=escribir, gap=0)
+                    tally["LAT"] = tally.get("LAT", 0) + 1
+                    for paso in item:
+                        _acumular(cortes, paso)
+                    continue
                 tally[item["id"]] = tally.get(item["id"], 0) + 1
+                _acumular(cortes, item, src)
                 desde = f" desde {src}" if src else ""
-                escribir(f"  [{lanzados}] vuelta {vuelta} · {item['id']} — {item['titulo']}{desde}")
+                escribir(consola.cabecera(lanzados, item.get("familia"), src or "host", _nombre_destino(item) if tipo == "red" else "web-banking", item.get("servicio")) + f"    ({item['id']} — {item['titulo']}{desde})")
                 if tipo == "red":
                     lanzar(item, ejecutar=ejecutar, src_ip=src)
                 else:
@@ -438,8 +535,8 @@ def tanda_continua(ejecutar=subprocess.run, dormir=time.sleep, gap=6, restaurar_
     except (KeyboardInterrupt, EOFError):
         pass
     escribir(f"\n== parada: {lanzados} ataque(s) en {vuelta} vuelta(s) ==")
-    for id_, n in sorted(tally.items(), key=lambda kv: (-kv[1], kv[0])):
-        escribir(f"   {id_}: {n}")
+    for linea in consola.resumen(*cortes, lanzados):
+        escribir(linea)
     escribir("  restaura el banco con: sh lab/banco/banco.sh restaurar")
     return {"lanzados": lanzados, "vueltas": vuelta, "tally": tally}
 
@@ -474,6 +571,24 @@ def main(argv=None, leer=input, ejecutar=subprocess.run, dormir=time.sleep):
         reps = int(pos[0]) if len(pos) > 0 else 1
         gap = float(pos[1]) if len(pos) > 1 else 6
         tanda_automatica(ejecutar=ej, dormir=dormir, repeticiones=reps, gap=gap)
+        return 0
+    if argv and argv[0] == "lateral":   # sh banco.sh atacar lateral [origen] [destino]
+        pos = [x for x in argv[1:] if x not in _BANDERAS_SILENCIO + _BANDERAS_DETALLE]
+        origen = pos[0] if len(pos) > 0 else "taquilla"
+        destino = pos[1] if len(pos) > 1 else "web-banking"
+        ej = ejecutar if any(x in _BANDERAS_SILENCIO for x in argv[1:]) else ejecutor_detallado(ejecutar)
+        escribir_fn = print
+        escribir_fn(f"== Movimiento lateral: {origen} comprometido -> ataca a {destino} ==")
+        lanzar_campana(campana_lateral(origen, destino), ejecutar=ej, dormir=dormir, escribir=escribir_fn)
+        escribir_fn("  restaura el banco con: sh lab/banco/banco.sh restaurar")
+        return 0
+    if argv and argv[0] == "cadena":   # sh banco.sh atacar cadena [destino]
+        pos = [x for x in argv[1:] if x not in _BANDERAS_SILENCIO + _BANDERAS_DETALLE]
+        destino = pos[0] if len(pos) > 0 else "web-banking"
+        ej = ejecutar if any(x in _BANDERAS_SILENCIO for x in argv[1:]) else ejecutor_detallado(ejecutar)
+        print(f"== Cadena del mismo origen contra {destino}: recon -> fuerza bruta -> acceso ==")
+        lanzar_campana(campana_cadena(destino), ejecutar=ej, dormir=dormir)
+        print("  restaura el banco con: sh lab/banco/banco.sh restaurar")
         return 0
     if argv and argv[0] in ("continuo", "soak"):   # soak: ataques variados sin fin (Ctrl+C para parar)
         a = _parsear_continuo(argv[1:])

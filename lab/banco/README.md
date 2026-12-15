@@ -15,6 +15,8 @@ actúa. Diseño: `archivo/proceso-desarrollo/superpowers/specs/2026-09-21-labora
     sh lab/banco/banco.sh vigilar         # panel en vivo: servicios en verde/rojo
     sh lab/banco/banco.sh atacar          # lanzador de ataques por número (para demos)
     sh lab/banco/banco.sh atacar continuo # SOAK: ataques variados sin fin, para probar el MDR en continuo
+    sh lab/banco/banco.sh atacar lateral  # movimiento lateral: compromete un equipo y ataca desde él
+    sh lab/banco/banco.sh atacar cadena   # recon -> fuerza bruta -> acceso del mismo origen (cadena)
     sh lab/lab.sh down banco
 
 Cada nodo tiene su **propia clave SSH de host**: el `up` la genera una sola vez por contenedor (la imagen trae
