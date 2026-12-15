@@ -8,6 +8,7 @@ Nunca más permisivo que hoy: solo sustituye una acción sobre el origen que YA 
 un veto duro no se levanta, una acción automática no se toca, y si el aislamiento del origen se veta
 la decisión queda como estaba (`aislable: false`)."""
 from mdr.motor import actores, perfil as perfilm
+from mdr.motor.analisis import _sanear
 
 ACCIONES_SUSTITUIBLES = {"BLOQUEAR_IP", "MATAR_CONEXION"}   # = orden._ACCIONES_SOBRE_ORIGEN
 
@@ -67,3 +68,17 @@ def aplicar(alerta, clase, confianza, accion, params, filtro, perfil, catalogo, 
                   or "el filtro del perfil no permite aislar al equipo de origen")
         return accion, params, filtro, {**base, "aislable": False, "motivo_no_aislable": motivo}
     return "AISLAR_NODO", {}, f_aislar, {**base, "aislable": True, "motivo_no_aislable": None}
+
+
+def frases(lat):
+    """La frase fija que la justificación añade por la respuesta lateral (§5.7), como las de correlación:
+    así el contexto está aunque el texto del justificador (plantilla o LLM) no lo diga. [] sin `lateral`."""
+    if not isinstance(lat, dict) or not lat.get("origen"):
+        return []
+    origen = _sanear(lat.get("origen"))
+    if lat.get("aislable") is True:
+        return [f"El origen es el equipo interno {origen}: se propone aislarlo de la red "
+                "(la decisión espera aprobación humana)."]
+    original = _sanear(lat.get("accion_original"))
+    return [f"El origen es el equipo interno {origen}, pero no se puede aislar"
+            + (f": se propone {original}." if original else ".")]

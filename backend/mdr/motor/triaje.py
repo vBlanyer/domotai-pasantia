@@ -47,9 +47,10 @@ def procesar(alerta, hallazgos, perfil_dict, perfil_nombre, catalogo, id_decisio
         just, version_just, pasajes = res, "plantilla-0", []
         consulta_rag, recuperacion_agentica = "", False
         descartada = None
-    anadidas = correlacionm.frases(alerta)
+    anadidas = correlacionm.frases(alerta) + lateralm.frases(lateral)
     if anadidas:
         # Lo decidió o lo matizó una correlación del MDR, no el SIEM (motor/correlacion): el analista lo lee.
+        # La respuesta lateral (D8) añade la suya igual: así está aunque el LLM no la mencione.
         # Las frases van antes de la marca de origen del texto («[justificación de plantilla]»), si la hay.
         cuerpo, marca = re.match(r"(.*?)\s*(\[[^\]]*\])?\s*$", just or "", re.S).groups()
         just = " ".join(x for x in (f"{cuerpo.rstrip().rstrip('.')}." if cuerpo.strip() else "", *anadidas, marca) if x)

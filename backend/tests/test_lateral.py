@@ -128,5 +128,39 @@ class TestAplicar(unittest.TestCase):
         self.assertEqual(a["accion_final"], b["accion_final"])
 
 
+
+class TestJustificacion(unittest.TestCase):
+    """§5.7 y revisión final M5: el contexto lateral entra en la justificación como frase fija del motor, igual
+    que las frases de correlación; así está aunque el LLM no lo mencione."""
+    AISLA = "El origen es el equipo interno taquilla: se propone aislarlo de la red (la decisión espera aprobación humana)."
+
+    def test_plantilla_lleva_la_frase_una_vez_antes_de_la_marca(self):
+        txt = procesar(alerta())["justificacion"]
+        self.assertEqual(txt.count("equipo interno"), 1)
+        self.assertTrue(txt.endswith(self.AISLA + " [justificación de plantilla]"), txt)
+
+    def test_el_llm_que_la_omite_la_recibe_igual(self):
+        llm = lambda a, c, k: {"texto": "Fuerza bruta SSH contra web-banking.", "version_justificador": "llm-10:x"}
+        d = triaje.procesar(alerta(), {}, PERFIL, "t", CATALOGO, "ID-1", "2026-12-15T10:00:00Z", justificar_fn=llm)
+        self.assertEqual(d["justificacion"], "Fuerza bruta SSH contra web-banking. " + self.AISLA)
+        self.assertEqual(d["version_justificador"], "llm-10:x")
+
+    def test_no_aislable_nombra_el_origen_y_dice_que_no_se_puede_aislar(self):
+        d = procesar(alerta(), {k: v for k, v in PERFIL.items() if k != "ip_gestion"})
+        self.assertIn("El origen es el equipo interno taquilla, pero no se puede aislar: se propone BLOQUEAR_IP.",
+                      d["justificacion"])
+        self.assertNotIn("aislarlo", d["justificacion"])
+
+    def test_sin_lateral_no_hay_frase(self):
+        d = procesar(alerta(), {**PERFIL, "respuesta_lateral": False})
+        self.assertNotIn("equipo interno", d["justificacion"])
+
+    def test_el_nombre_se_sanea(self):
+        sucio = "x\ny" + "z" * 200
+        [f] = lateral.frases({"origen": sucio, "aislable": True})
+        self.assertNotIn("\n", f)
+        self.assertIn("x y" + "z" * 61 + ":", f)            # _sanear: espacios colapsados y 64 caracteres
+        self.assertEqual(lateral.frases(None), [])
+
 if __name__ == "__main__":
     unittest.main()
