@@ -14,11 +14,16 @@ capítulo de resultados, y `evaluacion/resultados/`).
   - **Alternativa:** la tarjeta ofrece la opción 4, «solo bloquear su IP — en <atacado>» (o «solo cortar
     su conexión»), que llega como respuesta `"4"` al mismo `/api/aprobar`. Solo se ofrece si el
     aislamiento es posible (`lateral.aislable`); un «4» en otra tarjeta da 409.
-  - **Traza:** registra `accion_elegida`, solo en las decisiones laterales.
-  - **Origen ya aislado:** sus alertas se suprimen con el desenlace «origen <x> ya aislado», tras
-    comprobar (como mucho cada `REVERIFICAR_CONTENCION_S`) que la regla de aislamiento sigue en el equipo; si ya no
-    está, se escribe un `registro_contencion_perdida` y la tarjeta se encola.
-  - **Interruptor:** `TRIAJE_CORRELACION_LATERAL=0` apaga la respuesta lateral.
+  - **Traza:** registra `accion_elegida`, solo en las decisiones laterales con aislamiento posible
+    (`aislable` true). Si el origen no se pudo aislar no hubo elección y no se anota; la vista Decisiones
+    dice entonces «el origen es el equipo interno X; no se pudo aislar: <motivo>», sin «propuso aislar».
+  - **Origen ya aislado:** las alertas siguientes del origen contra el **mismo equipo atacado** se suprimen
+    con el desenlace «origen <x> ya aislado», tras comprobar (como mucho cada `REVERIFICAR_CONTENCION_S`)
+    que la regla de aislamiento sigue en el equipo; si ya no está, se escribe un
+    `registro_contencion_perdida` y la tarjeta se encola. Si el origen aislado ataca a **otro** equipo, la
+    cuarentena no cubre ese camino: la alerta abre su tarjeta como siempre.
+  - **Interruptor:** `TRIAJE_CORRELACION_LATERAL=0` apaga la respuesta lateral. El modo `--agente` también
+    la apaga: el agente de mitigación solo sabe bloquear la IP, así que con él la decisión es la de antes de D8.
   - **Aviso de compromiso:** el «valorar AISLAR_NODO» no sale en una tarjeta lateral con aislamiento posible
     (`aislable` true), porque la acción ya es AISLAR_NODO; con `aislable: false` la acción sigue siendo
     BLOQUEAR_IP y el aviso puede salir.
@@ -27,9 +32,13 @@ capítulo de resultados, y `evaluacion/resultados/`).
     aislable», y como víctima de FIM o malware, AISLAR_NODO), y un bloqueo sobre taquilla que falla o no se
     puede verificar ya puede escalar por la cadena de puertas de enlace hasta fw-core. El bloqueo de IP
     contra taquilla como víctima ya se ejecutaba en el propio equipo y no cambia.
-  - **Justificador:** versión `llm-10` / `llm-10e` (nombra el origen interno).
-  - **Visor:** la tarjeta explica el ataque lateral; las tarjetas del modo bloqueante `--web --agente`
-    también llevan `lateral`.
+  - **Justificador:** versión `llm-10` / `llm-10e` (el prompt nombra el origen interno). Además el motor
+    añade a toda justificación (plantilla o LLM) una frase fija, como las de correlación: «El origen es el
+    equipo interno X: se propone aislarlo de la red…» o, si no se puede, «…, pero no se puede aislar: se
+    propone BLOQUEAR_IP.». Así el contexto está aunque el modelo no lo diga.
+  - **Visor:** la tarjeta explica el ataque lateral; la fila dice «→ AISLAR_NODO (taquilla)» y el botón
+    principal «Aprobar: aislar taquilla», para no confundirla con un aislamiento del propio atacado. La
+    línea «Recomendado» dice «aislar el equipo de origen taquilla» en vez de «bloquear la IP atacante».
   - **Evaluación:** con el perfil canónico no cambia la acción de ninguna decisión. De las 417, 69 llevan
     `lateral`, ninguna con `aislable: true` (`puesto` no tiene cortafuegos de borde en la `topologia`), así
     que siguen en BLOQUEAR_IP. Las cifras canónicas (P 0,931 · R 0,667 · F1 0,777 · FP 0,038, n=417) no se
@@ -83,6 +92,12 @@ capítulo de resultados, y `evaluacion/resultados/`).
   `documentacion/05-fase5-implementacion-del-prototipo/observaciones-revision-15-11.md`, junto a su plan.
 
 ### Corregido
+- **Contenciones: una reversión cierra todos los registros vivos con la misma clave.** Dos decisiones con
+  la misma (acción, equipo, objetivo) comparten una sola regla en el equipo, pero solo se listaba la última:
+  al revertirla, la anterior volvía a salir viva con la regla ya quitada, y una segunda reversión corría
+  contra nada. Pasaba con dos tarjetas laterales que aíslan al mismo origen y con el bloqueo de IP
+  duplicado de antes. Ahora la reversión (por índice) cierra también los registros anteriores con su clave;
+  un re-bloqueo posterior sigue vivo.
 - **La postura compara también por el puerto atacado.** El SIEM nombra el servicio por el programa que
   escribió el log (`ossec-swift`) y Nmap por el protocolo que adivina (`nimhub`). Al no casar los nombres,
   un sondeo real al SWIFT o al HSM del banco salía «servicio no expuesto» (falso positivo) en vez de

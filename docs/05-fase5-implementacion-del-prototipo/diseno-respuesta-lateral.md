@@ -137,6 +137,10 @@ aplica D8.
 - **Origen ya aislado:** si hay una contención viva de AISLAR_NODO sobre O, las alertas laterales
   siguientes desde O se tratan como «ya contenido» y no abren otra tarjeta de aislamiento. Antes de
   aprobar, las repeticiones se pliegan sobre la tarjeta pendiente como hoy.
+  *Cómo quedó tras la revisión final (15/12):* solo se suprimen las alertas de O contra el **mismo**
+  equipo atacado por la decisión que lo aisló, y solo si el aislamiento sigue verificándose. Si O ataca a
+  otro equipo, la cuarentena no cubre ese camino y la alerta abre su tarjeta. Con `--agente` el daemon
+  apaga D8 (`respuesta_lateral = False`): el agente solo sabe bloquear la IP.
 
 ### 5.3 Campo `lateral` en la decisión (y en la traza)
 

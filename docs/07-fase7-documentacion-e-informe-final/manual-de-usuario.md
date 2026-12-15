@@ -419,15 +419,22 @@ Tras decidir, el inspector salta a la siguiente pendiente.
 
 **Cuando el ataque viene de un equipo interno.** Si un equipo de tu red ataca a otro (basta
 el primer ataque entre dos equipos con nombre en el perfil, con la alerta clasificada como amenaza
-verdadera y la acción original, bloquear la IP o cortar la conexión, esperando a un analista), la tarjeta dice «→ AISLAR_NODO (equipo de origen)» y un bloque explica el
-ataque lateral. «Aprobar» aísla ese equipo en su cortafuegos de borde, en vez de bloquear su IP en la
-víctima. Si el aislamiento es posible, aparece además la opción **4**, «solo bloquear su IP — en
-<atacado>» (o «solo cortar su conexión»), que ejecuta únicamente la acción menor en el equipo atacado.
+verdadera y la acción original, bloquear la IP o cortar la conexión, esperando a un analista), la fila
+y la cabecera dicen «→ AISLAR_NODO (taquilla)», con el nombre del equipo de origen, y un bloque explica el
+ataque lateral. El botón principal dice «Aprobar: aislar taquilla» (tecla A): aísla ese equipo en su
+cortafuegos de borde, en vez de bloquear su IP en la víctima. Aparece además la opción **4**, «solo
+bloquear su IP — en <atacado>» (o «solo cortar su conexión»), que ejecuta únicamente la acción menor en
+el equipo atacado.
 Si el equipo de origen no tiene cortafuegos de borde que lo aísle, la tarjeta no cambia: sigue
-proponiendo bloquear la IP y no ofrece la opción 4. Mientras el origen siga aislado, sus nuevas alertas
-no abren tarjetas: se suprimen con «origen <x> ya aislado» (si la regla de aislamiento desapareció del
-cortafuegos, se anota la pérdida y la alerta vuelve a abrir su tarjeta). `TRIAJE_CORRELACION_LATERAL=0`
-apaga esta respuesta.
+proponiendo bloquear la IP con el «Aprobar» de siempre y no ofrece la opción 4; el bloque dice por qué
+no se puede aislar.
+Mientras el origen siga aislado, sus nuevas alertas **contra el mismo equipo atacado** no abren
+tarjetas: se suprimen con «origen <x> ya aislado» (si la regla de aislamiento desapareció del
+cortafuegos, se anota la pérdida y la alerta vuelve a abrir su tarjeta). Si el origen aislado ataca a
+**otro** equipo, la cuarentena no está cubriendo ese camino (por ejemplo, los dos están en el mismo
+segmento y el tráfico no pasa por su cortafuegos de borde): esa alerta abre su tarjeta como siempre.
+`TRIAJE_CORRELACION_LATERAL=0` apaga esta respuesta, y el modo `--agente` también: el agente de
+mitigación solo sabe bloquear la IP, así que con él la tarjeta es la de siempre.
 
 > **Ejemplo:** llega «web-banking · acceso_credenciales → BLOQUEAR_IP», de 203.0.113.9. «Si
 > apruebas» dice que se bloquea esa IP en web-banking, sin servicios afectados. La pulsas «Aprobar»
@@ -514,7 +521,9 @@ intentos antes y después del bloqueo, la regla exacta y el comando que la quita
 ### Qué ocurre después
 
 Revertir es real: el MDR quita la regla en el equipo y lo anota. Si el origen sigue intentándolo,
-volverá a llegar.
+volverá a llegar. Si dos decisiones pusieron la misma regla en el mismo equipo (por ejemplo, dos
+tarjetas que aíslan al mismo equipo de origen), la lista enseña solo la última, y revertirla retira
+las dos: la regla es una sola.
 
 **Si una regla desaparece del equipo sin pasar por aquí** (el equipo se reinició, alguien vació su
 cortafuegos), el MDR lo detecta cuando el ataque se repite: vuelve a comprobar la regla en el equipo,
