@@ -967,29 +967,6 @@ class TestRespuestaLateral(unittest.TestCase):
         self.assertEqual(p["prompt"], "Elige [1-4]: ")
         self.assertEqual(tablero._vista_pendiente(p)["lateral"]["origen"], "taquilla")
 
-    def test_origen_ya_aislado_no_reabre_tarjeta(self):
-        from mdr.servicio import traza as tm
-        with tempfile.TemporaryDirectory() as d:
-            ruta = os.path.join(d, "t.jsonl")
-            estado = tablero.EstadoTablero()
-            def fuente():
-                yield _linea_lateral()                                  # taquilla -> web-banking
-                [p] = estado.decisiones_pendientes()
-                self.assertTrue(estado.resolver_decision(p["id"], "1"))  # aprobar: aísla taquilla
-                yield _linea_lateral(host="core-db", seg=5)             # taquilla -> core-db
-                yield None
-            with open(ruta, "a", encoding="utf-8") as f:
-                self._ejecutar(fuente(), estado, f, ruta_traza=ruta)
-            regs = tm.leer_registros(ruta)
-        self.assertEqual(estado.decisiones_pendientes(), [])            # no se abrió otra tarjeta
-        aislada = next(r for r in regs if r.get("accion_elegida") == "AISLAR_NODO")
-        [sup] = [r for r in regs if r.get("tipo") == "actividad_suprimida"]
-        self.assertEqual(sup["referencia"], aislada["id_decision"])
-        self.assertEqual(sup["clave"]["activo"], "core-db")
-        self.assertIn("origen taquilla ya aislado", sup["desenlace"])
-        self.assertFalse([r for r in regs if r.get("tipo") == "pendiente" and r.get("activo") == "core-db"])
-        self.assertTrue(tm.verificar(regs)["valida"])
-
     class _Equipos:
         """Ejecutor con estado como _EjecutorAuto; con `perdido`, toda verificación dice que la regla ya no
         está (rc 1 del grep): la cuarentena se perdió fuera del MDR."""
@@ -1003,27 +980,54 @@ class TestRespuestaLateral(unittest.TestCase):
                 self.verificaciones += 1
             return self.auto(nodo_ip, comando)
 
-    def _aislar_y_repetir(self, perder):
+    def _aislar_y_repetir(self, perder=False, host="web-banking"):
+        """Aísla taquilla aprobando su tarjeta lateral y repite su ataque contra `host`. Con el seguimiento de
+        equipos comprometidos encendido (como en el daemon): taquilla queda marcada y la memoria de
+        (IP, activo, familia) no suprime en silencio (medida lógica 2), así que decide la regla de D8."""
         from mdr.servicio import traza as tm
         ej = self._Equipos()
         with tempfile.TemporaryDirectory() as d:
-            ruta = os.path.join(d, "t.jsonl")
+            ruta, comp = os.path.join(d, "t.jsonl"), os.path.join(d, "compromisos.json")
             estado = tablero.EstadoTablero()
             antes = []
             def fuente():
-                yield _linea_lateral()
+                yield _linea_lateral()                                    # taquilla -> web-banking
                 [p] = estado.decisiones_pendientes()
-                self.assertTrue(estado.resolver_decision(p["id"], "1"))   # aísla taquilla
+                self.assertTrue(estado.resolver_decision(p["id"], "1"))   # aprobar: aísla taquilla
                 ej.perdido = perder
                 antes.append(ej.verificaciones)
-                yield _linea_lateral(host="core-db", seg=5)
+                yield _linea_lateral(host=host, seg=5)
                 yield None
             with open(ruta, "a", encoding="utf-8") as f:
                 stream.ejecutar(fuente(), hallazgos={}, perfil=self.perfil, perfil_nombre="t", catalogo=CAT,
                                 ejecutor=ej, justificar_fn=None, ventana_agrupacion=0, salida_traza=f,
-                                ruta_traza=ruta, escribir=lambda *a, **k: None, estado_web=estado)
+                                ruta_traza=ruta, escribir=lambda *a, **k: None, estado_web=estado,
+                                ruta_compromisos=comp,
+                                perfil_fn=lambda: stream.perfil_con_vigilancia(self.perfil, None, comp))
             regs = tm.leer_registros(ruta)
         return estado, regs, ej.verificaciones - antes[0]
+
+    def test_origen_ya_aislado_contra_el_mismo_atacado_no_reabre_tarjeta(self):
+        estado, regs, verificaciones = self._aislar_y_repetir()
+        self.assertGreaterEqual(verificaciones, 1)                    # se miró en el equipo antes de suprimir
+        self.assertEqual(estado.decisiones_pendientes(), [])            # no se abrió otra tarjeta
+        aislada = next(r for r in regs if r.get("accion_elegida") == "AISLAR_NODO")
+        [sup] = [r for r in regs if r.get("tipo") == "actividad_suprimida"]
+        self.assertEqual(sup["referencia"], aislada["id_decision"])
+        self.assertEqual(sup["clave"]["activo"], "web-banking")
+        self.assertIn("origen taquilla ya aislado", sup["desenlace"])
+        self.assertFalse([r for r in regs if r.get("tipo") == "reversion"])
+        from mdr.servicio import traza as tm
+        self.assertTrue(tm.verificar(regs)["valida"])
+
+    def test_origen_aislado_contra_otro_atacado_abre_tarjeta(self):
+        # Revisión final I3: si un origen ya aislado sigue alcanzando a OTRO equipo, la cuarentena no cubre
+        # ese camino; la alerta no se suprime en silencio, abre su tarjeta como siempre.
+        estado, regs, _v = self._aislar_y_repetir(host="core-db")
+        [p] = estado.decisiones_pendientes()
+        self.assertEqual(p["decision"]["lateral"]["atacado"], "core-db")
+        self.assertFalse([r for r in regs if r.get("tipo") == "actividad_suprimida"])
+        self.assertTrue([r for r in regs if r.get("tipo") == "pendiente" and r.get("activo") == "core-db"])
 
     def test_aislamiento_perdido_no_suprime_y_se_anota(self):
         # «Nunca más permisivo»: si la cuarentena ya no está en el cortafuegos, la alerta lateral siguiente
@@ -1031,19 +1035,12 @@ class TestRespuestaLateral(unittest.TestCase):
         estado, regs, verificaciones = self._aislar_y_repetir(perder=True)
         self.assertGreaterEqual(verificaciones, 1)
         [p] = estado.decisiones_pendientes()
-        self.assertEqual(p["decision"]["lateral"]["atacado"], "core-db")
+        self.assertEqual(p["decision"]["lateral"]["atacado"], "web-banking")
         self.assertFalse([r for r in regs if r.get("tipo") == "actividad_suprimida"])
         aislada = next(r for r in regs if r.get("accion_elegida") == "AISLAR_NODO")
         [perdida] = [r for r in regs if r.get("tipo") == "reversion" and r.get("perdida")]
         self.assertEqual(perdida["id_decision_revertida"], aislada["id_decision"])
         self.assertEqual(perdida["accion_id"], "AISLAR_NODO")
-
-    def test_aislamiento_vigente_se_comprueba_y_suprime(self):
-        estado, regs, verificaciones = self._aislar_y_repetir(perder=False)
-        self.assertGreaterEqual(verificaciones, 1)                    # se miró en el equipo antes de suprimir
-        self.assertEqual(estado.decisiones_pendientes(), [])
-        self.assertEqual(len([r for r in regs if r.get("tipo") == "actividad_suprimida"]), 1)
-        self.assertFalse([r for r in regs if r.get("tipo") == "reversion"])
 
     def test_sin_aislamiento_vivo_la_segunda_victima_si_abre_tarjeta(self):
         # Control del anterior: sin el AISLAR_NODO vivo, la misma alerta contra core-db sí se encola.
@@ -1054,6 +1051,26 @@ class TestRespuestaLateral(unittest.TestCase):
                 self._ejecutar([_linea_lateral(host="core-db"), None], estado, f, ruta_traza=ruta)
         [p] = estado.decisiones_pendientes()
         self.assertEqual(p["decision"]["lateral"]["atacado"], "core-db")
+
+    def test_con_agente_no_hay_sustitucion_lateral(self):
+        # Revisión final I2: el agente solo sabe bloquear la IP; con él, el daemon apaga D8 para que
+        # «aislar» no se apruebe y luego se ejecute un bloqueo. La decisión es la de antes de D8.
+        vistas = []
+        def mitigar(decision, alerta, leer, escribir=None, ejecutor=None):
+            vistas.append(decision)
+            return {"resultado": "mitigado", "escalado": False, "dispositivo_ejecutor": "web-banking"}
+        for perfil_fn in (None, lambda: stream.perfil_con_vigilancia(self.perfil, None)):
+            buf = io.StringIO()
+            stream.ejecutar([_linea_lateral(), None], hallazgos={}, perfil=self.perfil, perfil_nombre="t",
+                            catalogo=CAT, ejecutor=lazo._EjecutorAuto(), justificar_fn=None, ventana_agrupacion=0,
+                            salida_traza=buf, escribir=lambda *a, **k: None, leer=lambda *_: "1",
+                            mitigar_fn=mitigar, perfil_fn=perfil_fn)
+            r = json.loads(_sin_pendientes(buf)[0])
+            self.assertEqual(r["accion_final"], "BLOQUEAR_IP")
+            self.assertNotIn("lateral", r)
+            self.assertNotIn("accion_elegida", r)
+            self.assertNotIn("lateral", vistas[-1])
+            self.assertEqual(vistas[-1]["accion_final"], "BLOQUEAR_IP")
 
     def test_interruptor_apagado_en_el_daemon(self):
         from unittest import mock

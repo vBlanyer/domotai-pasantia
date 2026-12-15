@@ -1038,6 +1038,11 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
     # `perfil_fn`: el perfil VIVO (el del servidor, que el editor de políticas reemplaza al editar).
     # Se lee al decidir cada incidente; sin él, el perfil estático de siempre.
     perfil_fn = perfil_fn or (lambda: perfil)
+    if mitigar_fn is not None:
+        # Respuesta lateral (D8) apagada con el agente: su mitigación solo sabe bloquear la IP, así que una
+        # tarjeta «aislar el origen» aprobada ejecutaría otra cosa. Como TRIAJE_CORRELACION_LATERAL=0.
+        _perfil_base = perfil_fn
+        perfil_fn = lambda: {**(_perfil_base() or {}), "respuesta_lateral": False}
     memoria = memoria if memoria is not None else MemoriaDecisiones(perfil)
     _resumen_lock = threading.Lock()
     if ruta_compromisos or puente_db is not None:
@@ -1109,8 +1114,12 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
             # D8 (§5.2): la contención viva que ya aísla al origen interno de una decisión lateral, con la
             # forma de una entrada de la memoria (para `_contencion_perdida`), o None. Se lee de la traza (la
             # fuente de las contenciones); si no se puede leer, se encola como siempre.
+            # Solo cuenta un aislamiento decidido contra el MISMO equipo atacado (revisión final I3): si el
+            # origen aislado sigue llegando a otro equipo, la cuarentena no cubre ese camino y la alerta
+            # abre su tarjeta (nunca más permisivo; medida lógica 2).
             origen = (decision.get("lateral") or {}).get("origen")
-            if not origen or not ruta_traza:
+            atacado = decision.get("activo")
+            if not origen or not atacado or not ruta_traza:
                 return None
             from mdr.accion import contenciones
             try:
@@ -1119,7 +1128,8 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
                 vivas = contenciones.activas(regs, catalogo)
             except (OSError, ValueError):
                 return None
-            viva = next((c for c in vivas if c.get("accion_id") == "AISLAR_NODO" and c.get("nodo") == origen), None)
+            viva = next((c for c in vivas if c.get("accion_id") == "AISLAR_NODO" and c.get("nodo") == origen
+                         and c.get("activo") == atacado), None)
             if viva is None:
                 return None
             return {"id_decision": viva.get("id_decision"), "indice": viva.get("indice"), "veredicto": None,
