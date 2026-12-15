@@ -216,6 +216,11 @@ class TestLogica(unittest.TestCase):
         self.assertEqual(rag._limpiar_consulta("rule_id:31164 AND mitre_technique:(T1055 OR T1190)"),
                          "T1055 T1190")
 
+    def test_limpiar_no_rompe_ip_puerto_ni_urls(self):
+        self.assertEqual(rag._limpiar_consulta("ssh 10.0.0.5:22 T1110.001"), "ssh 10.0.0.5:22 T1110.001")
+        self.assertEqual(rag._limpiar_consulta("http://x.com T1110"), "http://x.com T1110")
+        self.assertEqual(rag._limpiar_consulta("mitre_technique:T1110.001 ssh"), "T1110.001 ssh")
+
     def test_coseno(self):
         self.assertAlmostEqual(rag._coseno([1,0,0],[1,0,0]), 1.0)
         self.assertAlmostEqual(rag._coseno([1,0],[0,1]), 0.0)

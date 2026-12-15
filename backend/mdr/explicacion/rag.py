@@ -114,7 +114,7 @@ def construir_prompt_consulta(alerta, clase=None):
 
 _BUSQUEDA = re.compile(r"b[uú]squeda:", re.IGNORECASE)
 _REGLA_NUM = re.compile(r"\b(?:regla|rule_id|rule)[\s:]*\d+", re.IGNORECASE)
-_ETIQUETA = re.compile(r"\b\w+:")
+_ETIQUETA = re.compile(r"\b[A-Za-z_]\w*:(?![\d/])")   # no toca IP:puerto ni URLs
 _OPERADOR = re.compile(r"\b(?:AND|OR|NOT)\b")
 
 
@@ -291,9 +291,10 @@ def recuperar_por_cupos(consulta, alerta, clase, idx, embedder, k=3):
     return [limpio(d) for d in (ancladas + resto)[:k]]
 
 def recuperar_fn_agentico(indice, embedder, generador=None, k=3, excluir_tipos=EXCLUIR_CONOCIMIENTO):
-    """Un recuperar_fn `(alerta, clase) -> {consulta, agentica, pasajes, anclada}` para el justificador y el
-    agente (`agentica` solo es True si el modelo se uso: con ficha MITRE anclada no se invoca). `clase` es opcional para que un llamador antiguo siga funcionando con el camino de
-    amenaza, que es el comportamiento previo."""
+    """Un recuperar_fn `(alerta, clase) -> {consulta, agentica, pasajes, anclada}` para el
+    justificador y el agente (`agentica` solo es True si el modelo se uso: con ficha MITRE
+    anclada no se invoca). `clase` es opcional para que un llamador antiguo siga funcionando
+    con el camino de amenaza, que es el comportamiento previo."""
     def _fn(alerta, clase=None):
         return consultar_conocimiento(alerta, indice, embedder, generador=generador, k=k,
                                       excluir_tipos=excluir_tipos, clase=clase)
