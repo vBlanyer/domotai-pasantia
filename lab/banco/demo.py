@@ -382,6 +382,7 @@ def campana_cadena(destino_nodo="web-banking", src_ip=IP_EXTERNA):
               "deshacer": [(destino_nodo, f"iptables -D INPUT -s {src_ip} -j DROP 2>/dev/null || true")]}
     recon["titulo"] = f"reconocimiento desde internet contra {destino_nodo}"
     bruta["titulo"] = f"fuerza bruta desde internet contra {destino_nodo}"
+    recon["familia"], bruta["familia"] = "reconocimiento", "acceso_credenciales"   # la consola las imprime
     return [recon, bruta, acceso]
 
 

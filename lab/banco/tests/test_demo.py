@@ -570,6 +570,13 @@ class TestCampanas(unittest.TestCase):
         self.assertNotEqual(pasos[1]["origen"], demo.IP_EXTERNA)
         self.assertEqual(pasos[1]["destino_ip"], red.NODOS["web-banking"]["ip"])
 
+    def test_cada_paso_de_las_campanas_lleva_su_familia(self):
+        # la cabecera de la consola la imprime: en vivo (15/12) recon y fuerza bruta de la cadena salían
+        # «▶ [1]  · 198.51.100.10 → api-movil», sin familia ni «espera del MDR».
+        self.assertEqual([p.get("familia") for p in demo.campana_cadena("web-banking")],
+                         ["reconocimiento", "acceso_credenciales", "acceso_consumado"])
+        self.assertTrue(all(p.get("familia") for p in demo.campana_lateral()))
+
     def test_campana_cadena_son_tres_pasos_desde_la_misma_ip_sin_exfil(self):
         pasos = demo.campana_cadena("web-banking")
         self.assertEqual(len(pasos), 3)
