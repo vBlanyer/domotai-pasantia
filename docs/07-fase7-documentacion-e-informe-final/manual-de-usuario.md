@@ -417,8 +417,8 @@ acción tumbaría otros servicios) y «escalada» (es un salto al cortafuegos), 
 
 Tras decidir, el inspector salta a la siguiente pendiente.
 
-**Cuando el ataque viene de un equipo interno.** Si un equipo de tu red (que ya figura como
-comprometido) ataca a otro, la tarjeta dice «→ AISLAR_NODO (equipo de origen)» y un bloque explica el
+**Cuando el ataque viene de un equipo interno.** Si un equipo de tu red ataca a otro (basta
+el primer ataque entre dos equipos con nombre en el perfil), la tarjeta dice «→ AISLAR_NODO (equipo de origen)» y un bloque explica el
 ataque lateral. «Aprobar» aísla ese equipo en su cortafuegos de borde, en vez de bloquear su IP en la
 víctima. Si el aislamiento es posible, aparece además la opción **4**, «solo bloquear su IP — en
 <atacado>» (o «solo cortar su conexión»), que ejecuta únicamente la acción menor en el equipo atacado.
@@ -652,7 +652,7 @@ comprometido** y lo sigue hasta que alguien lo cierre. También marca a un equip
 - **Aprobaciones:** en el detalle de una tarjeta que lo toca, la banda «Contexto de post-explotación
   activo». La fila de la lista no cambia.
 - **Decisiones:** el paso «Clasificación» añade el aviso, p. ej. «El activo web-banking ya figura como
-  posiblemente comprometido desde 09:57 — valorar AISLAR_NODO» (en una tarjeta de ataque lateral no sale, porque la acción ya es AISLAR_NODO).
+  posiblemente comprometido desde 09:57 — valorar AISLAR_NODO» (en una tarjeta de ataque lateral con aislamiento posible no sale, porque la acción ya es AISLAR_NODO; si no es posible, la acción sigue siendo bloquear la IP y el aviso puede salir).
 - **Trazas:** cada cambio de estado es un registro de sistema «Compromiso de equipo» (no cuenta como
   decisión).
 

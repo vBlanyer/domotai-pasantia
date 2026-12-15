@@ -19,8 +19,12 @@ capítulo de resultados, y `evaluacion/resultados/`).
     comprobar (como mucho cada `REVERIFICAR_CONTENCION_S`) que la regla de aislamiento sigue en el equipo; si ya no
     está, se escribe un `registro_contencion_perdida` y la tarjeta se encola.
   - **Interruptor:** `TRIAJE_CORRELACION_LATERAL=0` apaga la respuesta lateral.
-  - **Aviso de compromiso:** el «valorar AISLAR_NODO» no sale en una tarjeta lateral, porque la acción ya
-    es AISLAR_NODO.
+  - **Aviso de compromiso:** el «valorar AISLAR_NODO» no sale en una tarjeta lateral con aislamiento posible
+    (`aislable` true), porque la acción ya es AISLAR_NODO; con `aislable: false` la acción sigue siendo
+    BLOQUEAR_IP y el aviso puede salir.
+  - **Perfil bancario:** declara `taquilla` en la `topologia` (puerta de enlace fw-core, como en el
+    laboratorio), así que taquilla se puede aislar y los ataques con taquilla como víctima se contienen en
+    el propio equipo, como atm.
   - **Justificador:** versión `llm-10` / `llm-10e` (nombra el origen interno).
   - **Visor:** la tarjeta explica el ataque lateral; las tarjetas del modo bloqueante `--web --agente`
     también llevan `lateral`.

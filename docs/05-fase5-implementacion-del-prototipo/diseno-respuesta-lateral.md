@@ -233,8 +233,8 @@ llm-9e → llm-10e), por la regla del propio módulo.
   `motor/orden.py`. `test_arquitectura` no admite excepciones nuevas.
 - Reproducible: misma alerta + mismo perfil ⇒ misma decisión.
 - Fallar seguro: cualquier duda (sin IP, sin ejecutor, sin gestión) deja la decisión como hoy.
-- Métricas canónicas intactas. Suites de evaluación, dataset y banco en verde. La tabla de la campaña
-  documenta el cambio de acciones en las decisiones laterales.
+- Métricas canónicas intactas. Suites de evaluación, dataset y banco en verde. Ninguna acción de las
+  decisiones de evaluación cambia (69 con `lateral`, 0 aislables), así que la tabla de la campaña no se mueve.
 - Commits en español con la línea `Co-Authored-By`. Sin push sin permiso del usuario.
 
 ## 7. Validación
