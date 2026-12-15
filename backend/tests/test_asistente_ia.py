@@ -173,5 +173,79 @@ class TestAsistenteIA(unittest.TestCase):
                 srv.server_close()
 
 
+class TestAsistenteConocimiento(unittest.TestCase):
+    def _srv_con_generador(self, td, prompts):
+        ruta = os.path.join(td, "trazas.jsonl")
+        _traza_muestra(ruta)
+        cat = catm.cargar_catalogo("backend/mdr/catalogo.yml")
+        srv = tablero.crear_servidor(tablero.EstadoTablero(), ruta, puerto=0, catalogo=cat)
+        srv.generador_asistente_ia = lambda enunciado: prompts.append(enunciado) or "ok"
+        return srv
+
+    def test_el_prompt_lleva_el_conocimiento_separado_de_la_telemetria(self):
+        p = asistente_ia._construir_prompt("¿qué compruebo tras un FIM?", {}, conocimiento=[{"titulo": "Guía", "texto": "OBS_PROCESOS"}])
+        self.assertIn("Conocimiento de referencia", p)
+        self.assertIn("OBS_PROCESOS", p)
+        self.assertLess(p.index("Conocimiento de referencia"), p.index("<pregunta>"))
+        self.assertLess(p.index("Conocimiento de referencia"), p.index("Telemetría en vivo"))
+
+    def test_sin_conocimiento_el_prompt_no_lleva_el_bloque(self):
+        p = asistente_ia._construir_prompt("hola", {}, conocimiento=[])
+        self.assertNotIn("Conocimiento de referencia", p)
+        self.assertEqual(p, asistente_ia._construir_prompt("hola", {}))
+
+    def test_sin_indice_responde_como_hoy(self):
+        prompts = []
+        with tempfile.TemporaryDirectory() as td:
+            srv = self._srv_con_generador(td, prompts)
+            try:
+                cod, resp = asistente_ia.preguntar(srv, "¿qué pasó?", recuperar=lambda q: [])
+            finally:
+                srv.server_close()
+        self.assertEqual(cod, 200)
+        self.assertNotIn("Conocimiento de referencia", prompts[0])
+
+    def test_preguntar_inyecta_las_fichas_recuperadas(self):
+        prompts = []
+        with tempfile.TemporaryDirectory() as td:
+            srv = self._srv_con_generador(td, prompts)
+            try:
+                cod, _ = asistente_ia.preguntar(
+                    srv, "¿qué compruebo?", recuperar=lambda q: [{"titulo": "T", "texto": "OBS_CONEXIONES"}])
+            finally:
+                srv.server_close()
+        self.assertEqual(cod, 200)
+        self.assertIn("OBS_CONEXIONES", prompts[0])
+
+    def test_un_fallo_al_recuperar_no_rompe_la_respuesta(self):
+        prompts = []
+        def roto(q):
+            raise RuntimeError("embedder caído")
+        with tempfile.TemporaryDirectory() as td:
+            srv = self._srv_con_generador(td, prompts)
+            try:
+                cod, _ = asistente_ia.preguntar(srv, "¿qué pasó?", recuperar=roto)
+            finally:
+                srv.server_close()
+        self.assertEqual(cod, 200)
+        self.assertNotIn("Conocimiento de referencia", prompts[0])
+
+    def test_conocimiento_para_solo_guia_mapeo_y_d3fend(self):
+        indice = [
+            {"id": "regla-1", "tipo": "regla", "titulo": "r", "texto": "r", "vector": [1.0, 0.0]},
+            {"id": "mitre-1", "tipo": "mitre", "titulo": "m", "texto": "m", "vector": [1.0, 0.0]},
+            {"id": "guia-1", "tipo": "guia", "titulo": "g", "texto": "g", "vector": [0.9, 0.1]},
+        ]
+        fichas = asistente_ia.conocimiento_para("q", indice, lambda textos: [[1.0, 0.0]])
+        self.assertEqual([f["id"] for f in fichas], ["guia-1"])
+
+    def test_conocimiento_para_degrada_a_vacio(self):
+        self.assertEqual(asistente_ia.conocimiento_para("q", None, lambda t: [[1.0]]), [])
+        self.assertEqual(asistente_ia.conocimiento_para("q", [{"id": "g", "tipo": "guia", "vector": [1.0]}], None), [])
+        def roto(t):
+            raise RuntimeError("x")
+        self.assertEqual(asistente_ia.conocimiento_para("q", [{"id": "g", "tipo": "guia", "vector": [1.0]}], roto), [])
+
+
 if __name__ == "__main__":
     unittest.main()
