@@ -417,6 +417,17 @@ acción tumbaría otros servicios) y «escalada» (es un salto al cortafuegos), 
 
 Tras decidir, el inspector salta a la siguiente pendiente.
 
+**Cuando el ataque viene de un equipo interno.** Si un equipo de tu red (que ya figura como
+comprometido) ataca a otro, la tarjeta dice «→ AISLAR_NODO (equipo de origen)» y un bloque explica el
+ataque lateral. «Aprobar» aísla ese equipo en su cortafuegos de borde, en vez de bloquear su IP en la
+víctima. Si el aislamiento es posible, aparece además la opción **4**, «solo bloquear su IP — en
+<atacado>» (o «solo cortar su conexión»), que ejecuta únicamente la acción menor en el equipo atacado.
+Si el equipo de origen no tiene cortafuegos de borde que lo aísle, la tarjeta no cambia: sigue
+proponiendo bloquear la IP y no ofrece la opción 4. Mientras el origen siga aislado, sus nuevas alertas
+no abren tarjetas: se suprimen con «origen <x> ya aislado» (si la regla de aislamiento desapareció del
+cortafuegos, se anota la pérdida y la alerta vuelve a abrir su tarjeta). `TRIAJE_CORRELACION_LATERAL=0`
+apaga esta respuesta.
+
 > **Ejemplo:** llega «web-banking · acceso_credenciales → BLOQUEAR_IP», de 203.0.113.9. «Si
 > apruebas» dice que se bloquea esa IP en web-banking, sin servicios afectados. La pulsas «Aprobar»
 > (o la tecla A); en la Consola aparece el comando `iptables` y, segundos después, «verificada».
@@ -641,7 +652,7 @@ comprometido** y lo sigue hasta que alguien lo cierre. También marca a un equip
 - **Aprobaciones:** en el detalle de una tarjeta que lo toca, la banda «Contexto de post-explotación
   activo». La fila de la lista no cambia.
 - **Decisiones:** el paso «Clasificación» añade el aviso, p. ej. «El activo web-banking ya figura como
-  posiblemente comprometido desde 09:57 — valorar AISLAR_NODO».
+  posiblemente comprometido desde 09:57 — valorar AISLAR_NODO» (en una tarjeta de ataque lateral no sale, porque la acción ya es AISLAR_NODO).
 - **Trazas:** cada cambio de estado es un registro de sistema «Compromiso de equipo» (no cuenta como
   decisión).
 

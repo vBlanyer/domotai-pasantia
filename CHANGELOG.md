@@ -7,6 +7,28 @@ capítulo de resultados, y `evaluacion/resultados/`).
 
 ## [Sin publicar]
 
+### Añadido
+- **Respuesta lateral (D8): si un equipo interno comprometido ataca a otro, el MDR propone aislar al
+  atacante** en su cortafuegos de borde (AISLAR_NODO sobre el origen) en lugar de bloquear su IP en la
+  víctima. Diseño en `docs/05-fase5-implementacion-del-prototipo/diseno-respuesta-lateral.md`.
+  - **Alternativa:** la tarjeta ofrece la opción 4, «solo bloquear su IP — en <atacado>» (o «solo cortar
+    su conexión»), que llega como respuesta `"4"` al mismo `/api/aprobar`. Solo se ofrece si el
+    aislamiento es posible (`lateral.aislable`); un «4» en otra tarjeta da 409.
+  - **Traza:** registra `accion_elegida`, solo en las decisiones laterales.
+  - **Origen ya aislado:** sus alertas se suprimen con el desenlace «origen <x> ya aislado», tras
+    comprobar (como mucho cada `REVERIFICAR_CONTENCION_S`) que la regla de aislamiento sigue en el equipo; si ya no
+    está, se escribe un `registro_contencion_perdida` y la tarjeta se encola.
+  - **Interruptor:** `TRIAJE_CORRELACION_LATERAL=0` apaga la respuesta lateral.
+  - **Aviso de compromiso:** el «valorar AISLAR_NODO» no sale en una tarjeta lateral, porque la acción ya
+    es AISLAR_NODO.
+  - **Justificador:** versión `llm-10` / `llm-10e` (nombra el origen interno).
+  - **Visor:** la tarjeta explica el ataque lateral; las tarjetas del modo bloqueante `--web --agente`
+    también llevan `lateral`.
+  - **Evaluación:** con el perfil canónico no cambia la acción de ninguna decisión. De las 417, 69 llevan
+    `lateral`, ninguna con `aislable: true` (`puesto` no tiene cortafuegos de borde en la `topologia`), así
+    que siguen en BLOQUEAR_IP. Las cifras canónicas (P 0,931 · R 0,667 · F1 0,777 · FP 0,038, n=417) no se
+    mueven.
+
 ### Cambiado
 - **Mejoras del RAG: recuperación por cupos anclados a la técnica y la familia, consulta agéntica limpia,
   prompt del justificador corregido y corpus de las 10 familias.**

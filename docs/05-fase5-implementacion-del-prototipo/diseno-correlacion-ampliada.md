@@ -161,7 +161,7 @@ Diferencias con lo de arriba:
 | Reclasificar como FP desmarca; rechazar no | Igual, si era la única señal y nadie lo marcó a mano | D2 |
 | Lateral desde un equipo del perfil | Solo desde un `activo_interno` (nunca un dispositivo de red) | D3 |
 | No retener (no-objetivo) | Igual: avisa («valorar AISLAR_NODO») y sube prioridad, no retiene | D1 |
-| **Respuesta lateral: AISLAR_NODO del origen, `compromiso.atacado`, «Solo bloquear su IP» con `accion_elegida`** | **Pendiente** (plan siguiente): necesita cambios en el lazo de aprobación | D8 |
+| **Respuesta lateral: AISLAR_NODO del origen, `compromiso.atacado`, «Solo bloquear su IP» con `accion_elegida`** | **Hecha** (15/12): ver [`diseno-respuesta-lateral.md`](diseno-respuesta-lateral.md) | D8 |
 | Red: nodo «comprometido» y flecha lateral | Anillo y ficha con el ciclo de vida; sin flecha lateral | — |
 
 ## Lo que se deja a quien lo construya

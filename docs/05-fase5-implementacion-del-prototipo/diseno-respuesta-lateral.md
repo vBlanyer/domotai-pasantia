@@ -43,7 +43,9 @@ y el analista no puede aprobar el aislamiento desde la propia tarjeta. Esto cier
   `impacto.ACCIONES_SOBRE_NODO` y el filtro), que deben seguir en sintonía.
 - **Evaluación:** 84 de las 417 decisiones canónicas tienen origen en un `activo_interno` distinto del
   atacado (casi todas `puesto` → `objetivo-vuln`). Hoy todas proponen BLOQUEAR_IP y ya esperan a un
-  humano.
+  humano. *Corregido tras construirlo (15/12):* de esas 84, 69 llevan el bloque `lateral` y **ninguna**
+  es aislable, porque `puesto` no tiene cortafuegos de borde en la `topologia` del perfil canónico; por
+  eso todas se quedan en BLOQUEAR_IP (el filtro falla seguro).
 
 ## 3. Objetivos, no objetivos y antiobjetivos
 
@@ -164,6 +166,12 @@ aplica donde el filtro y `impacto` resuelven el host de una acción sobre nodo
 
 ### 5.5 Lazo de aprobación
 
+> **Cómo quedó (15/12):** la alternativa no es un campo `"alternativa"` de `/api/aprobar` (con 400), sino
+> una **cuarta opción del menú** de la tarjeta lateral. Las `lineas` traen «4) solo bloquear su IP — en
+> <atacado>» (o «solo cortar su conexión — en <atacado>») y el visor la envía como respuesta `"4"` al
+> mismo endpoint. Solo se ofrece cuando `lateral.aislable` es verdadero; un «4» en una tarjeta sin
+> alternativa da 409. Sustituye al campo que describe el texto siguiente.
+
 - **`/api/aprobar`** acepta un campo opcional `"alternativa": "accion_original"`. Solo vale si la
   decisión pendiente tiene `lateral` con `accion_original`. Si no, responde 400 sin tocar nada.
   `lazo.aplicar_veredicto` recibe hoy solo el veredicto, así que el parámetro se pasa de `tablero` al
@@ -234,13 +242,15 @@ llm-9e → llm-10e), por la regla del propio módulo.
 - **Motor:** lateral sí y no, en todas las condiciones de §5.1. La acción original automática no se
   toca. Si no es aislable, la decisión se queda como hoy. Determinismo. Interruptor apagado.
 - **Orden y lazo:** aprobar aísla el origen en su ejecutor, y «Solo bloquear su IP» ejecuta la
-  original en la víctima. La alternativa sobre una tarjeta sin `lateral` da 400. La reversión de cada
+  original en la víctima. La opción 4 sobre una tarjeta sin alternativa da 409. La reversión de cada
   una funciona. `accion_elegida` queda en la traza. La reconstrucción tras reinicio conserva `lateral`.
 - **Visor:** la tarjeta con y sin `lateral` y con `aislable: false`. Los botones llaman a la API con
   el cuerpo correcto.
 - **Evaluación:** `campana --sin-llm` da las cifras canónicas. Con el predicado completo de §5.1–5.2,
-  cambian de acción **84** decisiones de evaluación (comprobado el 15/12): 70 VP `vp_intento_acceso`,
-  9 VP `vp_reconocimiento` y 5 FP clasificadas como `vp_intento_acceso`, todas BLOQUEAR_IP con humano.
+  **no cambia de acción ninguna** decisión de evaluación (comprobado el 15/12 tras construirlo): 69
+  decisiones llevan `lateral`, ninguna con `aislable: true` (`puesto` no tiene cortafuegos de borde en la
+  `topologia`), y todas siguen en BLOQUEAR_IP con humano. La sustitución la ejercen las pruebas del motor
+  y del lazo y la prueba en vivo.
   Si una prueba o una tabla de la evaluación guarda la acción de esas alertas, se actualiza y se
   documenta. Los informes de resultados históricos (`evaluacion/resultados/*`) no se reescriben.
   La subida de versión del justificador no invalida nada guardado: los informes con llm-8/llm-9
