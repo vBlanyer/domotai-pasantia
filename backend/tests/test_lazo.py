@@ -570,6 +570,21 @@ class TestRespuestaLateral(unittest.TestCase):
         self.assertTrue(r["verificacion"]["verificado"])
         self.assertEqual(r["lateral"]["origen"], "taquilla")      # la traza sigue contando qué se propuso
 
+    def test_alternativa_lleva_el_impacto_y_el_filtro_del_bloqueo(self):
+        # RF-17: el registro de la alternativa describe la consecuencia del bloqueo que se ejecutó (en la
+        # víctima), no la del aislamiento del origen que se propuso.
+        from mdr.motor import perfil as perfilm
+        from backend.tests.test_lateral import alerta
+        d, a, perfil = self._decision()
+        original = perfilm.filtrar(perfil, "BLOQUEAR_IP", {"ip": "10.200.0.10"}, CAT, "web-banking", "ssh",
+                                   d["confianza"], hallazgos={}, familia=a.get("familia"))
+        self.assertNotEqual(d["impacto_determinado"], original["impacto"])     # la decisión enseña el aislamiento
+        r = self._aprobar(d, a, perfil, alternativa=True)
+        self.assertEqual(r["impacto_determinado"], original["impacto"])
+        self.assertEqual(r["resultado_filtro"], original["resultado"])
+        self.assertEqual(r["accion_propuesta"], "AISLAR_NODO")                  # lo que se propuso
+        self.assertEqual(self._aprobar(d, a, perfil)["impacto_determinado"], d["impacto_determinado"])
+
     def test_alternativa_conserva_el_ttl_del_filtro_original(self):
         from backend.tests.test_lateral import PERFIL
         perfil = {**PERFIL, "politicas_equipo": {"web-banking": {"ttl_defecto_min": 30}}}

@@ -38,11 +38,13 @@ def detectar(alerta, clase, perfil):
 
 
 def extras_del_filtro(filtro):
-    """Lo que el filtro original añade a la decisión además de la acción (TTL, parámetros y regla del
-    equipo), con las mismas condiciones que `traza.construir`. La sustitución lo saca de la decisión, y
-    la alternativa («solo bloquear su IP») tiene que ejecutarse exactamente como la acción original."""
+    """Lo que el filtro original deja en la decisión además de la acción, con los nombres y las condiciones
+    de `traza.construir`: su resultado y su impacto determinado (RF-17: a quién afecta el bloqueo, no el
+    aislamiento) y, si los hay, TTL, parámetros y regla del equipo. La sustitución lo saca de la decisión,
+    y la alternativa («solo bloquear su IP») tiene que ejecutarse y quedar escrita como la acción original."""
     f = filtro or {}
-    return {**({"params_override": f["params_override"]} if f.get("params_override") else {}),
+    return {"resultado_filtro": f.get("resultado"), "impacto_determinado": f.get("impacto"),
+            **({"params_override": f["params_override"]} if f.get("params_override") else {}),
             **({"ttl_min": f["ttl_min"]} if f.get("ttl_min") is not None else {}),
             **({"regla_equipo": f["regla_equipo"]} if f.get("regla_equipo") else {})}
 

@@ -990,6 +990,61 @@ class TestRespuestaLateral(unittest.TestCase):
         self.assertFalse([r for r in regs if r.get("tipo") == "pendiente" and r.get("activo") == "core-db"])
         self.assertTrue(tm.verificar(regs)["valida"])
 
+    class _Equipos:
+        """Ejecutor con estado como _EjecutorAuto; con `perdido`, toda verificación dice que la regla ya no
+        está (rc 1 del grep): la cuarentena se perdió fuera del MDR."""
+        def __init__(self):
+            self.auto, self.perdido, self.verificaciones = lazo._EjecutorAuto(), False, 0
+        def __call__(self, nodo_ip, comando):
+            if "grep" in comando and self.perdido:
+                self.verificaciones += 1
+                return (1, "")
+            if "grep" in comando:
+                self.verificaciones += 1
+            return self.auto(nodo_ip, comando)
+
+    def _aislar_y_repetir(self, perder):
+        from mdr.servicio import traza as tm
+        ej = self._Equipos()
+        with tempfile.TemporaryDirectory() as d:
+            ruta = os.path.join(d, "t.jsonl")
+            estado = tablero.EstadoTablero()
+            antes = []
+            def fuente():
+                yield _linea_lateral()
+                [p] = estado.decisiones_pendientes()
+                self.assertTrue(estado.resolver_decision(p["id"], "1"))   # aísla taquilla
+                ej.perdido = perder
+                antes.append(ej.verificaciones)
+                yield _linea_lateral(host="core-db", seg=5)
+                yield None
+            with open(ruta, "a", encoding="utf-8") as f:
+                stream.ejecutar(fuente(), hallazgos={}, perfil=self.perfil, perfil_nombre="t", catalogo=CAT,
+                                ejecutor=ej, justificar_fn=None, ventana_agrupacion=0, salida_traza=f,
+                                ruta_traza=ruta, escribir=lambda *a, **k: None, estado_web=estado)
+            regs = tm.leer_registros(ruta)
+        return estado, regs, ej.verificaciones - antes[0]
+
+    def test_aislamiento_perdido_no_suprime_y_se_anota(self):
+        # «Nunca más permisivo»: si la cuarentena ya no está en el cortafuegos, la alerta lateral siguiente
+        # abre su tarjeta (como hoy) y la contención se anota perdida, igual que en la supresión por (IP, familia).
+        estado, regs, verificaciones = self._aislar_y_repetir(perder=True)
+        self.assertGreaterEqual(verificaciones, 1)
+        [p] = estado.decisiones_pendientes()
+        self.assertEqual(p["decision"]["lateral"]["atacado"], "core-db")
+        self.assertFalse([r for r in regs if r.get("tipo") == "actividad_suprimida"])
+        aislada = next(r for r in regs if r.get("accion_elegida") == "AISLAR_NODO")
+        [perdida] = [r for r in regs if r.get("tipo") == "reversion" and r.get("perdida")]
+        self.assertEqual(perdida["id_decision_revertida"], aislada["id_decision"])
+        self.assertEqual(perdida["accion_id"], "AISLAR_NODO")
+
+    def test_aislamiento_vigente_se_comprueba_y_suprime(self):
+        estado, regs, verificaciones = self._aislar_y_repetir(perder=False)
+        self.assertGreaterEqual(verificaciones, 1)                    # se miró en el equipo antes de suprimir
+        self.assertEqual(estado.decisiones_pendientes(), [])
+        self.assertEqual(len([r for r in regs if r.get("tipo") == "actividad_suprimida"]), 1)
+        self.assertFalse([r for r in regs if r.get("tipo") == "reversion"])
+
     def test_sin_aislamiento_vivo_la_segunda_victima_si_abre_tarjeta(self):
         # Control del anterior: sin el AISLAR_NODO vivo, la misma alerta contra core-db sí se encola.
         with tempfile.TemporaryDirectory() as d:

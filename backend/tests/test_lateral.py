@@ -114,9 +114,13 @@ class TestAplicar(unittest.TestCase):
                   "regla_equipo": "r1", "params_override": {"puerto": 22}}
         _a, _p, _f, lat = lateral.aplicar(alerta(), "vp_intento_acceso", 0.9, "BLOQUEAR_IP",
                                           {"ip": "10.200.0.10"}, filtro, PERFIL, CATALOGO, None)
-        self.assertEqual(lat["extras_original"], {"ttl_min": 30, "regla_equipo": "r1", "params_override": {"puerto": 22}})
+        self.assertEqual(lat["extras_original"], {"ttl_min": 30, "regla_equipo": "r1", "params_override": {"puerto": 22},
+                                                  "resultado_filtro": "veta", "impacto_determinado": None})
         d = procesar(alerta())
-        self.assertEqual(d["lateral"]["extras_original"], {})
+        ext = d["lateral"]["extras_original"]
+        self.assertEqual(set(ext), {"resultado_filtro", "impacto_determinado"})
+        # el impacto de BLOQUEAR la IP en la víctima, no el de aislar al origen (RF-17)
+        self.assertNotEqual(ext["impacto_determinado"], d["impacto_determinado"])
 
     def test_determinista(self):
         a, b = procesar(alerta()), procesar(alerta())

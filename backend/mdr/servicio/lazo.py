@@ -99,8 +99,9 @@ _EXTRAS_FILTRO = ("params_override", "ttl_min", "regla_equipo")
 
 def decision_alternativa(decision, catalogo=None):
     """La decisión que ejecuta la alternativa de la respuesta lateral (D8, opción 4): la acción original
-    en la víctima, con los extras de su filtro (TTL, parámetros, regla del equipo) y sin `lateral`, para
-    que la orden no aísle al origen. Los extras del aislamiento no pasan: eran de otra acción. None si la
+    en la víctima, con lo de su filtro (resultado, impacto determinado, TTL, parámetros, regla del equipo)
+    y sin `lateral`, para que la orden no aísle al origen. Los extras del aislamiento no pasan: eran de otra
+    acción. `accion_propuesta` sigue siendo AISLAR_NODO: es lo que propuso el motor. None si la
     decisión no propone aislar a un origen interno (sin alternativa que ejecutar)."""
     lat = (decision or {}).get("lateral") or {}
     original = lat.get("accion_original")

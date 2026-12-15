@@ -1104,9 +1104,11 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
             if pid is not None and pid not in trazadas:
                 trazadas.add(pid)
                 escribir_traza(registro_pendiente(decision, pid, _ahora_iso(), restaurar=tarjeta))
+        _aislamientos_mirados = {}     # id de la decisión que aisló -> cuándo se comprobó en el equipo
         def _aislamiento_del_origen(decision):
-            # D8 (§5.2): la contención viva que ya aísla al origen interno de una decisión lateral, o None.
-            # Se lee de la traza (la fuente de las contenciones); si no se puede leer, se encola como siempre.
+            # D8 (§5.2): la contención viva que ya aísla al origen interno de una decisión lateral, con la
+            # forma de una entrada de la memoria (para `_contencion_perdida`), o None. Se lee de la traza (la
+            # fuente de las contenciones); si no se puede leer, se encola como siempre.
             origen = (decision.get("lateral") or {}).get("origen")
             if not origen or not ruta_traza:
                 return None
@@ -1117,22 +1119,32 @@ def ejecutar(fuente_lineas, hallazgos, perfil, perfil_nombre, catalogo, ejecutor
                 vivas = contenciones.activas(regs, catalogo)
             except (OSError, ValueError):
                 return None
-            return next((c for c in vivas if c.get("accion_id") == "AISLAR_NODO" and c.get("nodo") == origen), None)
+            viva = next((c for c in vivas if c.get("accion_id") == "AISLAR_NODO" and c.get("nodo") == origen), None)
+            if viva is None:
+                return None
+            return {"id_decision": viva.get("id_decision"), "indice": viva.get("indice"), "veredicto": None,
+                    "desenlace": f"contenida en {origen}", "orden": contenciones.orden_efectiva(regs[viva["indice"]])[0],
+                    "recordada_en": _aislamientos_mirados.get(viva.get("id_decision"))}
         def _suprimir_origen_aislado(decision, alerta, aislada):
             # La misma forma que la supresión por (IP, familia): un `actividad_suprimida` que referencia la
             # decisión que aisló al origen.
             inc = {"origen_ip": alerta.get("origen_ip"), "activo": alerta.get("activo"),
                    "familia": alerta.get("familia"), "conteo": 1, **(decision.get("incidente") or {})}
             inc["conteo"] = inc.get("conteo") or 1
-            _suprimir(inc, {"id_decision": aislada.get("id_decision"), "veredicto": None,
-                            "desenlace": f"origen {decision['lateral']['origen']} ya aislado"})
+            _suprimir(inc, {**aislada, "desenlace": f"origen {decision['lateral']['origen']} ya aislado"})
         def encolar(decision, alerta, encolado_en=None):
             # Una tarjeta recuperada tras un reinicio (`encolado_en`) vuelve siempre: su `pendiente` sigue abierto.
             if encolado_en is None and decision.get("lateral"):
                 aislada = _aislamiento_del_origen(decision)
                 if aislada is not None:
-                    _suprimir_origen_aislado(decision, alerta, aislada)
-                    return False
+                    # Como la supresión por (IP, familia): antes de suprimir se mira en el cortafuegos (como mucho
+                    # cada REVERIFICAR_CONTENCION_S) que la cuarentena siga; si ya no está, se anota perdida y la
+                    # alerta abre su tarjeta. Si no se pudo mirar, se suprime.
+                    perdida = _contencion_perdida(aislada)
+                    _aislamientos_mirados[aislada["id_decision"]] = aislada.get("recordada_en")
+                    if not perdida:
+                        _suprimir_origen_aislado(decision, alerta, aislada)
+                        return False
             pid = estado_web.encolar_decision(_entrada_cola(decision, alerta, _ampliado(decision, alerta)))
             _conservar_hora(pid, encolado_en)
             _anotar_pendiente(decision, pid, {"tipo": "menu", "decision": decision, "alerta": alerta,
