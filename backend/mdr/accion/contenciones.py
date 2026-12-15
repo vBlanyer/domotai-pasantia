@@ -102,7 +102,7 @@ def activas(registros, catalogo):
             proto = params.get("proto") or ("udp" if accion_id == "BLOQUEAR_PUERTO_UDP" else "tcp")
             objetivo = f"{params['puerto']}/{proto}"
         else:
-            objetivo = params.get("ip") or params.get("usuario") or params.get("servicio") or params.get("puerto")
+            objetivo = params.get("ip") or params.get("ip_nodo") or params.get("usuario") or params.get("servicio") or params.get("puerto")
         nodo = orden.get("nodo_objetivo")
         vivas[(objetivo, nodo, accion_id)] = {
             "id_decision": reg.get("id_decision"), "indice": i, "objetivo": objetivo,

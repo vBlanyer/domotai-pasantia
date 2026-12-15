@@ -91,6 +91,31 @@ class TestAislarNodo(unittest.TestCase):
         d = {"id_decision": "d9", "activo": "objetivo-vuln", "accion_final": "AISLAR_NODO"}
         self.assertIsNone(orden.construir(d, {"familia": "integridad_fichero"}))
 
+    PERFIL_LATERAL = {
+        "ip_gestion": "10.100.0.10",
+        "activos": {"taquilla": {"ip": "10.200.0.10"}, "web-banking": {"ip": "10.10.0.10"},
+                    "fw-core": {"ip": "10.10.0.1"}},
+        "topologia": {
+            "taquilla": {"ip": "10.200.0.10", "rol": "host_victima", "gateway": "fw-core"},
+            "web-banking": {"ip": "10.10.0.10", "rol": "host_victima", "gateway": "fw-core"},
+            "fw-core": {"ip": "10.10.0.1", "rol": "firewall_perimetral"},
+        },
+    }
+
+    def test_aislar_lateral_aisla_el_origen_no_la_victima(self):
+        d = {"id_decision": "X", "activo": "web-banking", "accion_final": "AISLAR_NODO",
+             "lateral": {"origen": "taquilla"}}
+        o = orden.construir(d, {}, self.PERFIL_LATERAL)
+        self.assertEqual(o["nodo_objetivo"], "taquilla")
+        self.assertEqual(o["params"]["ip_nodo"], "10.200.0.10")
+        self.assertEqual(o["nodo_ip"], "10.10.0.1")
+
+    def test_aislar_sin_lateral_sigue_aislando_el_activo(self):
+        d = {"id_decision": "X", "activo": "web-banking", "accion_final": "AISLAR_NODO"}
+        o = orden.construir(d, {}, self.PERFIL_LATERAL)
+        self.assertEqual(o["nodo_objetivo"], "web-banking")
+        self.assertEqual(o["params"]["ip_nodo"], "10.10.0.10")
+
 
 class TestLimitarBanda(unittest.TestCase):
     """7ª familia (DoS/flood): LIMITAR_BANDA acota la banda del enlace del host víctima (contención

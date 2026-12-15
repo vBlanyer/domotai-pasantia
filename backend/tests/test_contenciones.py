@@ -123,6 +123,24 @@ class TestContencionesActivas(unittest.TestCase):
         self.assertEqual(len(contenciones.activas(regs, CAT)), 1)
 
 
+class TestObjetivoDeAislar(unittest.TestCase):
+    def test_contencion_de_aislar_lleva_la_ip_del_host_como_objetivo(self):
+        cat = {"AISLAR_NODO": {"reversion": "definida",
+                               "reversion_cmd": "iptables -D FORWARD -s {ip_nodo} ! -d {ip_gestion} -j DROP"}}
+        reg = {
+            "tipo": "decision", "id_decision": "X", "activo": "web-banking", "accion_final": "AISLAR_NODO",
+            "orden": {"accion_id": "AISLAR_NODO", "nodo_objetivo": "taquilla", "nodo_ip": "10.10.0.1",
+                      "params": {"ip_nodo": "10.200.0.10", "ip_gestion": "10.100.0.10"}},
+            "ejecucion": {"accion_id": "AISLAR_NODO", "nodo": "taquilla", "exito": True},
+            "verificacion": {"verificado": True}, "timestamp": "2026-10-07T10:00:00Z",
+        }
+        act = contenciones.activas([reg], cat)
+        self.assertEqual(len(act), 1)
+        self.assertEqual(act[0]["objetivo"], "10.200.0.10")
+        self.assertEqual(act[0]["nodo"], "taquilla")       # el host aislado, no el activo atacado
+        self.assertEqual(act[0]["activo"], "web-banking")
+
+
 class TestReglaYReversion(unittest.TestCase):
     """Cada contención activa lleva la regla aplicada y la que la quita, del catálogo con sus
     parámetros: el visor las enseña antes de revertir (no tiene el catálogo)."""

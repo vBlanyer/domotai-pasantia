@@ -59,14 +59,16 @@ def construir(decision, alerta, perfil=None):
     activo = decision.get("activo")
     extra = decision.get("params_override") or {}
     if accion in _ACCIONES_SOBRE_NODO:
-        objetivo = perfilm.ip_de(perfil, activo) if perfil else None
-        _ejec, ejec_ip = perfilm.ejecutor_aislamiento(perfil, activo) if perfil else (None, None)
+        # D8: con respuesta lateral se aísla el origen interno, no el activo atacado de la decisión.
+        host = (decision.get("lateral") or {}).get("origen") or activo
+        objetivo = perfilm.ip_de(perfil, host) if perfil else None
+        _ejec, ejec_ip = perfilm.ejecutor_aislamiento(perfil, host) if perfil else (None, None)
         gestion = (perfil or {}).get("ip_gestion")
         if not objetivo or not ejec_ip or not actores.es_ipv4(gestion):
             return None
         return _con_meta({
             "decision_id": decision.get("id_decision"), "accion_id": accion,
-            "nodo_objetivo": activo,
+            "nodo_objetivo": host,
             "nodo_ip": ejec_ip,
             "params": {"ip_nodo": objetivo, "ip_gestion": gestion},
             "impacto": decision.get("impacto"), "justificacion": decision.get("justificacion"),
