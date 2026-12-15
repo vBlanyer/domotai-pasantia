@@ -418,7 +418,8 @@ acción tumbaría otros servicios) y «escalada» (es un salto al cortafuegos), 
 Tras decidir, el inspector salta a la siguiente pendiente.
 
 **Cuando el ataque viene de un equipo interno.** Si un equipo de tu red ataca a otro (basta
-el primer ataque entre dos equipos con nombre en el perfil), la tarjeta dice «→ AISLAR_NODO (equipo de origen)» y un bloque explica el
+el primer ataque entre dos equipos con nombre en el perfil, con la alerta clasificada como amenaza
+verdadera y la acción original, bloquear la IP o cortar la conexión, esperando a un analista), la tarjeta dice «→ AISLAR_NODO (equipo de origen)» y un bloque explica el
 ataque lateral. «Aprobar» aísla ese equipo en su cortafuegos de borde, en vez de bloquear su IP en la
 víctima. Si el aislamiento es posible, aparece además la opción **4**, «solo bloquear su IP — en
 <atacado>» (o «solo cortar su conexión»), que ejecuta únicamente la acción menor en el equipo atacado.

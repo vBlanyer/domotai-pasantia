@@ -8,8 +8,8 @@ capítulo de resultados, y `evaluacion/resultados/`).
 ## [Sin publicar]
 
 ### Añadido
-- **Respuesta lateral (D8): si un equipo interno comprometido ataca a otro, el MDR propone aislar al
-  atacante** en su cortafuegos de borde (AISLAR_NODO sobre el origen) en lugar de bloquear su IP en la
+- **Respuesta lateral (D8): si un equipo interno ataca a otro, desde el primer ataque, el MDR propone
+  aislar al atacante** en su cortafuegos de borde (AISLAR_NODO sobre el origen) en lugar de bloquear su IP en la
   víctima. Diseño en `docs/05-fase5-implementacion-del-prototipo/diseno-respuesta-lateral.md`.
   - **Alternativa:** la tarjeta ofrece la opción 4, «solo bloquear su IP — en <atacado>» (o «solo cortar
     su conexión»), que llega como respuesta `"4"` al mismo `/api/aprobar`. Solo se ofrece si el
@@ -23,8 +23,10 @@ capítulo de resultados, y `evaluacion/resultados/`).
     (`aislable` true), porque la acción ya es AISLAR_NODO; con `aislable: false` la acción sigue siendo
     BLOQUEAR_IP y el aviso puede salir.
   - **Perfil bancario:** declara `taquilla` en la `topologia` (puerta de enlace fw-core, como en el
-    laboratorio), así que taquilla se puede aislar y los ataques con taquilla como víctima se contienen en
-    el propio equipo, como atm.
+    laboratorio), con dos efectos: taquilla se puede aislar (como origen de un ataque lateral, que dejó de salir «no
+    aislable», y como víctima de FIM o malware, AISLAR_NODO), y un bloqueo sobre taquilla que falla o no se
+    puede verificar ya puede escalar por la cadena de puertas de enlace hasta fw-core. El bloqueo de IP
+    contra taquilla como víctima ya se ejecutaba en el propio equipo y no cambia.
   - **Justificador:** versión `llm-10` / `llm-10e` (nombra el origen interno).
   - **Visor:** la tarjeta explica el ataque lateral; las tarjetas del modo bloqueante `--web --agente`
     también llevan `lateral`.
