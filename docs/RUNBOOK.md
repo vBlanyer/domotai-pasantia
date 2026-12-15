@@ -283,7 +283,7 @@ sh lab/banco/reiniciar.sh --con-llm --agente
 ```
 
 - Cada llamada tarda unos 8–15 s con Haiku (el 1B local, 70–98 s).
-- La traza lo marca: `version_justificador` = `llm-7e:claude-code-haiku`.
+- La traza lo marca: `version_justificador` = `llm-9e:claude-code-haiku`.
 - **Solo con el banco sintético:** los prompts salen hacia Anthropic. Nunca con datos de un cliente.
 - **No vale para el informe:** no es el modelo que se despliega y no es reproducible (sin
   temperatura 0, RNF-03). Las métricas del LLM se miden con el modelo local

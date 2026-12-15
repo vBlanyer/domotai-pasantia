@@ -41,6 +41,22 @@ class TestSet(unittest.TestCase):
                 self.assertTrue(a.get(campo))
             self.assertIsInstance(a.get("mitre"), list)
 
+    def test_las_familias_con_clase_propia_la_llevan_en_cada_alerta(self):
+        # Una clase ausente se leeria como vp_intento_acceso sin avisar.
+        from mdr.motor import familias
+        reg = familias.registro()
+        nuevas = {"abuso_de_cuenta", "integridad_fichero", "denegacion_servicio",
+                  "acceso_consumado", "exfiltracion", "malware"}
+        vistas = set()
+        for a in sim.cargar_simulaciones(RUTA):
+            if a.get("clase", "").startswith(("fp_", "no_soportada")):
+                continue
+            esperada = (reg.get(a["familia"]) or {}).get("clase")
+            if esperada:
+                self.assertEqual(a.get("clase"), esperada, a["id_alerta"])
+                vistas.add(a["familia"])
+        self.assertTrue(nuevas <= vistas)
+
 
 class TestRecuperacion(unittest.TestCase):
     def test_metricas_agregadas(self):

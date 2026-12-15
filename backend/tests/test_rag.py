@@ -356,6 +356,27 @@ class TestCuposAnclados(unittest.TestCase):
         self.assertFalse(r["anclada"])
         self.assertEqual(len(ids), 3)
 
+    def test_etiqueta_ajena_a_la_familia_pone_el_mapeo_primero(self):
+        c = [{"id": "mitre-T1021", "tipo": "mitre", "titulo": "T1021", "texto": "servicios remotos"},
+             {"id": "mapeo-reconocimiento", "tipo": "mapeo", "titulo": "m", "texto": "recon"},
+             {"id": "mitre-T1133", "tipo": "mitre", "titulo": "T1133", "texto": "externos"},
+             {"id": "mapeo-servicio_expuesto", "tipo": "mapeo", "titulo": "m2", "texto": "expuesto"}]
+        idx = rag.indexar(c, self.emb)
+        f = lambda a: [d["id"] for d in rag.fichas_ancladas(a, None, idx)]
+        self.assertEqual(f({"mitre": ["T1021.004"], "familia": "reconocimiento"}),
+                         ["mapeo-reconocimiento", "mitre-T1021"])
+        self.assertEqual(f({"mitre": ["T1133"], "familia": "servicio_expuesto"}),
+                         ["mapeo-servicio_expuesto", "mitre-T1133"])
+
+    def test_etiqueta_registrada_mantiene_la_mitre_primero(self):
+        ids, _ = self._ids({"mitre": ["T1110.001"], "familia": "acceso_credenciales", "servicio": "ssh"})
+        self.assertEqual(ids[:2], ["mitre-T1110", "mapeo-acceso_credenciales"])
+
+    def test_sin_mitre_el_ancla_es_solo_el_mapeo(self):
+        ids, r = self._ids({"mitre": [], "familia": "acceso_credenciales", "servicio": "ssh"})
+        self.assertEqual(ids[0], "mapeo-acceso_credenciales")
+        self.assertFalse(r["anclada"])
+
     def test_el_relleno_prefiere_una_d3fend(self):
         ids, _ = self._ids({"mitre": ["T1110"], "familia": "acceso_credenciales", "servicio": "ssh"})
         self.assertEqual(ids[2], "d3fend-D3-AL")          # aunque mitre-T1046 puntua mas por la consulta

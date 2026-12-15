@@ -271,16 +271,29 @@ def fichas_ancladas(alerta, clase, idx):
     if clase in CLASES_SIN_AMENAZA:
         f = por_id.get(FICHA_DESCARTE.get(clase))
         return [f] if f else []
-    ancladas = []
+    mitre = None
     for t in alerta.get("mitre") or []:
         f = por_id.get(f"mitre-{t}") or por_id.get(f"mitre-{t.split('.')[0]}")
         if f:
-            ancladas.append(f)
+            mitre, tecnica = f, t
             break
-    f = por_id.get(f"mapeo-{alerta.get('familia')}") if alerta.get("familia") else None
-    if f:
-        ancladas.append(f)
-    return ancladas
+    familia = alerta.get("familia")
+    mapeo = por_id.get(f"mapeo-{familia}") if familia else None
+    if mitre and mapeo and not _tecnica_de_la_familia(tecnica, familia):
+        # La etiqueta de Wazuh no es una tecnica registrada para la familia (p. ej. un 5706 de
+        # reconocimiento etiquetado T1021.004): el mapeo, que es lo que el motor sabe, va delante.
+        return [mapeo, mitre]
+    return [d for d in (mitre, mapeo) if d]
+
+def _tecnica_de_la_familia(tecnica, familia):
+    """True si la tecnica (o su padre) esta en la lista `mitre` que familias.yml registra para la
+    familia. Familia ausente del registro: True (el orden no cambia)."""
+    from mdr.motor import familias as _fam
+    entrada = _fam.registro().get(familia)
+    if entrada is None:
+        return True
+    reg = set(entrada.get("mitre") or [])
+    return tecnica in reg or tecnica.split(".")[0] in reg
 
 def recuperar_por_cupos(consulta, alerta, clase, idx, embedder, k=3):
     """Anclas primero; con amenaza, el resto hasta k por coseno sin repetir y con la D3FEND mejor
