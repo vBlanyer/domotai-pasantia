@@ -517,3 +517,48 @@ class TestJustificacionDescartada(unittest.TestCase):
     def test_si_se_acepta_no_hay_descarte(self):
         r = jl.justificar_llm(ALERTA, CTX_EXP, "vp_intento_acceso", lambda p: "Desde 192.168.1.10 contra objetivo-vuln.")
         self.assertNotIn("llm_descartada", r)
+
+
+FIM = {"regla_id": "100400", "mitre": ["T1565", "T1070"], "familia": "integridad_fichero",
+       "activo": "middleware", "servicio": "ossec-fim"}
+ALERTA_SSH = {"regla_id": "5763", "mitre": ["T1110"], "familia": "acceso_credenciales",
+              "origen_ip": "198.51.100.10", "activo": "web-banking", "servicio": "ssh"}
+
+
+class TestPromptCorrecto(unittest.TestCase):
+    def test_sin_ip_no_escribe_None_ni_exige_la_direccion(self):
+        p = jl.construir_prompt({**FIM, "origen_ip": None}, {}, "vp_integridad")
+        self.assertNotIn("None", p)
+        self.assertNotIn("direccion de origen", p)
+        self.assertIn("evento del propio host", p)
+        self.assertIn("100400", p)
+
+    def test_siempre_pide_citar_la_regla(self):
+        p = jl.construir_prompt(ALERTA_SSH, {}, "vp_intento_acceso")
+        self.assertIn("cita la regla 5763", p)
+        self.assertIn("Menciona siempre la direccion de origen y el activo afectado", p)
+
+    def test_lleva_el_contexto_de_compromiso(self):
+        ctx = {"activo_comprometido": {"estado": "posiblemente_comprometido"},
+               "origen_legitimo_suspendido": True}
+        p = jl.construir_prompt(ALERTA_SSH, ctx, "vp_intento_acceso")
+        self.assertIn("posiblemente_comprometido", p)
+        self.assertIn("AISLAR_NODO", p)
+        self.assertIn("confianza de origen legitimo suspendida", p)
+
+    def test_origen_comprometido_con_su_estado(self):
+        ctx = {"origen_comprometido": {"activo": "pc-1", "estado": "en_investigacion"}}
+        p = jl.construir_prompt(ALERTA_SSH, ctx, "vp_intento_acceso")
+        self.assertIn("host origen", p)
+        self.assertIn("en_investigacion", p)
+
+    def test_neutraliza_solo_las_tecnicas_ajenas(self):
+        a = {"mitre": ["T1110.001"]}
+        self.assertEqual(jl.neutralizar_tecnicas_ajenas("T1110 y T1110.003 y T1046", a),
+                         "T1110 y otra técnica y otra técnica")
+
+    def test_los_pasajes_entran_neutralizados(self):
+        pasajes = [{"titulo": "T1046 Network Service Discovery", "texto": "Como T1046 y T1110 sondean."}]
+        p = jl.construir_prompt(ALERTA_SSH, {}, "vp_intento_acceso", pasajes)
+        self.assertIn("Como otra técnica y T1110 sondean.", p)
+        self.assertIn("T1046 Network Service Discovery", p)
