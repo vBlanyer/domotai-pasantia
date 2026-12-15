@@ -62,6 +62,8 @@ Con Pepo (`soresu-llm`, plazo de 120 s), la síntesis:
 | Escritas por el modelo | 38 de 43 | 42 de 43 |
 | Llamadas al modelo | 129 | 45 |
 
-Hit Rate@3 por familia (consulta fija): antes, `abuso_de_cuenta`, `exfiltracion` y `malware` daban
+Las llamadas al modelo bajan de 129 a 45 porque la consulta agéntica solo se forma ahora cuando no hay ficha exacta de la técnica; no es una mejora de latencia (la media por llamada pasó de 1,6 s a 2,8 s).
+
+Hit Rate@3 por familia (consulta fija; cifras calculadas a posteriori con un script puntual no incluido en el repositorio, y el desglose por familia «antes» no figuraba en los informes `antes-*.md`, sino que procede de la medición inicial de la tarea 1): antes, `abuso_de_cuenta`, `exfiltracion` y `malware` daban
 0 de 4; después, las diez familias dan el 100 % (4 de 4 o 5 de 5). La decisión del motor no cambia: las
 cifras canónicas de la campaña (n=417) siguen intactas.
