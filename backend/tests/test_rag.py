@@ -92,7 +92,7 @@ class TestConsultarConocimiento(unittest.TestCase):
         r = rag.consultar_conocimiento(self.ALERTA, indice, emb, generador=gen, k=1)
         self.assertTrue(r["agentica"])
         self.assertEqual(len(r["pasajes"]), 1)
-        self.assertEqual(r["pasajes"][0]["id"], "d3fend-D3-ITF")   # la consulta agentica trae D3FEND
+        self.assertEqual(r["pasajes"][0]["id"], "d3fend-D3-ITF")   # sin ficha anclada, el relleno trae la D3FEND
 
     def test_sin_generador_usa_consulta_fija(self):
         indice, emb = self._indice_falso()
@@ -184,10 +184,12 @@ class TestLogica(unittest.TestCase):
             self.assertIn(t, descarte)
         # Sin clase se recupera como antes: el camino de amenaza es el comportamiento previo.
         self.assertIn("descarte", rag.tipos_excluidos(None))
-        # Las 'regla-*' se excluyen siempre y las 'vuln' nunca.
+        # Las 'regla-*', 'vuln' y 'guia' se excluyen siempre del conocimiento (la postura del activo
+        # llega al justificador por otra via).
         for clase in ("vp_intento_acceso", "fp_actividad_legitima", None):
             self.assertIn("regla", rag.tipos_excluidos(clase))
-            self.assertNotIn("vuln", rag.tipos_excluidos(clase))
+            self.assertIn("vuln", rag.tipos_excluidos(clase))
+            self.assertIn("guia", rag.tipos_excluidos(clase))
 
     def test_limpiar_consulta_salta_el_preambulo(self):
         # Salida real del 8B: preambulo, linea en blanco, la busqueda entre acentos graves, y
@@ -290,3 +292,75 @@ class TestCoberturaDescarte(unittest.TestCase):
                                          "titulo": "h", "texto": "sin clase que la use"}]
         problemas = rag.verificar_cobertura_descarte(corpus)
         self.assertTrue(any("descarte-huerfana" in p for p in problemas), problemas)
+
+
+class TestCuposAnclados(unittest.TestCase):
+    """Recuperacion por cupos: la ficha de la tecnica y la del mapeo van primero; el coseno rellena."""
+
+    def setUp(self):
+        self.vistos = []
+        def emb(textos):
+            self.vistos.extend(textos)
+            return [[1.0 if "puertos" in t.lower() else 0.0, 1.0 if "contramedida" in t.lower() else 0.0,
+                     0.5] for t in textos]
+        self.emb = emb
+        corpus = [
+            {"id": "mitre-T1110", "tipo": "mitre", "titulo": "T1110", "texto": "fuerza bruta"},
+            {"id": "mitre-T1046", "tipo": "mitre", "titulo": "T1046", "texto": "escaneo de puertos"},
+            {"id": "mapeo-acceso_credenciales", "tipo": "mapeo", "titulo": "m", "texto": "credenciales"},
+            {"id": "d3fend-D3-AL", "tipo": "d3fend", "titulo": "D3-AL", "texto": "bloqueo contramedida"},
+            {"id": "descarte-origen-legitimo", "tipo": "descarte", "titulo": "d", "texto": "origen legitimo"},
+            {"id": "vuln-objetivo-ssh", "tipo": "vuln", "titulo": "v", "texto": "ssh puertos"},
+        ]
+        self.idx = rag.indexar(corpus, emb)
+
+    def _ids(self, alerta, clase=None, k=3):
+        r = rag.consultar_conocimiento(alerta, self.idx, self.emb, k=k, clase=clase)
+        return [p["id"] for p in r["pasajes"]], r
+
+    def test_la_tecnica_exacta_va_primero_aunque_el_coseno_prefiera_otra(self):
+        ids, r = self._ids({"mitre": ["T1110"], "familia": "acceso_credenciales", "servicio": "ssh"})
+        self.assertEqual(ids[:2], ["mitre-T1110", "mapeo-acceso_credenciales"])
+        self.assertTrue(r["anclada"])
+
+    def test_subtecnica_sin_ficha_usa_la_del_padre(self):
+        ids, r = self._ids({"mitre": ["T1110.002"], "familia": "acceso_credenciales", "servicio": "ssh"})
+        self.assertEqual(ids[0], "mitre-T1110")
+        self.assertTrue(r["anclada"])
+
+    def test_tecnica_desconocida_deja_el_cupo_al_coseno(self):
+        ids, r = self._ids({"mitre": ["T9999"], "familia": "acceso_credenciales", "servicio": "ssh"})
+        self.assertFalse(r["anclada"])
+        self.assertEqual(ids[0], "mapeo-acceso_credenciales")
+        self.assertEqual(len(ids), 3)
+
+    def test_alerta_sin_mitre_ni_familia_no_falla(self):
+        ids, r = self._ids({"mitre": [], "familia": None, "servicio": "ssh"})
+        self.assertFalse(r["anclada"])
+        self.assertEqual(len(ids), 3)
+
+    def test_el_relleno_prefiere_una_d3fend(self):
+        ids, _ = self._ids({"mitre": ["T1110"], "familia": "acceso_credenciales", "servicio": "ssh"})
+        self.assertEqual(ids[2], "d3fend-D3-AL")          # aunque mitre-T1046 puntua mas por la consulta
+        self.assertEqual(ids, ["mitre-T1110", "mapeo-acceso_credenciales", "d3fend-D3-AL"])
+
+    def test_un_descarte_devuelve_solo_su_ficha(self):
+        ids, r = self._ids({"mitre": ["T1110"], "familia": "acceso_credenciales"},
+                           clase="fp_actividad_legitima")
+        self.assertEqual(ids, ["descarte-origen-legitimo"])
+        self.assertFalse(r["anclada"])
+
+    def test_descarte_sin_su_ficha_en_el_indice_devuelve_vacio(self):
+        idx = [d for d in self.idx if d["tipo"] != "descarte"]
+        r = rag.consultar_conocimiento({"mitre": ["T1110"]}, idx, self.emb, clase="fp_actividad_legitima")
+        self.assertEqual(r["pasajes"], [])
+
+    def test_las_fichas_vuln_no_entran_en_el_conocimiento(self):
+        ids, _ = self._ids({"mitre": ["T9999"], "familia": None, "servicio": "ssh"}, k=6)
+        self.assertNotIn("vuln-objetivo-ssh", ids)
+        self.assertEqual(rag.EXCLUIR_CONOCIMIENTO, ("regla", "vuln", "guia"))
+
+    def test_indexar_embebe_titulo_y_texto(self):
+        self.vistos.clear()
+        rag.indexar([{"id": "x", "tipo": "mitre", "titulo": "T", "texto": "texto"}], self.emb)
+        self.assertEqual(self.vistos, ["T. texto"])

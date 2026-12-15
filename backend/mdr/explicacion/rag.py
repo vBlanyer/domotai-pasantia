@@ -157,8 +157,12 @@ def _coseno(a, b):
         return 0.0
     return sum(x * y for x, y in zip(a, b)) / (na * nb)
 
+def texto_indexable(ficha):
+    """Lo que se embebe de una ficha: titulo y texto (el titulo lleva el ID de la tecnica)."""
+    return f"{ficha.get('titulo', '')}. {ficha.get('texto', '')}"
+
 def indexar(corpus, embedder):
-    vectores = embedder([d["texto"] for d in corpus])
+    vectores = embedder([texto_indexable(d) for d in corpus])
     return [{**d, "vector": v} for d, v in zip(corpus, vectores)]
 
 def recuperar(consulta, indice, embedder, k=3):
@@ -179,7 +183,7 @@ def recuperar(consulta, indice, embedder, k=3):
 # Tipos de ficha que NO son conocimiento defensivo y compiten en la recuperacion (medido en el banco de
 # simulacion, palanca 3): las 'regla-*' describen reglas de Wazuh, casi identicas a los ataques de
 # credenciales/servicio, y expulsan a las mitre/mapeo/d3fend esperadas. Se excluyen del conocimiento.
-EXCLUIR_CONOCIMIENTO = ("regla",)
+EXCLUIR_CONOCIMIENTO = ("regla", "vuln", "guia")
 
 # El corpus responde a dos preguntas distintas y sus fichas no son intercambiables. Las de ataque
 # explican por que una amenaza importa y que contramedida aplica; las de descarte, por que una
@@ -204,14 +208,59 @@ def consultar_conocimiento(alerta, indice, embedder, generador=None, k=3,
     `clase` es la clase que el motor YA decidio. Gobierna tanto la consulta como el subconjunto
     del corpus en el que se busca: sin ella, un falso positivo recupera fichas sobre la tecnica de
     ataque y ninguna ficha de descarte llega nunca al enunciado."""
-    excluir = tipos_excluidos(clase, excluir_tipos)
-    idx = [d for d in indice if d.get("tipo") not in excluir]
+    base = [d for d in indice if d.get("tipo") not in tuple(excluir_tipos or ())]
     if generador is not None:
         ca = consulta_agentica(alerta, generador, clase)
     else:
         ca = {"consulta": construir_consulta(alerta, clase), "agentica": False}
-    pasajes = recuperar(ca["consulta"], idx, embedder, k=k)
-    return {"consulta": ca["consulta"], "agentica": ca["agentica"], "pasajes": pasajes}
+    pasajes = recuperar_por_cupos(ca["consulta"], alerta, clase, base, embedder, k=k)
+    anclada = any(p["tipo"] == "mitre" for p in fichas_ancladas(alerta, clase, base))
+    return {"consulta": ca["consulta"], "agentica": ca["agentica"], "pasajes": pasajes,
+            "anclada": anclada}
+
+def fichas_ancladas(alerta, clase, idx):
+    """Fichas que el motor ya sabe que corresponden: con amenaza, la MITRE de la primera tecnica de la
+    alerta que tenga ficha (exacta o, si es subtecnica, la del padre) y el mapeo de la familia; sin
+    amenaza, la ficha de descarte de la clase. Solo las que existen en `idx`."""
+    por_id = {d.get("id"): d for d in idx}
+    if clase in CLASES_SIN_AMENAZA:
+        f = por_id.get(FICHA_DESCARTE.get(clase))
+        return [f] if f else []
+    ancladas = []
+    for t in alerta.get("mitre") or []:
+        f = por_id.get(f"mitre-{t}") or por_id.get(f"mitre-{t.split('.')[0]}")
+        if f:
+            ancladas.append(f)
+            break
+    f = por_id.get(f"mapeo-{alerta.get('familia')}") if alerta.get("familia") else None
+    if f:
+        ancladas.append(f)
+    return ancladas
+
+def recuperar_por_cupos(consulta, alerta, clase, idx, embedder, k=3):
+    """Anclas primero; con amenaza, el resto hasta k por coseno sin repetir y con la D3FEND mejor
+    puntuada delante de cualquier otro tipo. Sin amenaza, solo la ficha de descarte (no se llama al
+    embedder). Orden determinista: a igual puntuacion, el orden del indice."""
+    limpio = lambda d: {c: d[c] for c in d if c != "vector"}
+    ancladas = fichas_ancladas(alerta, clase, idx)[:k]
+    if clase in CLASES_SIN_AMENAZA:
+        return [limpio(d) for d in ancladas]
+    ids = {d["id"] for d in ancladas}
+    candidatas = [d for d in idx if d["id"] not in ids and d.get("tipo") not in TIPOS_DESCARTE]
+    resto = []
+    if len(ancladas) < k and candidatas:
+        qv = embedder([consulta])
+        if qv and qv[0]:
+            q = qv[0]
+            if len(q) != len(candidatas[0].get("vector", ())):
+                raise ValueError("el indice y el embedder tienen dimensiones distintas: reindexa con "
+                                 "'python3 -m mdr.explicacion.rag --indexar'")
+            resto = sorted(candidatas, key=lambda d: -_coseno(q, d["vector"]))   # sorted es estable
+            d3 = next((d for d in resto if d.get("tipo") == "d3fend"), None)
+            if d3:
+                resto.remove(d3)
+                resto.insert(0, d3)
+    return [limpio(d) for d in (ancladas + resto)[:k]]
 
 def recuperar_fn_agentico(indice, embedder, generador=None, k=3, excluir_tipos=EXCLUIR_CONOCIMIENTO):
     """Un recuperar_fn `(alerta, clase) -> {consulta, agentica, pasajes}` para el justificador y el
