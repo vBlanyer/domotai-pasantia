@@ -289,6 +289,11 @@ def justificar(alerta, contexto, clase):
     if isinstance(contexto.get("activo_comprometido"), dict):
         ac = contexto["activo_comprometido"]
         veredicto += f"; el activo ya figura en estado {ac.get('estado')} (valorar AISLAR_NODO)"
+    lat = contexto.get("lateral")
+    if isinstance(lat, dict):
+        veredicto += f"; el origen es el equipo interno {_sanear(lat.get('origen'))}"
+        if lat.get("aislable"):
+            veredicto += ", por lo que se propone aislarlo de la red (la decisión espera aprobación humana)"
     return (f"Alerta {alerta.get('regla_id')} (técnica {mitre}) desde {alerta.get('origen_ip')} "
             f"contra {act} ({svc}). {veredicto}. "
             f"Clasificada como {clase}. [justificación de plantilla]")

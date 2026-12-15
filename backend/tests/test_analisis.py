@@ -258,6 +258,21 @@ class TestJustificar(unittest.TestCase):
         self.assertIn("también expone", txt)
         self.assertIn("telnet", txt)
 
+    def test_plantilla_lateral_nombra_el_origen_y_el_aislamiento(self):
+        base = {"postura": {"expuesto": True}, "criticidad": "alta"}
+        lat = {"origen": "taquilla", "origen_ip": "192.168.1.10", "aislable": True}
+        txt = analisis.justificar(self.alerta, {**base, "lateral": lat}, "vp_intento_acceso")
+        self.assertIn("taquilla", txt)
+        self.assertIn("aislar", txt)
+        no = analisis.justificar(self.alerta, {**base, "lateral": {**lat, "aislable": False}}, "vp_intento_acceso")
+        self.assertIn("taquilla", no)
+        self.assertNotIn("aislar", no)
+        self.assertEqual(analisis.justificar(self.alerta, base, "vp_intento_acceso"),
+                         analisis.justificar(self.alerta, {**base, "lateral": None}, "vp_intento_acceso"))
+        sucio = analisis.justificar(self.alerta, {**base, "lateral": {**lat, "origen": "x\ny" + "z" * 200}},
+                                    "vp_intento_acceso")
+        self.assertNotIn("\n", sucio)
+
     def test_sin_otros_servicios_no_anade_ruido(self):
         txt = analisis.justificar(self.alerta, {"postura": {"expuesto": True}, "criticidad": "alta"}, "vp_intento_acceso")
         self.assertNotIn("también expone", txt)

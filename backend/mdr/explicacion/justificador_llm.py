@@ -6,10 +6,10 @@ from mdr.motor import postura as postura_mod
 from mdr.explicacion import rag
 
 # Sube con cada cambio que altere el texto generado: el enunciado, la invocacion o el modelo.
-VERSION_JUSTIFICADOR = "llm-9"
+VERSION_JUSTIFICADOR = "llm-10"
 # Modo estructurado (salida JSON restringida por esquema): texto distinto, version propia. Las
-# campanas llm-9 se reproducen sin la bandera (las llm-6, llm-7e y llm-8 usaron el prompt anterior).
-VERSION_ESTRUCTURADA = "llm-9e"
+# campanas llm-10 se reproducen sin la bandera (las llm-6, llm-7e, llm-8 y llm-9 usaron el prompt anterior).
+VERSION_ESTRUCTURADA = "llm-10e"
 _MAX_EXPLICACION = 700    # caracteres: holgura suficiente para cerrar la frase completa sin cortes a mitad de palabra
 
 _IP = re.compile(r'\b(?:\d{1,3}\.){3}\d{1,3}\b')
@@ -100,6 +100,11 @@ def construir_prompt(alerta, contexto, clase, pasajes=None):
     if contexto.get("origen_legitimo"):
         datos += ("; el origen figura entre los origenes legitimos declarados por el cliente "
                   "(administracion propia o auditoria autorizada)")
+    lat = contexto.get("lateral")
+    if isinstance(lat, dict):
+        datos += f"; el origen es el equipo interno {analisis._sanear(lat.get('origen'))}"
+        if lat.get("aislable"):
+            datos += ", por lo que se propone aislarlo de la red (la decision espera aprobacion humana)"
     umbral = contexto.get("umbral_rafaga")
     if umbral and (contexto.get("rafaga") or 0) >= umbral:
         datos += (f"; rafaga de {contexto['rafaga']} alertas del mismo origen en un minuto (umbral {umbral}), "

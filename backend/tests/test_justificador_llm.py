@@ -16,6 +16,21 @@ class TestPromptOtrosServicios(unittest.TestCase):
         self.assertIn("telnet", p)
 
 class TestPrompt(unittest.TestCase):
+    def test_prompt_lateral_pide_mencionar_el_aislamiento(self):
+        lat = {"origen": "taquilla", "origen_ip": "192.168.1.10", "aislable": True}
+        p = jl.construir_prompt(ALERTA, {**CTX_EXP, "lateral": lat}, "vp_intento_acceso")
+        self.assertIn("el origen es el equipo interno taquilla", p)
+        self.assertIn("se propone aislarlo", p)
+        p2 = jl.construir_prompt(ALERTA, {**CTX_EXP, "lateral": {**lat, "aislable": False}}, "vp_intento_acceso")
+        self.assertIn("el origen es el equipo interno taquilla", p2)
+        self.assertNotIn("aislar", p2)
+        self.assertEqual(jl.construir_prompt(ALERTA, CTX_EXP, "vp_intento_acceso"),
+                         jl.construir_prompt(ALERTA, {**CTX_EXP, "lateral": None}, "vp_intento_acceso"))
+
+    def test_version_llm_10(self):
+        self.assertEqual(jl.VERSION_JUSTIFICADOR, "llm-10")
+        self.assertEqual(jl.VERSION_ESTRUCTURADA, "llm-10e")
+
     def test_prompt_de_reconocimiento_lo_narra_como_precursor_no_explotacion(self):
         # Recomendación #2 (versión segura): el reconocimiento tiene su propia pregunta al justificador
         # para que lo explique como un PRECURSOR (sondeo/mapeo), no como un ataque ya en curso.
@@ -175,7 +190,7 @@ class TestVersionJustificador(unittest.TestCase):
     def test_llm_reporta_version_con_modelo(self):
         gen = lambda p: "Fuerza bruta SSH desde 192.168.1.10 contra objetivo-vuln (regla 5760)."
         r = jl.justificar_llm(ALERTA, CTX_EXP, "vp_intento_acceso", gen)
-        self.assertTrue(r["version_justificador"].startswith("llm-9"))
+        self.assertTrue(r["version_justificador"].startswith("llm-10"))
         self.assertIn("llama-3.2-1b-q4.gguf", r["version_justificador"])
 
     def test_degradacion_reporta_plantilla(self):
@@ -189,7 +204,7 @@ class TestVersionJustificador(unittest.TestCase):
         fn = jl.justificar_fn_rag(gen, recuperar_fn)
         r = fn(ALERTA, CTX_EXP, "vp_intento_acceso")
         self.assertIn("texto", r)
-        self.assertTrue(r["version_justificador"].startswith("llm-9"))
+        self.assertTrue(r["version_justificador"].startswith("llm-10"))
         self.assertEqual(r["pasajes_usados"], ["regla-5760"])
 
 
@@ -480,7 +495,7 @@ class TestJustificacionEstructurada(unittest.TestCase):
         self.assertEqual(r["pasajes_usados"], ["T1110"])
 
     def test_sin_bandera_el_modo_libre_no_cambia(self):
-        # Las campañas llm-9 se reproducen igual: el generador se llama sin esquema.
+        # Las campañas llm-10 se reproducen igual: el generador se llama sin esquema.
         llamadas = []
         gen = lambda p: (llamadas.append(p), "Fuerza bruta desde 192.168.1.10 contra objetivo-vuln.")[1]
         r = jl.justificar_llm(ALERTA, CTX_EXP, "vp_intento_acceso", gen)
