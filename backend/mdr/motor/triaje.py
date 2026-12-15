@@ -4,30 +4,14 @@ import re
 
 from mdr.motor import analisis, politica, perfil as perfilm, correspondencia
 from mdr.motor import correlacion as correlacionm
+from mdr.motor import lateral as lateralm
 from mdr.servicio import traza
 
 def procesar(alerta, hallazgos, perfil_dict, perfil_nombre, catalogo, id_decision, timestamp,
              justificar_fn=analisis.justificar, registro_correspondencia=None):
     ctx = analisis.enriquecer(alerta, hallazgos, perfil_dict)
     clas = analisis.clasificar(alerta, ctx)
-    # justificar_fn puede devolver str (plantilla, legado) o dict con metadata (LLM: version, pasajes).
-    res = justificar_fn(alerta, ctx, clas["clase"])
-    if isinstance(res, dict):
-        just, version_just, pasajes = res.get("texto", ""), res.get("version_justificador", "desconocido"), res.get("pasajes_usados", [])
-        consulta_rag, recuperacion_agentica = res.get("consulta_usada", ""), res.get("recuperacion_agentica", False)
-        descartada = res.get("llm_descartada")
-    else:
-        just, version_just, pasajes = res, "plantilla-0", []
-        consulta_rag, recuperacion_agentica = "", False
-        descartada = None
-    anadidas = correlacionm.frases(alerta)
-    if anadidas:
-        # Lo decidió o lo matizó una correlación del MDR, no el SIEM (motor/correlacion): el analista lo lee.
-        # Las frases van antes de la marca de origen del texto («[justificación de plantilla]»), si la hay.
-        cuerpo, marca = re.match(r"(.*?)\s*(\[[^\]]*\])?\s*$", just or "", re.S).groups()
-        just = " ".join(x for x in (f"{cuerpo.rstrip().rstrip('.')}." if cuerpo.strip() else "", *anadidas, marca) if x)
     accion, params = politica.proponer(clas["clase"], alerta)
-    impacto = catalogo[accion]["impacto"] if accion else "ninguno"
     filtro = perfilm.filtrar(perfil_dict, accion, params, catalogo, alerta.get("activo"),
                              alerta.get("servicio"), clas["confianza"], hallazgos=hallazgos,
                              familia=alerta.get("familia"),
@@ -46,6 +30,29 @@ def procesar(alerta, hallazgos, perfil_dict, perfil_nombre, catalogo, id_decisio
         # TypeError en `nivel >= umbral`; se trata como apagado. `perfil.validar` además lo avisa al arrancar.
         if _es_entero(umbral_rev) and _es_entero(nivel) and nivel >= umbral_rev:
             filtro = {**filtro, "resultado": "revisar", "requiere_humano": True}
+    # Respuesta lateral (D8, motor/lateral): un activo interno que ataca a otro se contiene aislando al
+    # ORIGEN, no bloqueando su IP en la víctima. Va aquí, antes de justificar, para que el texto lo vea.
+    accion, params, filtro, lateral = lateralm.aplicar(alerta, clas["clase"], clas["confianza"], accion, params,
+                                                       filtro, perfil_dict, catalogo, hallazgos)
+    impacto = catalogo[accion]["impacto"] if accion else "ninguno"
+    if lateral:
+        ctx = {**ctx, "lateral": lateral}
+    # justificar_fn puede devolver str (plantilla, legado) o dict con metadata (LLM: version, pasajes).
+    res = justificar_fn(alerta, ctx, clas["clase"])
+    if isinstance(res, dict):
+        just, version_just, pasajes = res.get("texto", ""), res.get("version_justificador", "desconocido"), res.get("pasajes_usados", [])
+        consulta_rag, recuperacion_agentica = res.get("consulta_usada", ""), res.get("recuperacion_agentica", False)
+        descartada = res.get("llm_descartada")
+    else:
+        just, version_just, pasajes = res, "plantilla-0", []
+        consulta_rag, recuperacion_agentica = "", False
+        descartada = None
+    anadidas = correlacionm.frases(alerta)
+    if anadidas:
+        # Lo decidió o lo matizó una correlación del MDR, no el SIEM (motor/correlacion): el analista lo lee.
+        # Las frases van antes de la marca de origen del texto («[justificación de plantilla]»), si la hay.
+        cuerpo, marca = re.match(r"(.*?)\s*(\[[^\]]*\])?\s*$", just or "", re.S).groups()
+        just = " ".join(x for x in (f"{cuerpo.rstrip().rstrip('.')}." if cuerpo.strip() else "", *anadidas, marca) if x)
     ruta = perfilm.ruta_de(perfil_dict, clas.get("ruta"))
     # Recomendacion de respuesta dirigida (asesora, NO cambia accion/filtro): la calcula el registro
     # de correspondencia a partir de la familia y el servicio atacado. El default cachea (registro()).
@@ -71,5 +78,5 @@ def procesar(alerta, hallazgos, perfil_dict, perfil_nombre, catalogo, id_decisio
         analisis_out["prioridad"] = correlacionm.endurecer_prioridad(analisis_out.get("prioridad"), alerta)
     version_perfil = perfil_dict.get("version", "v0")
     return traza.construir(id_decision, timestamp, alerta, analisis_out, accion, impacto, perfil_nombre, filtro,
-                            version_perfil=version_perfil, contexto=ctx)
+                            version_perfil=version_perfil, contexto=ctx, lateral=lateral)
 

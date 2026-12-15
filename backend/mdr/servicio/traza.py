@@ -354,7 +354,7 @@ def _contexto(alerta, contexto):
 
 
 def construir(id_decision, timestamp, alerta, analisis_out, accion_prop, impacto, perfil_nombre, filtro_out, version_perfil,
-              contexto=None):
+              contexto=None, lateral=None):
     return {
         "tipo": "decision",
         "version_esquema": VERSION_ESQUEMA,
@@ -394,4 +394,6 @@ def construir(id_decision, timestamp, alerta, analisis_out, accion_prop, impacto
         **({"compromiso_contexto": analisis_out["compromiso_contexto"]} if analisis_out.get("compromiso_contexto") else {}),
         # la cadena del origen (motor/correlacion), con la prioridad que tenía antes de subirla
         **({"cadena": alerta["cadena"]} if alerta.get("cadena") else {}),
+        # respuesta lateral (motor/lateral): el aislamiento del origen que sustituye al bloqueo; solo cuando lo hay
+        **({"lateral": lateral} if lateral else {}),
     }
