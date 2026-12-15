@@ -97,6 +97,42 @@ class TestContencionesActivas(unittest.TestCase):
         act = contenciones.activas(regs, CAT)
         self.assertEqual([a["ip"] for a in act], ["198.51.100.10"])
 
+    def test_revertir_una_de_dos_con_la_misma_clave_las_cierra_ambas(self):
+        # Revisión final I4: dos registros vivos con la misma (accion, nodo, objetivo) comparten UNA regla en
+        # el equipo. Revertir la que se lista quitaba la regla, pero la anterior volvía a listarse viva.
+        regs = [
+            _bloqueo("s1", "198.51.100.10", "api-movil"),                         # índice 0
+            _bloqueo("s2", "198.51.100.10", "api-movil"),                         # índice 1: la listada
+            {"tipo": "reversion", "id_decision_revertida": "s2", "indice_revertido": 1, "exito": True},
+        ]
+        self.assertEqual(contenciones.activas(regs, CAT), [])
+
+    def test_revertir_la_anterior_de_la_misma_clave_tambien_cierra_la_listada(self):
+        regs = [
+            _bloqueo("s1", "198.51.100.10", "api-movil"),
+            _bloqueo("s2", "198.51.100.10", "api-movil"),
+            {"tipo": "reversion", "id_decision_revertida": "s1", "indice_revertido": 0, "exito": True},
+        ]
+        self.assertEqual(contenciones.activas(regs, CAT), [])
+
+    def test_un_rebloqueo_posterior_a_la_reversion_sigue_vivo(self):
+        regs = [
+            _bloqueo("s1", "198.51.100.10", "api-movil"),
+            _bloqueo("s2", "198.51.100.10", "api-movil"),
+            {"tipo": "reversion", "id_decision_revertida": "s2", "indice_revertido": 1, "exito": True},
+            _bloqueo("s3", "198.51.100.10", "api-movil"),                         # nueva regla
+            _bloqueo("s4", "203.0.113.9", "api-movil"),                           # otra clave: no se toca
+        ]
+        self.assertEqual(sorted(a["id_decision"] for a in contenciones.activas(regs, CAT)), ["s3", "s4"])
+
+    def test_reversion_fallida_no_cierra_nada(self):
+        regs = [
+            _bloqueo("s1", "198.51.100.10", "api-movil"),
+            _bloqueo("s2", "198.51.100.10", "api-movil"),
+            {"tipo": "reversion", "id_decision_revertida": "s2", "indice_revertido": 1, "exito": False},
+        ]
+        self.assertEqual([a["id_decision"] for a in contenciones.activas(regs, CAT)], ["s2"])
+
     def test_contencion_sobre_cuenta_no_se_colapsa_y_expone_el_usuario(self):
         # Familia abuso_de_cuenta: FORZAR_CAMBIO_PASS sobre dos usuarios en el mismo nodo (ip None).
         act = contenciones.activas([

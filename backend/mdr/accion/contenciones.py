@@ -74,46 +74,65 @@ def _render(plantilla, params):
 
 
 def activas(registros, catalogo):
-    """Lista de contenciones activas reconstruidas de la traza, deduplicadas por (ip, nodo, accion_id)
+    """Lista de contenciones activas reconstruidas de la traza, deduplicadas por (objetivo, nodo, accion_id)
     —un re-bloqueo conserva la entrada más reciente—; una reversión con éxito posterior la retira.
+
+    Dos registros con la misma clave comparten UNA regla en el equipo, así que la reversión (por índice) de
+    uno cierra también los anteriores con su clave: si no, al revertir la listada volvía a listarse la
+    anterior, con la regla ya quitada (revisión final de D8, I4). Un re-bloqueo posterior sí queda vivo.
 
     Cada entrada: {id_decision, ip, activo, nodo, accion_id, ts, via_escalada}."""
     rev_idx, rev_id = revertidas(registros)
-    vivas = {}
+    vivas, claves = {}, {}
     for i, reg in enumerate(registros):
+        if reg.get("tipo") == "reversion" and reg.get("exito") and "indice_revertido" in reg:
+            clave = claves.get(reg["indice_revertido"])
+            if clave is not None and clave in vivas and vivas[clave]["indice"] < i:
+                del vivas[clave]
+            continue
         if reg.get("tipo") not in (None, "decision", "maniobra_manual"):
             continue
+        entrada = _entrada(i, reg, catalogo)
+        if entrada is None:
+            continue
+        clave = (entrada["objetivo"], entrada["nodo"], entrada["accion_id"])
+        claves[i] = clave
         if i in rev_idx or reg.get("id_decision") in rev_id:
             continue
-        orden, via_escalada = orden_efectiva(reg)
-        if not orden:
-            continue
-        from mdr.accion import backends
-        accion_id = orden.get("accion_id")
-        cat = backends.catalogo_para_backend(catalogo, orden.get("backend")) if orden.get("backend") else catalogo
-        acc = cat.get(accion_id, {})
-        if acc.get("reversion") not in _REVERSIBLES or not acc.get("reversion_cmd"):
-            continue                                  # transitoria / sin reversión: no deja estado que listar
-        # El objetivo depende de la acción: IP (+ puerto/proto), cuenta o servicio/puerto.
-        params = orden.get("params") or {}
-        if params.get("ip") and params.get("puerto"):
-            objetivo = f"{params['ip']}:{params['puerto']}/{params.get('proto') or 'tcp'}"
-        elif params.get("puerto") and not params.get("ip"):
-            proto = params.get("proto") or ("udp" if accion_id == "BLOQUEAR_PUERTO_UDP" else "tcp")
-            objetivo = f"{params['puerto']}/{proto}"
-        else:
-            objetivo = params.get("ip") or params.get("ip_nodo") or params.get("usuario") or params.get("servicio") or params.get("puerto")
-        nodo = orden.get("nodo_objetivo")
-        vivas[(objetivo, nodo, accion_id)] = {
-            "id_decision": reg.get("id_decision"), "indice": i, "objetivo": objetivo,
-            "ip": params.get("ip"), "usuario": params.get("usuario"), "servicio": params.get("servicio"),
-            "puerto": params.get("puerto"), "proto": params.get("proto"),
-            "activo": reg.get("activo"), "nodo": nodo, "accion_id": accion_id,
-            "ts": reg.get("decidido_en") or reg.get("timestamp"), "via_escalada": via_escalada,
-            **({"ttl_min": orden["ttl_min"]} if orden.get("ttl_min") is not None else {}),
-            **({"expira_en": orden["expira_en"]} if orden.get("expira_en") else {}),
-            "regla": _render(acc.get("comando"), params) or (_render(acc.get("comando_anterior"), params) if acc.get("comando_anterior") else None),
-            "reversion_cmd": _render(acc.get("reversion_cmd"), params)
-                or (_render(acc.get("reversion_cmd_anterior"), params) if acc.get("reversion_cmd_anterior") else None),
-        }
+        vivas[clave] = entrada
     return list(vivas.values())
+
+
+def _entrada(i, reg, catalogo):
+    """La entrada de `activas` para el registro `i`, o None si no deja una contención reversible."""
+    orden, via_escalada = orden_efectiva(reg)
+    if not orden:
+        return None
+    from mdr.accion import backends
+    accion_id = orden.get("accion_id")
+    cat = backends.catalogo_para_backend(catalogo, orden.get("backend")) if orden.get("backend") else catalogo
+    acc = cat.get(accion_id, {})
+    if acc.get("reversion") not in _REVERSIBLES or not acc.get("reversion_cmd"):
+        return None                               # transitoria / sin reversión: no deja estado que listar
+    # El objetivo depende de la acción: IP (+ puerto/proto), cuenta o servicio/puerto.
+    params = orden.get("params") or {}
+    if params.get("ip") and params.get("puerto"):
+        objetivo = f"{params['ip']}:{params['puerto']}/{params.get('proto') or 'tcp'}"
+    elif params.get("puerto") and not params.get("ip"):
+        proto = params.get("proto") or ("udp" if accion_id == "BLOQUEAR_PUERTO_UDP" else "tcp")
+        objetivo = f"{params['puerto']}/{proto}"
+    else:
+        objetivo = params.get("ip") or params.get("ip_nodo") or params.get("usuario") or params.get("servicio") or params.get("puerto")
+    nodo = orden.get("nodo_objetivo")
+    return {
+        "id_decision": reg.get("id_decision"), "indice": i, "objetivo": objetivo,
+        "ip": params.get("ip"), "usuario": params.get("usuario"), "servicio": params.get("servicio"),
+        "puerto": params.get("puerto"), "proto": params.get("proto"),
+        "activo": reg.get("activo"), "nodo": nodo, "accion_id": accion_id,
+        "ts": reg.get("decidido_en") or reg.get("timestamp"), "via_escalada": via_escalada,
+        **({"ttl_min": orden["ttl_min"]} if orden.get("ttl_min") is not None else {}),
+        **({"expira_en": orden["expira_en"]} if orden.get("expira_en") else {}),
+        "regla": _render(acc.get("comando"), params) or (_render(acc.get("comando_anterior"), params) if acc.get("comando_anterior") else None),
+        "reversion_cmd": _render(acc.get("reversion_cmd"), params)
+            or (_render(acc.get("reversion_cmd_anterior"), params) if acc.get("reversion_cmd_anterior") else None),
+    }
