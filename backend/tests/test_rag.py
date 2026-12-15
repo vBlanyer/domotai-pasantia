@@ -418,3 +418,16 @@ class TestAgenticaSoloSinFichaExacta(unittest.TestCase):
                                        generador=self._gen(llamadas), k=3, clase="fp_actividad_legitima")
         self.assertEqual(llamadas, [])
         self.assertFalse(r["agentica"])
+
+
+class TestCoberturaFamilias(unittest.TestCase):
+    def test_el_corpus_real_cubre_cada_familia(self):
+        self.assertEqual(rag.verificar_cobertura_familias(), [])
+
+    def test_detecta_una_familia_sin_mapeo(self):
+        p = rag.verificar_cobertura_familias(corpus=[], familias={"malware": {"mitre": ["T1014"]}})
+        self.assertIn("malware", " ".join(p))
+
+    def test_hay_una_guia_de_post_explotacion(self):
+        self.assertIn("guia-post-explotacion",
+                      {d["id"] for d in rag.cargar_corpus() if d["tipo"] == "guia"})

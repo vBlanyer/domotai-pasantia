@@ -62,6 +62,23 @@ def verificar_cobertura_descarte(corpus=None):
         problemas.append(f"ficha de descarte '{fid}' en el corpus sin clase que la use (huerfana)")
     return problemas
 
+def verificar_cobertura_familias(corpus=None, familias=None):
+    """Invariante 'cada familia del registro tiene su mapeo y ficha MITRE'. Devuelve los problemas
+    (lista vacia si cuadra): falta `mapeo-<familia>`, o ninguna de sus tecnicas (ni su padre) tiene
+    ficha `mitre-<T>`. NO lanza."""
+    from mdr.motor import familias as _fam
+    docs = cargar_corpus() if corpus is None else corpus
+    reg = _fam.registro() if familias is None else familias
+    ids = {d.get("id") for d in docs}
+    problemas = []
+    for fam, e in sorted(reg.items()):
+        if f"mapeo-{fam}" not in ids:
+            problemas.append(f"familia '{fam}' sin ficha mapeo-{fam}")
+        tec = (e or {}).get("mitre") or []
+        if not any(f"mitre-{t}" in ids or f"mitre-{t.split('.')[0]}" in ids for t in tec):
+            problemas.append(f"familia '{fam}': ninguna de sus tecnicas {list(tec)} tiene ficha mitre-")
+    return problemas
+
 def construir_consulta(alerta, clase=None):
     # La consulta depende de la PREGUNTA que la justificacion va a responder, y esa pregunta la
     # fija la clase ya decidida (misma razon que en el enunciado del justificador). Sin esto, un

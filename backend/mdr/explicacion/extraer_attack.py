@@ -17,6 +17,18 @@ TECNICAS_PERIMETRO = {
     "T1021", "T1021.004", "T1133",
     # explotacion_conocida
     "T1190", "T1210", "T1203",
+    # abuso_de_cuenta
+    "T1548", "T1136", "T1098",
+    # integridad_fichero
+    "T1565", "T1070",
+    # denegacion_servicio
+    "T1498", "T1499",
+    # exfiltracion
+    "T1041", "T1071",
+    # malware
+    "T1014", "T1486",
+    # post-explotacion (guia): ejecucion de comandos en el host comprometido
+    "T1059",
 }
 
 _CITA = re.compile(r'\(Citation:[^)]*\)')
