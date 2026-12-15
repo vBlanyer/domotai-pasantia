@@ -154,4 +154,14 @@ describe("pasosDe: respuesta lateral", () => {
     expect(frase({ lateral, accion_elegida: "AISLAR_NODO" })).toContain("el analista eligió aislarlo")
     expect(frase({ accion_final: "BLOQUEAR_IP" })).not.toContain("origen interno")
   })
+  it("si el origen no se pudo aislar no dice que el motor lo propusiera ni que el analista eligiera", () => {
+    const noAislable = { ...lateral, aislable: false, motivo_no_aislable: "el perfil no declara una IP de gestión" }
+    const f = frase({ lateral: noAislable, accion_elegida: "BLOQUEAR_IP", accion_final: "BLOQUEAR_IP", accion_propuesta: "BLOQUEAR_IP" })
+    expect(f).toContain("BLOQUEAR_IP · el origen es el equipo interno taquilla; no se pudo aislar: el perfil no declara una IP de gestión")
+    expect(f).not.toContain("propuso aislar")
+    expect(f).not.toContain("el analista eligió")
+  })
+  it("la frase va tras la propuesta con « · »", () => {
+    expect(frase({ lateral, accion_propuesta: "AISLAR_NODO" })).toContain("AISLAR_NODO · propuso aislar el origen interno taquilla")
+  })
 })

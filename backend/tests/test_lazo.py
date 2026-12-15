@@ -602,6 +602,17 @@ class TestRespuestaLateral(unittest.TestCase):
                                    lazo._EjecutorAuto(), "x", self.TS, veredicto="aprobar")
         self.assertNotIn("accion_elegida", r)
 
+    def test_aprobar_lateral_no_aislable_no_anade_accion_elegida(self):
+        # Revisión final I1: si el origen no se pudo aislar no hubo elección; la decisión es la de hoy.
+        from backend.tests.test_lateral import PERFIL
+        sin_gestion = {k: v for k, v in PERFIL.items() if k != "ip_gestion"}
+        d, a, perfil = self._decision(sin_gestion)
+        self.assertIs(d["lateral"]["aislable"], False)
+        r = self._aprobar(d, a, perfil)
+        self.assertEqual(r["orden"]["accion_id"], "BLOQUEAR_IP")
+        self.assertNotIn("accion_elegida", r)
+        self.assertEqual(r["lateral"]["origen"], "taquilla")         # el bloque sigue en la traza
+
     def test_pedir_por_terminal_ofrece_la_alternativa(self):
         from mdr.servicio import validacion
         d, a, _perfil = self._decision()

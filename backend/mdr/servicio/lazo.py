@@ -131,9 +131,10 @@ def aplicar_veredicto(decision, alerta, perfil, catalogo, ejecutor, id_decision,
         # no se ejecuta su acción.
         return {**decision, "veredicto_humano": veredicto, "clase_reclasificada": clase_reclasificada,
                 "orden": None, "ejecucion": None, "verificacion": None}
-    # Solo las decisiones laterales llevan `accion_elegida`: las demás quedan en la traza como siempre.
+    # Solo las decisiones laterales aislables llevan `accion_elegida`: las demás (y las laterales cuyo
+    # origen no se pudo aislar, donde no hubo elección) quedan en la traza como siempre.
     marca = {}
-    if veredicto == "aprobar" and decision.get("lateral"):
+    if veredicto == "aprobar" and (decision.get("lateral") or {}).get("aislable") is True:
         alt = decision_alternativa(decision, catalogo) if alternativa else None
         if alt is not None:
             marca = {"lateral": decision["lateral"]}     # la traza sigue contando qué se propuso
@@ -241,7 +242,7 @@ def procesar_lazo(alerta, hallazgos, perfil, perfil_nombre, catalogo, ejecutor, 
             if veredicto != "aprobar":
                 return aplicar_veredicto(decision, alerta, perfil, catalogo, ejecutor, id_decision, timestamp,
                                          veredicto=veredicto, clase_reclasificada=v.get("clase_nueva"))
-            if decision.get("lateral"):                  # D8: el agente mitiga lo que eligió el analista
+            if (decision.get("lateral") or {}).get("aislable") is True:   # D8 (el daemon lo apaga con agente)
                 alt = decision_alternativa(decision, catalogo) if v.get("alternativa") else None
                 if alt is not None:
                     marca = {"lateral": decision["lateral"]}   # para la traza, no para el agente
