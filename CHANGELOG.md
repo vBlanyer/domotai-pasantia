@@ -21,7 +21,8 @@ capítulo de resultados, y `evaluacion/resultados/`).
     el término de la regla de 0,12 a 1,00. El Hit@1 de las alertas con etiqueta correcta es estructural
     (la ficha esperada está en las ancladas por construcción): lo que arregló la recuperación fue rellenar
     el corpus y anclar, y las alertas reales de Wazuh con etiqueta ajena a su familia (5706, 5701, telnet)
-    se corrigieron poniendo el mapeo de la familia antes que la ficha MITRE.
+    se reordenaron poniendo el mapeo de la familia antes que la ficha MITRE (la ficha de la etiqueta
+    sigue segunda y la técnica correcta, T1046/T1133, sigue fuera de las tres primeras).
   - **Evaluación:** la decisión no cambia; las cifras canónicas (P 0,931 · R 0,667 · F1 0,777 · FP 0,038,
     n=417) no se mueven.
 - **Identificadores de decisión estructurados: `BCO-20261123-0042`** (prefijo del cliente, día en UTC y

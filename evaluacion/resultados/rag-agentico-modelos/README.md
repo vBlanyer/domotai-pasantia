@@ -66,7 +66,7 @@ Con Pepo (`soresu-llm`, plazo de 120 s), la síntesis:
 Las llamadas al modelo bajan de 129 a 45 porque la consulta agéntica solo se forma ahora cuando no hay ficha exacta de la técnica; no es una mejora de latencia (la media por llamada pasó de 1,6 s a 2,4 s). Es una sola ejecución sobre 43 alertas, no una distribución.
 
 Hit Rate@3 por familia (consulta fija; cifras calculadas a posteriori con un script puntual que no está en el repositorio, tanto las de «antes» como las de «después»; el desglose por familia «antes» no figuraba en los informes `antes-*.md` y procede de la medición inicial, no publicada con desglose por familia): antes, `abuso_de_cuenta`, `exfiltracion` y `malware` daban
-0 de 4; después, las diez familias dan el 100 % (entre 3 y 5 alertas por familia: `acceso_credenciales` y `explotacion_conocida` tienen 3). La decisión del motor no cambia: las
+0 de 4; después, las diez familias dan el 100 % (entre 4 y 5 alertas por familia: `reconocimiento`, `servicio_expuesto` y `explotacion_conocida` tienen 5). La decisión del motor no cambia: las
 cifras canónicas de la campaña (n=417) siguen intactas.
 
 ### Cómo leer estas cifras (lo estructural y lo medido)
@@ -87,7 +87,9 @@ familia, el mapeo de la familia va delante y la ficha MITRE se conserva detrás)
 `[mitre-T1021.004, mapeo-reconocimiento, d3fend-D3-NTF]` a `[mapeo-reconocimiento, mitre-T1021.004,
 d3fend-D3-NTF]` (y de igual modo las otras dos), y el Hit@1 global de 0,93 a 1,00. Es una corrección del
 orden, no una mejora de la similitud: la ficha `mitre-T1046` (o `mitre-T1133` en el telnet), que el
-banco da como esperada junto al mapeo, sigue sin entrar entre las tres primeras en esas alertas.
+banco da como esperada junto al mapeo, sigue sin entrar entre las tres primeras en esas alertas. La ficha MITRE de la etiqueta de Wazuh (`mitre-T1021.004`, `mitre-T1190`, `mitre-T1110`), que
+no describe un escaneo, sigue en la segunda posición; el Hit@1 de 1,00 en esas alertas sale de que
+`mapeo-<familia>` está en el esperado, no de haber encontrado la técnica correcta.
 
 Las cifras de Pepo y de la fija de esta sección se volvieron a medir tras ese cambio (versión del
 justificador `llm-9`, que también neutraliza las técnicas ajenas en los títulos de los pasajes).
