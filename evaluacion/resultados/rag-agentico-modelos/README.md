@@ -1,8 +1,9 @@
 # El RAG agéntico con distintos modelos generadores
 
 Una ejecución del banco del RAG (`evaluacion/simular_ataques_rag.py --con-sintesis`) por modelo
-generador, sobre el mismo banco (`evaluacion/simulaciones/ataques.jsonl`, 16 alertas de cuatro
-familias), el mismo corpus (35 fichas, `prototipo/corpus/indice.json`) y el mismo *embedder* local
+generador. Las comparaciones de noviembre (tabla de abajo) usan el banco de entonces (16 alertas de
+cuatro familias) y el corpus de entonces (35 fichas); la sección del 15/12 usa el banco de 43 alertas
+de 10 familias y el corpus ampliado (`evaluacion/simulaciones/ataques.jsonl`, `backend/mdr/corpus/`). En cada comparación, el mismo corpus y el mismo *embedder* local
 (`bge-m3`). Solo cambia el modelo que formula la consulta agéntica y redacta la justificación. La
 columna «Fija» de cada fichero no usa generador y es la misma en todos.
 
@@ -47,10 +48,10 @@ La «fija» se midió con un generador inalcanzable a propósito, así que su co
 
 | Métrica | Antes (fija) | Después (fija) | Antes (Pepo, agéntica) | Después (Pepo, agéntica) |
 |---|---|---|---|---|
-| Hit Rate@1 | 0,44 | 0,93 | 0,42 | 0,93 |
+| Hit Rate@1 | 0,44 | 1,00 | 0,42 | 1,00 |
 | Hit Rate@3 | 0,65 | 1,00 | 0,67 | 1,00 |
 | Hit Rate@5 | 0,70 | 1,00 | 0,67 | 1,00 |
-| MRR | 0,56 | 0,97 | 0,54 | 0,97 |
+| MRR | 0,56 | 1,00 | 0,54 | 1,00 |
 
 Con Pepo (`soresu-llm`, plazo de 120 s), la síntesis:
 
@@ -58,12 +59,35 @@ Con Pepo (`soresu-llm`, plazo de 120 s), la síntesis:
 |---|---|---|
 | Tasa de anclaje | 1,00 | 1,00 |
 | Tasa de término (regla de Wazuh citada) | 0,12 | 1,00 |
-| Cayeron a la plantilla | 5 de 43 | 1 de 43 |
-| Escritas por el modelo | 38 de 43 | 42 de 43 |
+| Cayeron a la plantilla | 5 de 43 | 0 de 43 |
+| Escritas por el modelo | 38 de 43 | 43 de 43 |
 | Llamadas al modelo | 129 | 45 |
 
-Las llamadas al modelo bajan de 129 a 45 porque la consulta agéntica solo se forma ahora cuando no hay ficha exacta de la técnica; no es una mejora de latencia (la media por llamada pasó de 1,6 s a 2,8 s).
+Las llamadas al modelo bajan de 129 a 45 porque la consulta agéntica solo se forma ahora cuando no hay ficha exacta de la técnica; no es una mejora de latencia (la media por llamada pasó de 1,6 s a 2,4 s). Es una sola ejecución sobre 43 alertas, no una distribución.
 
-Hit Rate@3 por familia (consulta fija; cifras calculadas a posteriori con un script puntual no incluido en el repositorio, y el desglose por familia «antes» no figuraba en los informes `antes-*.md`, sino que procede de la medición inicial de la tarea 1): antes, `abuso_de_cuenta`, `exfiltracion` y `malware` daban
-0 de 4; después, las diez familias dan el 100 % (4 de 4 o 5 de 5). La decisión del motor no cambia: las
+Hit Rate@3 por familia (consulta fija; cifras calculadas a posteriori con un script puntual que no está en el repositorio, tanto las de «antes» como las de «después»; el desglose por familia «antes» no figuraba en los informes `antes-*.md` y procede de la medición inicial, no publicada con desglose por familia): antes, `abuso_de_cuenta`, `exfiltracion` y `malware` daban
+0 de 4; después, las diez familias dan el 100 % (entre 3 y 5 alertas por familia: `acceso_credenciales` y `explotacion_conocida` tienen 3). La decisión del motor no cambia: las
 cifras canónicas de la campaña (n=417) siguen intactas.
+
+### Cómo leer estas cifras (lo estructural y lo medido)
+
+Hay que leer el salto de Hit@1 con cautela. En 39 de las 43 alertas del banco, la ficha esperada
+está entera dentro de las fichas que el motor ancla por construcción (`fichas_ancladas`: la MITRE de
+la técnica de la alerta y el mapeo de su familia; en las familias nuevas, el esperado es literalmente
+`[mitre-<técnica>, mapeo-<familia>]`). Una vez que las fichas existen en el corpus, el acierto en esas
+alertas se sostiene por construcción, no porque la similitud semántica haya mejorado. Lo que de verdad
+arregló la recuperación fue rellenar el corpus (las familias nuevas no tenían ficha) y anclar; el
+Hit@1 de las alertas cuya etiqueta es correcta es estructural.
+
+Las que quedaban fuera eran las alertas reales etiquetadas por Wazuh (`sim-rc-real-01/02`, reglas
+5706 y 5701, y `sim-se-real-02`, telnet): su etiqueta (T1021.004, T1190, T1110) no es una técnica de
+su familia, y el anclaje a la etiqueta ponía primero una ficha MITRE ajena. Con el orden
+corregido (si la técnica anclada no figura en las técnicas que `familias.yml` registra para la
+familia, el mapeo de la familia va delante y la ficha MITRE se conserva detrás), su recuperación pasó de
+`[mitre-T1021.004, mapeo-reconocimiento, d3fend-D3-NTF]` a `[mapeo-reconocimiento, mitre-T1021.004,
+d3fend-D3-NTF]` (y de igual modo las otras dos), y el Hit@1 global de 0,93 a 1,00. Es una corrección del
+orden, no una mejora de la similitud: la ficha `mitre-T1046` (o `mitre-T1133` en el telnet), que el
+banco da como esperada junto al mapeo, sigue sin entrar entre las tres primeras en esas alertas.
+
+Las cifras de Pepo y de la fija de esta sección se volvieron a medir tras ese cambio (versión del
+justificador `llm-9`, que también neutraliza las técnicas ajenas en los títulos de los pasajes).

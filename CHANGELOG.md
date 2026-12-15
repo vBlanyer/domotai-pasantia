@@ -12,12 +12,16 @@ capítulo de resultados, y `evaluacion/resultados/`).
   prompt del justificador corregido y corpus de las 10 familias.**
   - **Recuperación:** cupos anclados a la técnica MITRE y a la familia de la alerta; la consulta agéntica
     solo se formula si no hay ficha exacta y se limpia sin romper IP:puerto ni URLs.
-  - **Justificador:** prompt sin IP y con la regla y el contexto de compromiso (versión `llm-8`).
+  - **Justificador:** prompt sin IP y con la regla y el contexto de compromiso (versión `llm-9`).
   - **Corpus y asistente:** fichas de las 10 familias, D3FEND comprobadas, guía de post-explotación y
     fichas de referencia en las respuestas del asistente de IA.
   - **Medición** (banco de 43 alertas, mismas condiciones; ver `evaluacion/resultados/rag-agentico-modelos/`):
-    Hit@1 de 0,44 a 0,93, Hit@3 de 0,65 a 1,00 y MRR de 0,56 a 0,97 con la consulta fija; con Pepo, las
-    justificaciones que caen a la plantilla pasan de 5 a 1 de 43 y el término de la regla de 0,12 a 1,00.
+    Hit@1 de 0,44 a 1,00, Hit@3 de 0,65 a 1,00 y MRR de 0,56 a 1,00 con la consulta fija; con Pepo (una
+    sola ejecución sobre 43 alertas), las justificaciones que caen a la plantilla pasan de 5 a 0 de 43 y
+    el término de la regla de 0,12 a 1,00. El Hit@1 de las alertas con etiqueta correcta es estructural
+    (la ficha esperada está en las ancladas por construcción): lo que arregló la recuperación fue rellenar
+    el corpus y anclar, y las alertas reales de Wazuh con etiqueta ajena a su familia (5706, 5701, telnet)
+    se corrigieron poniendo el mapeo de la familia antes que la ficha MITRE.
   - **Evaluación:** la decisión no cambia; las cifras canónicas (P 0,931 · R 0,667 · F1 0,777 · FP 0,038,
     n=417) no se mueven.
 - **Identificadores de decisión estructurados: `BCO-20261123-0042`** (prefijo del cliente, día en UTC y
