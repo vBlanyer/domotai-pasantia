@@ -195,14 +195,26 @@ class TestLogica(unittest.TestCase):
         # Salida real del 8B: preambulo, linea en blanco, la busqueda entre acentos graves, y
         # una explicacion. Se quiere la busqueda, no el preambulo.
         crudo = ("La busqueda que te recomiendo es:\n\n"
-                 "`\"regla 31151\" AND \"T1190\" AND \"servicio http\"`\n\n"
+                 "`\"T1190\" AND \"servicio http\"`\n\n"
                  "Esta busqueda combina los siguientes terminos:")
-        self.assertEqual(rag._limpiar_consulta(crudo), '"regla 31151" AND "T1190" AND "servicio http"')
+        self.assertEqual(rag._limpiar_consulta(crudo), '"T1190" "servicio http"')
 
     def test_limpiar_consulta_una_linea_sigue_igual(self):
         self.assertEqual(rag._limpiar_consulta("Busqueda: T1110.001 contramedida D3-ITF"),
                          "T1110.001 contramedida D3-ITF")
         self.assertEqual(rag._limpiar_consulta("Solo preambulo:"), "")
+
+    def test_limpiar_quita_markdown_y_cabeceras(self):
+        self.assertEqual(rag._limpiar_consulta("**Análisis de la Alerta**\nfuerza bruta ssh"), "fuerza bruta ssh")
+        self.assertEqual(rag._limpiar_consulta("# Titulo\nfuerza bruta ssh"), "fuerza bruta ssh")
+
+    def test_limpiar_quita_operadores_y_campos(self):
+        self.assertEqual(rag._limpiar_consulta("Búsqueda: `regla 5763 AND T1110 AND servicio ssh`"),
+                         "T1110 servicio ssh")
+
+    def test_limpiar_quita_rule_id_y_parentesis(self):
+        self.assertEqual(rag._limpiar_consulta("rule_id:31164 AND mitre_technique:(T1055 OR T1190)"),
+                         "T1055 T1190")
 
     def test_coseno(self):
         self.assertAlmostEqual(rag._coseno([1,0,0],[1,0,0]), 1.0)
@@ -364,3 +376,40 @@ class TestCuposAnclados(unittest.TestCase):
         self.vistos.clear()
         rag.indexar([{"id": "x", "tipo": "mitre", "titulo": "T", "texto": "texto"}], self.emb)
         self.assertEqual(self.vistos, ["T. texto"])
+
+
+class TestAgenticaSoloSinFichaExacta(unittest.TestCase):
+    def setUp(self):
+        emb = lambda textos: [[1.0, 0.5] for _ in textos]
+        self.emb = emb
+        self.idx = rag.indexar([
+            {"id": "mitre-T1110", "tipo": "mitre", "titulo": "T1110", "texto": "fuerza bruta"},
+            {"id": "d3fend-D3-AL", "tipo": "d3fend", "titulo": "D3-AL", "texto": "bloqueo"},
+            {"id": "descarte-origen-legitimo", "tipo": "descarte", "titulo": "d", "texto": "legitimo"},
+        ], emb)
+
+    def _gen(self, llamadas):
+        return lambda p: llamadas.append(p) or "Busqueda: contramedida bloqueo"
+
+    def test_con_ficha_exacta_no_se_llama_al_modelo(self):
+        llamadas = []
+        r = rag.consultar_conocimiento({"mitre": ["T1110"], "servicio": "ssh"}, self.idx, self.emb,
+                                       generador=self._gen(llamadas), k=3)
+        self.assertEqual(llamadas, [])
+        self.assertFalse(r["agentica"])
+        self.assertTrue(r["anclada"])
+
+    def test_sin_ficha_exacta_si_se_llama_al_modelo(self):
+        llamadas = []
+        r = rag.consultar_conocimiento({"mitre": [], "servicio": "ssh"}, self.idx, self.emb,
+                                       generador=self._gen(llamadas), k=3)
+        self.assertEqual(len(llamadas), 1)
+        self.assertTrue(r["agentica"])
+        self.assertFalse(r["anclada"])
+
+    def test_un_descarte_no_llama_al_modelo(self):
+        llamadas = []
+        r = rag.consultar_conocimiento({"mitre": [], "servicio": "ssh"}, self.idx, self.emb,
+                                       generador=self._gen(llamadas), k=3, clase="fp_actividad_legitima")
+        self.assertEqual(llamadas, [])
+        self.assertFalse(r["agentica"])

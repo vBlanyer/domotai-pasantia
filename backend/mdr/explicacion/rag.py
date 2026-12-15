@@ -112,17 +112,40 @@ def construir_prompt_consulta(alerta, clase=None):
             f"Datos: regla {alerta.get('regla_id')}, tecnicas MITRE {mitre}, servicio {alerta.get('servicio')}.\n"
             "Busqueda:")
 
+_BUSQUEDA = re.compile(r"b[uú]squeda:", re.IGNORECASE)
+_REGLA_NUM = re.compile(r"\b(?:regla|rule_id|rule)[\s:]*\d+", re.IGNORECASE)
+_ETIQUETA = re.compile(r"\b\w+:")
+_OPERADOR = re.compile(r"\b(?:AND|OR|NOT)\b")
+
+
+def _limpiar_linea(linea):
+    """Deja solo terminos de busqueda: sin numeros de regla, etiquetas de campo, markdown,
+    parentesis ni operadores booleanos (que el embedder lee como ruido)."""
+    t = _REGLA_NUM.sub(" ", linea)
+    t = _BUSQUEDA.sub(" ", t)
+    t = _ETIQUETA.sub(" ", t)
+    t = t.replace("`", " ").replace("**", " ").replace("(", " ").replace(")", " ")
+    t = _OPERADOR.sub(" ", t)
+    return " ".join(t.split())
+
 def _limpiar_consulta(texto):
     t = texto or ""
-    if "Busqueda:" in t:                     # quedarse con lo generado tras el prompt
-        t = t.split("Busqueda:", 1)[-1]
+    partes = _BUSQUEDA.split(t, maxsplit=1)
+    if len(partes) == 2:                     # quedarse con lo generado tras el prompt
+        t = partes[1]
     for linea in t.splitlines():
         # Un modelo instruido antepone a veces un preambulo ("La busqueda que te propongo es:")
         # y pone la busqueda en la linea siguiente, entre acentos graves. Quedarse con la primera
         # linea no vacia devolvia el preambulo, que no busca nada, y lo pegaba a la consulta.
-        linea = linea.strip().strip("`").strip()
-        if linea and not linea.endswith(":"):
-            return linea
+        linea = linea.strip()
+        if linea.startswith("#") or (len(linea) > 4 and linea.startswith("**") and linea.endswith("**")):
+            continue                         # cabecera markdown: no es una busqueda
+        linea = linea.strip("`").strip()
+        if not linea or linea.endswith(":"):
+            continue
+        limpia = _limpiar_linea(linea)
+        if limpia:
+            return limpia
     return ""
 
 # Negativas del modelo: el 1B, ante una alerta de fuerza bruta, se niega siempre («Lo siento, pero no
@@ -191,7 +214,7 @@ EXCLUIR_CONOCIMIENTO = ("regla", "vuln", "guia")
 # material que lo contradice, y esta medido que el modelo lo usa: una alerta clasificada como
 # actividad legitima se explicaba como "ataque de fuerza bruta en curso". Se separan por
 # construccion en vez de confiar en que la distancia coseno las deje fuera. Las fichas 'vuln'
-# (postura del activo) no entran en la particion: son pertinentes para las dos preguntas.
+# (postura del activo) no participan: estan en EXCLUIR_CONOCIMIENTO y no se recuperan.
 TIPOS_ATAQUE = ("mitre", "mapeo", "d3fend")
 TIPOS_DESCARTE = ("descarte",)
 
@@ -203,18 +226,23 @@ def tipos_excluidos(clase, base=EXCLUIR_CONOCIMIENTO):
 def consultar_conocimiento(alerta, indice, embedder, generador=None, k=3,
                            excluir_tipos=EXCLUIR_CONOCIMIENTO, clase=None):
     """Herramienta de conocimiento (Opcion C): decide la consulta (agentica si hay generador) y
-    recupera del indice de conocimiento (filtrado por tipo). Devuelve {consulta, agentica, pasajes}.
+    recupera del indice de conocimiento (filtrado por tipo). Devuelve {consulta, agentica, pasajes, anclada}.
+
+    `anclada` es True si hay ficha MITRE exacta (o la del padre) para la alerta; nunca en clases sin
+    amenaza. El modelo SOLO formula la consulta (`agentica` True si aporto algo) cuando hay `generador`,
+    la clase es de amenaza y no hay ficha anclada; en los demas casos se usa la consulta fija,
+    `agentica` es False y el modelo no se invoca: la ficha ya la fija el motor, no la consulta.
 
     `clase` es la clase que el motor YA decidio. Gobierna tanto la consulta como el subconjunto
     del corpus en el que se busca: sin ella, un falso positivo recupera fichas sobre la tecnica de
     ataque y ninguna ficha de descarte llega nunca al enunciado."""
     base = [d for d in indice if d.get("tipo") not in tuple(excluir_tipos or ())]
-    if generador is not None:
+    anclada = any(p["tipo"] == "mitre" for p in fichas_ancladas(alerta, clase, base))
+    if generador is not None and not anclada and clase not in CLASES_SIN_AMENAZA:
         ca = consulta_agentica(alerta, generador, clase)
     else:
         ca = {"consulta": construir_consulta(alerta, clase), "agentica": False}
     pasajes = recuperar_por_cupos(ca["consulta"], alerta, clase, base, embedder, k=k)
-    anclada = any(p["tipo"] == "mitre" for p in fichas_ancladas(alerta, clase, base))
     return {"consulta": ca["consulta"], "agentica": ca["agentica"], "pasajes": pasajes,
             "anclada": anclada}
 
@@ -263,8 +291,8 @@ def recuperar_por_cupos(consulta, alerta, clase, idx, embedder, k=3):
     return [limpio(d) for d in (ancladas + resto)[:k]]
 
 def recuperar_fn_agentico(indice, embedder, generador=None, k=3, excluir_tipos=EXCLUIR_CONOCIMIENTO):
-    """Un recuperar_fn `(alerta, clase) -> {consulta, agentica, pasajes}` para el justificador y el
-    agente. `clase` es opcional para que un llamador antiguo siga funcionando con el camino de
+    """Un recuperar_fn `(alerta, clase) -> {consulta, agentica, pasajes, anclada}` para el justificador y el
+    agente (`agentica` solo es True si el modelo se uso: con ficha MITRE anclada no se invoca). `clase` es opcional para que un llamador antiguo siga funcionando con el camino de
     amenaza, que es el comportamiento previo."""
     def _fn(alerta, clase=None):
         return consultar_conocimiento(alerta, indice, embedder, generador=generador, k=k,
