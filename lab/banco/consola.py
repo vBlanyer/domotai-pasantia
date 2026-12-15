@@ -4,7 +4,8 @@ script (cabecera por ataque, pasos, resumen). Pura: funciones str, el lanzador l
 
 `RESPUESTA_FAMILIA` dice, por familia, qué se espera que haga el MDR. Es una tabla del laboratorio (no
 importa el motor), pero `tests/test_consola.py` la ancla a `backend/mdr/familias.yml`: si el motor añade o
-quita una familia, o cambia una de `actuar` a `triar_y_enrutar`, la prueba falla. Así la consola no afirma
+quita una familia, la cambia de `actuar` a `triar_y_enrutar` o cambia si su acción espera a un analista
+(`nunca_automatica` en el catálogo), la prueba falla. Así la consola no afirma
 en silencio algo que el MDR ya no hace.
 """
 
@@ -16,7 +17,7 @@ RESPUESTA_FAMILIA = {
     "abuso_de_cuenta": "bloquea la cuenta (FORZAR_CAMBIO_PASS), espera a un analista",
     "integridad_fichero": "aísla el host en cuarentena, espera a un analista",
     "denegacion_servicio": "acota la banda del enlace, espera a un analista",
-    "acceso_consumado": "corta la sesión viva del atacante, espera a un analista",
+    "acceso_consumado": "corta la sesión viva del atacante (automática si hay certeza)",
     "exfiltracion": "bloquea el destino malicioso en el borde, espera a un analista",
     "malware": "aísla el host, espera a un analista",
 }
