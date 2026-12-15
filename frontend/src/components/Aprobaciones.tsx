@@ -55,6 +55,16 @@ function respuestaPara(p: Pendiente, veredicto: "aprobar" | "rechazar"): string 
   return op ? op.n : veredicto === "aprobar" ? "1" : "2"
 }
 
+// Respuesta lateral (D8): la acción y el botón nombran al origen que se aísla, para no confundirla con un
+// aislamiento del propio activo (FIM): «→ AISLAR_NODO (taquilla)», «Aprobar: aislar taquilla».
+function origenAislable(p: Pendiente): string | null {
+  return p.lateral?.aislable === true && p.accion_final === "AISLAR_NODO" ? p.lateral.origen : null
+}
+function accionTexto(p: Pendiente): string | null {
+  const origen = origenAislable(p)
+  return p.accion_final ? (origen ? `${p.accion_final} (${origen})` : p.accion_final) : null
+}
+
 function LineaInfo({ t }: { t: string }) {
   const i = t.indexOf(": ")
   if (i === -1) return <div className="text-sm">{t}</div>
@@ -111,7 +121,7 @@ function Fila({ p, edadMs, activa, estado, seleccionada, vigilada, onSeleccion, 
   const fuera = edadMs >= slaMs(p)
   const cascada = efectoAprobar(p).cascada.length > 0
   const resumen = p.activo
-    ? <><b className="font-semibold">{p.activo}</b>{p.clase && <><span className="text-muted-foreground"> · </span>{etiquetaClase(p.clase)}</>}{p.accion_final && <><span className="text-muted-foreground"> → </span><b className="font-semibold">{p.accion_final}</b></>}</>
+    ? <><b className="font-semibold">{p.activo}</b>{p.clase && <><span className="text-muted-foreground"> · </span>{etiquetaClase(p.clase)}</>}{p.accion_final && <><span className="text-muted-foreground"> → </span><b className="font-semibold">{accionTexto(p)}</b></>}</>
     : <span>{v.incidente ?? `Pendiente ${p.id}`}</span>
   return (
     <li data-pendiente={p.id} className={cn("grid grid-cols-[16px_4px_minmax(0,1fr)] items-stretch gap-x-2.5 border-b border-border py-2 pl-3 pr-3.5 last:border-b-0",
@@ -146,17 +156,18 @@ function Fila({ p, edadMs, activa, estado, seleccionada, vigilada, onSeleccion, 
 const ATAJO: Record<string, string> = { Aprobar: "A", Rechazar: "R", Reclasificar: "C" }
 
 // Botón de veredicto con su atajo de teclado visible (el nombre accesible es solo la etiqueta).
-function BotonDecision({ respuesta, etiqueta, variante, bloqueada, atajos, onPulsar }: {
-  respuesta: string; etiqueta: string; variante: "default" | "destructive" | "outline"; bloqueada: boolean; atajos: boolean
+// `texto` (opcional) es lo que se lee en el botón; `etiqueta` sigue siendo el veredicto (atajo, confirmación).
+function BotonDecision({ respuesta, etiqueta, texto, variante, bloqueada, atajos, onPulsar }: {
+  respuesta: string; etiqueta: string; texto?: string; variante: "default" | "destructive" | "outline"; bloqueada: boolean; atajos: boolean
   onPulsar: (respuesta: string, etiqueta: string) => void
 }) {
   const tono = variante === "default" ? "border-primary bg-primary text-primary-foreground hover:bg-primary/90"
     : variante === "destructive" ? "border-critico/45 bg-card text-critico hover:bg-critico/10"
     : "border-border bg-card text-foreground hover:bg-muted"
   return (
-    <button type="button" aria-label={etiqueta} disabled={bloqueada} onClick={() => onPulsar(respuesta, etiqueta)}
+    <button type="button" aria-label={texto ?? etiqueta} disabled={bloqueada} onClick={() => onPulsar(respuesta, etiqueta)}
       className={cn("inline-flex h-9 items-center gap-2 rounded-[8px] border px-3.5 text-[13.5px] font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50", tono)}>
-      {etiqueta}{atajos && ATAJO[etiqueta] && <kbd aria-hidden className="rounded border border-current px-1 font-mono text-[10px] leading-4 opacity-75">{ATAJO[etiqueta]}</kbd>}
+      {texto ?? etiqueta}{atajos && ATAJO[etiqueta] && <kbd aria-hidden className="rounded border border-current px-1 font-mono text-[10px] leading-4 opacity-75">{ATAJO[etiqueta]}</kbd>}
     </button>
   )
 }
@@ -214,6 +225,8 @@ function Inspector({ p, edadMs, estado, trazas, nota, onNota, onPulsar, onUbicac
   const fuera = edadMs >= slaMs(p)
   const bloqueada = estado !== "listo"
   const comun = { bloqueada, atajos: !clasificando, onPulsar }
+  const origen = origenAislable(p)
+  const textoAprobar = origen ? `Aprobar: aislar ${origen}` : undefined
   return (
     <section aria-label="Decisión" className="inspector overflow-hidden rounded-lg border border-border bg-card text-sm">
       <div className="border-b border-border px-4 py-3">
@@ -226,7 +239,7 @@ function Inspector({ p, edadMs, estado, trazas, nota, onNota, onPulsar, onUbicac
           {p.id_decision && <span>· decisión <span className="font-mono">{p.id_decision}</span></span>}
         </div>
         <div className="mt-1 text-base font-semibold">
-          {p.activo ? <>{p.activo}{p.clase && ` · ${etiquetaClase(p.clase)}`}{p.accion_final && ` → ${p.accion_final}`}</> : (v.incidente ?? "Decisión pendiente")}
+          {p.activo ? <>{p.activo}{p.clase && ` · ${etiquetaClase(p.clase)}`}{p.accion_final && ` → ${accionTexto(p)}`}</> : (v.incidente ?? "Decisión pendiente")}
         </div>
         {p.activo && v.incidente && <div className="truncate text-xs text-muted-foreground">{v.incidente}</div>}
       </div>
@@ -316,13 +329,14 @@ function Inspector({ p, edadMs, estado, trazas, nota, onNota, onPulsar, onUbicac
             <><BotonDecision {...comun} respuesta="s" etiqueta="Aprobar" variante="default" /><BotonDecision {...comun} respuesta="" etiqueta="Rechazar" variante="destructive" /></>
           ) : v.opciones.length > 0 ? (
             <>
-              {v.opciones.map((op) => { const b = boton(op); return <BotonDecision {...comun} key={op.n} respuesta={op.n} etiqueta={b.etiqueta} variante={b.variante} /> })}
+              {v.opciones.map((op) => { const b = boton(op); return <BotonDecision {...comun} key={op.n} respuesta={op.n} etiqueta={b.etiqueta} variante={b.variante}
+                texto={b.etiqueta === "Aprobar" && !clasificando ? textoAprobar : undefined} /> })}
               {/* «0» en el submenú de clases deshace el Reclasificar (vuelve el menú de veredicto) */}
               {clasificando && <BotonDecision {...comun} respuesta="0" etiqueta="Volver" variante="outline" />}
             </>
           ) : (
             // fallback: el prompt no trajo el menú (p. ej. daemon sin la última versión)
-            <><BotonDecision {...comun} respuesta="1" etiqueta="Aprobar" variante="default" /><BotonDecision {...comun} respuesta="2" etiqueta="Rechazar" variante="destructive" /></>
+            <><BotonDecision {...comun} respuesta="1" etiqueta="Aprobar" texto={textoAprobar} variante="default" /><BotonDecision {...comun} respuesta="2" etiqueta="Rechazar" variante="destructive" /></>
           )}
         </div>
         {estado !== "listo"

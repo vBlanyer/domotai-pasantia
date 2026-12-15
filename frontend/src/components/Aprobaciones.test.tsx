@@ -508,6 +508,33 @@ describe("Aprobaciones: respuesta lateral", () => {
     expect(screen.queryByRole("button", { name: /Solo / })).not.toBeInTheDocument()
   })
 
+  it("nombra al origen: «Aprobar: aislar taquilla» y la fila «→ AISLAR_NODO (taquilla)»", () => {
+    h.aprobar.mockResolvedValue("ok")
+    h.pendientes = [lateral()]
+    render(vista())
+    const fila = document.querySelector('[data-pendiente="7"]') as HTMLElement
+    expect(fila.textContent).toContain("→ AISLAR_NODO (taquilla)")
+    expect(screen.queryByRole("button", { name: "Aprobar" })).not.toBeInTheDocument()
+    fireEvent.click(boton("Aprobar: aislar taquilla"))
+    expect(h.aprobar).toHaveBeenCalledWith("7", "1", 0)
+  })
+
+  it("el atajo A sigue aprobando la tarjeta lateral", () => {
+    h.aprobar.mockResolvedValue("ok")
+    h.pendientes = [lateral()]
+    render(vista())
+    fireEvent.keyDown(window, { key: "a" })
+    expect(h.aprobar).toHaveBeenCalledWith("7", "1", 0)
+  })
+
+  it("aislable falso: botón «Aprobar» de siempre y la fila sin origen", () => {
+    h.pendientes = [lateral({ aislable: false, motivo_no_aislable: "sin gestión" }, MENU)]
+    render(vista())
+    expect(boton("Aprobar")).toBeInTheDocument()
+    const fila = document.querySelector('[data-pendiente="7"]') as HTMLElement
+    expect(fila.textContent).not.toContain("(taquilla)")
+  })
+
   it("MATAR_CONEXION da «Solo cortar su conexión»", () => {
     h.pendientes = [lateral({ accion_original: "MATAR_CONEXION" }, MENU + "\n  4) solo cortar su conexión — en web-banking")]
     render(vista())
