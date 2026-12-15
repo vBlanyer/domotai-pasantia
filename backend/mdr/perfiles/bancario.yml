@@ -74,6 +74,7 @@ topologia:
   web-banking: { rol: host_victima,        ip: 10.10.0.10,  gateway: fw-core }
   api-movil:   { rol: host_victima,        ip: 10.20.0.10,  gateway: fw-core }
   atm:         { rol: host_victima,        ip: 10.210.0.10, gateway: fw-core }
+  taquilla:    { rol: host_victima,        ip: 10.200.0.10, gateway: fw-core }
   fw-core:     { rol: firewall_perimetral, ip: 10.0.0.1,    gateway: fw-edge }
   fw-edge:     { rol: firewall_perimetral, ip: 10.0.0.254 }
 
