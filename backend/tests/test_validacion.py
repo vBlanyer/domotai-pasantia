@@ -182,6 +182,18 @@ class TestRecomendacion(unittest.TestCase):
     def test_mostrar_sin_recomendacion_no_pone_la_linea(self):
         self.assertNotIn("Recomendado:", validacion.mostrar(DECISION, ALERTA))
 
+    def test_lateral_aislable_recomienda_aislar_el_origen(self):
+        # Revisión final M4: con AISLAR_NODO del origen propuesto, «bloquear la IP atacante» contradecía la tarjeta.
+        lat = {"origen": "taquilla", "atacado": "web-banking", "accion_original": "BLOQUEAR_IP", "aislable": True}
+        rec = {"respuesta": "contener_origen", "accion_sugerida": "BLOQUEAR_IP", "ruta": None, "servicio": "ssh", "nota": ""}
+        d = {**DECISION, "accion_final": "AISLAR_NODO", "lateral": lat, "recomendacion": rec}
+        txt = validacion.mostrar(d, {**ALERTA, "activo": "web-banking"})
+        self.assertIn("Recomendado: aislar el equipo de origen taquilla", txt)
+        self.assertNotIn("bloquear la IP atacante", txt)
+        # sin poder aislarlo, la recomendación es la de siempre
+        d2 = {**DECISION, "lateral": {**lat, "aislable": False}, "recomendacion": rec}
+        self.assertIn("contener el origen (bloquear la IP atacante)", validacion.mostrar(d2, ALERTA))
+
     def test_aislar_host_se_rotula_como_aislar_no_como_observar(self):
         # M2: la respuesta 'aislar_host' (FIM) se lee "aislar el host afectado"; antes era 'observar',
         # que renderizaba "observar/vigilar" y contradecía la acción de cuarentena de la tarjeta.

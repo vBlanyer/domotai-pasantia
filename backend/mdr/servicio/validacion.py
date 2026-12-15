@@ -50,7 +50,12 @@ def _recomendado(decision):
     if not rec:
         return ""
     txt = _RESPUESTA_LEGIBLE.get(rec.get("respuesta"), rec.get("respuesta"))
-    if rec.get("respuesta") == "endurecer_servicio" and rec.get("servicio"):
+    lat = decision.get("lateral") or {}
+    if (rec.get("respuesta") in ("contener_origen", "cortar_sesion") and lat.get("aislable") is True
+            and decision.get("accion_final") == "AISLAR_NODO" and lat.get("origen")):
+        # Respuesta lateral (D8): se contiene el origen aislándolo, no bloqueando su IP en la víctima.
+        txt = f"aislar el equipo de origen {texto_terminal(lat['origen'])} (cuarentena en su cortafuegos de borde)"
+    elif rec.get("respuesta") == "endurecer_servicio" and rec.get("servicio"):
         txt = f"endurecer el servicio {rec['servicio']}"
     if rec.get("ruta"):
         txt += f" → {rec['ruta']}"
