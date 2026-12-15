@@ -111,12 +111,13 @@ def formatear_informe(rec_fija, rec_agentica, sintesis=None, ks=(1, 3, 5), condi
 def _recuperar_ids_fijo(indice, embedder, k):
     from mdr.explicacion import rag
     # via consultar_conocimiento (generador=None) para aplicar el mismo filtro de conocimiento (palanca 3)
-    return lambda a: [p["id"] for p in rag.consultar_conocimiento(a, indice, embedder, generador=None, k=k)["pasajes"]]
+    return lambda a: [p["id"] for p in rag.consultar_conocimiento(a, indice, embedder, generador=None, k=k,
+                                                                  clase=a.get("clase"))["pasajes"]]
 
 def _recuperar_ids_agentico(indice, embedder, generador, k):
     from mdr.explicacion import rag
     def _fn(a):
-        r = rag.consultar_conocimiento(a, indice, embedder, generador=generador, k=k)
+        r = rag.consultar_conocimiento(a, indice, embedder, generador=generador, k=k, clase=a.get("clase"))
         return [p["id"] for p in r["pasajes"]]
     return _fn
 
@@ -164,7 +165,7 @@ def main(argv):
         rec_fn = rag.recuperar_fn_agentico(indice, emb, generador=gen, k=kmax)
         def _justificar(a):
             ctx = {"postura": {"expuesto": True}, "criticidad": "alta"}
-            return jl.justificar_con_rag(a, ctx, "vp_intento_acceso", gen, rec_fn)
+            return jl.justificar_con_rag(a, ctx, a.get("clase", "vp_intento_acceso"), gen, rec_fn)
         sintesis = evaluar_sintesis(alertas, _justificar, jl.verificar_anclaje)
     condiciones = (f"embedder `{os.path.basename(rag.MODELO)}` ({emb.__name__}) · "
                    f"generador `{jl._version_llm()}` ({gen.__name__})")

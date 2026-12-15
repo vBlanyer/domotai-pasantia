@@ -6,17 +6,19 @@ RUTA = os.path.join(os.path.dirname(__file__), "..", "simulaciones", "ataques.js
 
 
 class TestSet(unittest.TestCase):
-    def test_carga_16_alertas_de_4_familias(self):
-        # 12 originales (3 por familia, etiquetas MITRE "ideales") + 2 de reconocimiento con las
-        # etiquetas que Wazuh pone de verdad a las reglas 5706/5701 (T1021.004, T1190), anadidas
-        # cuando la campana real mostro que el banco no reproducia los datos que llegan.
+    def test_carga_43_alertas_de_10_familias_y_3_descartes(self):
         alertas = sim.cargar_simulaciones(RUTA)
-        self.assertEqual(len(alertas), 16)
-        c = Counter(a["familia"] for a in alertas)
-        self.assertEqual(len(c), 4)
-        self.assertEqual(c["reconocimiento"], 5)
-        self.assertEqual(c["servicio_expuesto"], 5)     # +2 con las etiquetas reales de telnet (11/09)
-        self.assertTrue(all(v >= 3 for v in c.values()))
+        self.assertEqual(len(alertas), 43)
+        amenazas = [a for a in alertas if not a.get("clase", "").startswith(("fp_", "no_soportada"))]
+        c = Counter(a["familia"] for a in amenazas)
+        self.assertEqual(len(c), 10)
+        self.assertTrue(all(v >= 3 for v in c.values()))   # acceso_credenciales y explotacion_conocida: 3
+        self.assertEqual(c["reconocimiento"], 5); self.assertEqual(c["servicio_expuesto"], 5)
+
+    def test_las_de_host_llegan_sin_ip(self):
+        for a in sim.cargar_simulaciones(RUTA):
+            if a["familia"] in ("integridad_fichero", "malware", "abuso_de_cuenta"):
+                self.assertIsNone(a["origen_ip"])
 
     def test_los_casos_reales_llevan_la_etiqueta_de_wazuh_no_la_ideal(self):
         reales = {a["regla_id"]: a for a in sim.cargar_simulaciones(RUTA) if "-real-" in a["id_alerta"]}
@@ -27,13 +29,17 @@ class TestSet(unittest.TestCase):
         for rid, a in reales.items():
             self.assertIn(f"mapeo-{a['familia']}", a["esperado"])
 
-    def test_cada_alerta_espera_su_mapeo_y_tiene_campos_criticos(self):
+    def test_cada_alerta_espera_su_ficha_y_tiene_campos_criticos(self):
+        from mdr.explicacion.rag import FICHA_DESCARTE
         for a in sim.cargar_simulaciones(RUTA):
-            self.assertTrue(a["esperado"])
-            self.assertIn(f"mapeo-{a['familia']}", a["esperado"])   # verdad de referencia por familia
-            for campo in ("regla_id", "servicio", "origen_ip", "activo"):
-                self.assertTrue(a.get(campo))                       # RNF-07: sin campos vacios
-            self.assertIsInstance(a.get("mitre"), list)            # puede estar vacia: la 5602 real llega sin etiqueta
+            clase = a.get("clase", "vp_intento_acceso")
+            if clase in FICHA_DESCARTE:
+                self.assertEqual(a["esperado"], [FICHA_DESCARTE[clase]])
+            else:
+                self.assertIn(f"mapeo-{a['familia']}", a["esperado"])
+            for campo in ("regla_id", "servicio", "activo"):
+                self.assertTrue(a.get(campo))
+            self.assertIsInstance(a.get("mitre"), list)
 
 
 class TestRecuperacion(unittest.TestCase):
