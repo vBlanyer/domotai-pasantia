@@ -66,7 +66,8 @@ function Caso({ e, regs, ahora, bloqueos, compromisos, onVerDecisiones, onVerRed
   const ipEjemplo = regs.find((d) => claveIncidenteDe(d.origen_ip) === e.clave && d.origen_ip)?.origen_ip
   const max = Math.max(1, ...e.objetivos.map((o) => o.n))
   const estado = ESTADO_CASO[e.caso.estado] ?? ESTADO_CASO.nuevo
-  const comp = comprometidosDeIncidente(e.clave, compromisos)
+  const comp = comprometidosDeIncidente(e.clave, compromisos,
+    new Set(regs.filter((d) => claveIncidenteDe(d.origen_ip) === e.clave && d.origen_ip).map((d) => d.origen_ip as string)))
   return (
     <section aria-label="Incidente" className="inspector overflow-hidden rounded-lg border border-border bg-card text-sm">
       <div className="border-b border-border px-4 py-3">

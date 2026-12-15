@@ -53,6 +53,12 @@ describe("comprometidosDeIncidente (D9)", () => {
     expect(comprometidosDeIncidente("inc:10.200.0", [otro]).atacados[0].senal.id_decision).toBe("v2")
   })
 
+  it("con las IPs que atacaron en el incidente, un equipo del mismo /24 que no atacó no es el origen", () => {
+    const auditor = comp({ activo: "auditor", ip: "10.100.0.20", disparadores: [{ id_decision: "z", origen_ip: "198.51.100.9" }] })
+    expect(comprometidosDeIncidente("inc:10.100.0", [auditor], new Set(["10.100.0.10"])).origen).toEqual([])
+    expect(comprometidosDeIncidente("inc:10.100.0", [auditor], new Set(["10.100.0.20"])).origen.map((c) => c.activo)).toEqual(["auditor"])
+  })
+
   it("sin datos (lista vacía o no es lista) no hay nada", () => {
     expect(comprometidosDeIncidente("inc:198.51.100", [])).toEqual({ origen: [], atacados: [] })
     expect(comprometidosDeIncidente("inc:198.51.100", undefined)).toEqual({ origen: [], atacados: [] })

@@ -379,10 +379,12 @@ type SenalCompromiso = NonNullable<CompromisoActivo["disparadores"]>[number]
 // /api/compromisos. `origen`: el bloque es el de un equipo interno comprometido (ataque lateral: el que
 // ataca es él). `atacados`: equipos a los que una señal DE ESTE bloque dejó comprometidos, con la señal más
 // reciente del bloque. Los cerrados (`normal`) no cuentan; un equipo que es origen no se repite como atacado.
-export function comprometidosDeIncidente(clave: string, compromisos: CompromisoActivo[] | null | undefined):
+// Con `ipsOrigen` (las IPs que atacaron en el incidente), el origen tiene que ser una de ellas: un /24 interno
+// puede tener varios equipos y solo cuenta el que atacó.
+export function comprometidosDeIncidente(clave: string, compromisos: CompromisoActivo[] | null | undefined, ipsOrigen?: Set<string>):
   { origen: CompromisoActivo[]; atacados: { compromiso: CompromisoActivo; senal: SenalCompromiso }[] } {
   const abiertos = (Array.isArray(compromisos) ? compromisos : []).filter((c) => c && c.estado && c.estado !== "normal")
-  const origen = abiertos.filter((c) => !!c.ip && claveIncidenteDe(c.ip) === clave)
+  const origen = abiertos.filter((c) => !!c.ip && claveIncidenteDe(c.ip) === clave && (!ipsOrigen || ipsOrigen.has(c.ip)))
   const atacados: { compromiso: CompromisoActivo; senal: SenalCompromiso }[] = []
   for (const c of abiertos) {
     if (origen.includes(c)) continue
