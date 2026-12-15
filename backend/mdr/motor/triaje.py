@@ -52,7 +52,9 @@ def procesar(alerta, hallazgos, perfil_dict, perfil_nombre, catalogo, id_decisio
     reg_corr = registro_correspondencia if registro_correspondencia is not None else correspondencia.registro()
     recomendacion = correspondencia.recomendar(alerta.get("familia"), alerta.get("servicio"),
                                                clas["clase"], reg_corr)
-    aviso_comp = analisis.aviso_compromiso(ctx, clas["clase"], filtro.get("accion_final"))
+    aviso_comp = analisis.aviso_compromiso(ctx, clas["clase"], filtro.get("accion_final"),
+                                           prioridad=clas["prioridad"],
+                                           prioridad_sin_compromiso=clas.get("prioridad_sin_compromiso"))
     # Medida lógica 2 (post-explotación): si el activo está marcado como comprometido, el aviso
     # (compromiso_contexto) sugiere al analista valorar AISLAR_NODO. Solo guía: no retiene ni relaja
     # la contención (no-objetivo del diseño del 25/11; D1 del plan de compromisos).

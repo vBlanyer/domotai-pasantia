@@ -38,6 +38,12 @@ capítulo de resultados, y `evaluacion/resultados/`).
   `documentacion/05-fase5-implementacion-del-prototipo/observaciones-revision-15-11.md`, junto a su plan.
 
 ### Corregido
+- **«Prioridad +1» solo cuando la prioridad subió de verdad.** El aviso de un origen comprometido decía
+  «prioridad elevada +1» aunque la prioridad ya estuviera en el máximo (4), que es lo habitual en las
+  familias graves, y también en las tarjetas de Aprobaciones decididas antes de marcar el equipo, cuya
+  prioridad no se recalculó. Ahora dice «prioridad subida de 3 a 4», «prioridad ya en el máximo (4)» o
+  «marcado después de esta decisión: su prioridad no se recalculó», y la insignia «prioridad +1» solo
+  aparece en el primer caso. La decisión y las cifras canónicas no cambian.
 - **Un equipo cerrado vuelve a marcarse aunque su tarjeta vieja siga en la cola.** Si el compromiso se cerraba
   (falso positivo, reconstruido) o se remediaba con la tarjeta que lo abrió aún pendiente, la señal nueva se
   sumaba a esa tarjeta como «sigue atacando» y el equipo se quedaba en normal, también tras reiniciar el

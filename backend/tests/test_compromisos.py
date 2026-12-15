@@ -284,6 +284,42 @@ class TestMedidasLogicasMotorYStream(unittest.TestCase):
             self.assertEqual(res["incidentes"], 2)
 
 
+class TestPrioridadElevadaHonesta(unittest.TestCase):
+    """«prioridad elevada +1» solo cuando el número subió de verdad: no si ya estaba en el máximo, ni en una
+    tarjeta decidida antes de marcar el equipo (Aprobaciones recalcula el aviso al mostrarla)."""
+    MAPA = {"middleware": {"activo": "middleware", "ip": "10.20.0.20", "estado": "posiblemente_comprometido",
+                           "desde": "2026-12-14T10:00:00Z"}}
+    ALERTA = {"id_alerta": "a1", "timestamp": "2026-12-14T10:10:00Z", "regla_id": "5763", "servicio": "ssh",
+              "familia": "acceso_credenciales", "origen_ip": "10.20.0.20", "mitre": ["T1110"]}
+
+    def _decidir(self, activo):
+        alerta = {**self.ALERTA, "activo": activo}
+        return triaje.procesar(alerta, HALLAZGOS, {**PERFIL, "activos_comprometidos": self.MAPA}, "t", CATALOGO,
+                               "T-1", alerta["timestamp"])
+
+    def test_sube_de_3_a_4_y_lo_dice(self):
+        d = self._decidir("middleware")                     # criticidad media: base 3
+        self.assertEqual(d["prioridad"], 4)
+        self.assertTrue(d["compromiso_contexto"]["prioridad_elevada"])
+        self.assertIn("prioridad subida de 3 a 4", d["compromiso_contexto"]["texto"])
+
+    def test_en_el_maximo_no_dice_que_sube(self):
+        d = self._decidir("core-db")                        # criticidad crítica: ya en 4 sin compromiso
+        self.assertEqual(d["prioridad"], 4)
+        self.assertFalse(d["compromiso_contexto"]["prioridad_elevada"])
+        self.assertNotIn("+1", d["compromiso_contexto"]["texto"])
+        self.assertIn("prioridad ya en el máximo (4)", d["compromiso_contexto"]["texto"])
+
+    def test_la_tarjeta_decidida_antes_de_marcar_no_dice_que_subio(self):
+        # decidida sin compromiso (sin compromiso_contexto); el equipo se marca después
+        dec = {"clase": "vp_intento_acceso", "prioridad": 3, "accion_final": "BLOQUEAR_IP"}
+        alerta = {**self.ALERTA, "activo": "middleware"}
+        ctx = tablero._compromiso_para_pendiente(dec, alerta, PERFIL, self.MAPA)
+        self.assertFalse(ctx["prioridad_elevada"])
+        self.assertNotIn("+1", ctx["texto"])
+        self.assertIn("marcado después de esta decisión", ctx["texto"])
+
+
 class TestQuienSeMarcaYQuienSeDesmarca(unittest.TestCase):
     """D2 (reclasificar como FP desmarca; rechazar no) y D3 (lateral solo desde activos internos)."""
 

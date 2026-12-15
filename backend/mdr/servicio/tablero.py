@@ -1900,6 +1900,7 @@ def _compromiso_para_pendiente(dec, alerta, perfil, compromisos_mapa):
         {"activo_comprometido": ac, "origen_comprometido": oc},
         dec.get("clase") or "",
         dec.get("accion_final"),
+        decidida_antes=True,   # la decisión no vio el compromiso: su prioridad no lo incluye
     )
 
 

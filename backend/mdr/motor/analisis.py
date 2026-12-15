@@ -117,19 +117,28 @@ def _hora_corta(ts):
     return (dt.astimezone() if dt.tzinfo else dt).strftime("%H:%M")
 
 
-def aviso_compromiso(contexto, clase, accion_final=None):
+def aviso_compromiso(contexto, clase, accion_final=None, prioridad=None, prioridad_sin_compromiso=None,
+                     decidida_antes=False):
     """Contexto operativo cuando el equipo destino o el equipo origen ya está comprometido o en vigilancia.
     Se adjunta a la decisión y a la tarjeta de Aprobaciones para guiar al analista (p. ej. valorar AISLAR_NODO);
-    guía, no retiene: la acción y la retención las decide el filtro del perfil como siempre."""
+    guía, no retiene: la acción y la retención las decide el filtro del perfil como siempre.
+
+    De la prioridad solo afirma lo que pasó: `prioridad_elevada` es que el origen comprometido la subió
+    (`prioridad` > `prioridad_sin_compromiso`, los dos de `clasificar`). Si ya estaba en el máximo lo dice
+    así, y con `decidida_antes` (tarjeta decidida antes de marcar el equipo, el aviso se calcula al mostrarla)
+    dice que no se recalculó. Sin esos datos no habla de la prioridad."""
     activo_comp = (contexto or {}).get("activo_comprometido")
     origen_comp = (contexto or {}).get("origen_comprometido")
     if not activo_comp and not origen_comp:
         return None
     suspendida = bool((contexto or {}).get("origen_legitimo_suspendido"))
-    prioridad_elevada = bool(
+    origen_amenaza = bool(
         origen_comp and origen_comp.get("estado") in _ESTADOS_COMPROMISO_ACTIVO
         and clase not in CLASES_SIN_AMENAZA
     )
+    calculada = (not decidida_antes and isinstance(prioridad, int)
+                 and isinstance(prioridad_sin_compromiso, int))
+    prioridad_elevada = origen_amenaza and calculada and prioridad > prioridad_sin_compromiso
     sugerir_aislar = bool(
         activo_comp and activo_comp.get("estado") in _ESTADOS_COMPROMISO_ACTIVO
         and accion_final != "AISLAR_NODO"
@@ -154,8 +163,12 @@ def aviso_compromiso(contexto, clase, accion_final=None):
         msg = f"El host origen {origen_comp.get('activo')} figura en estado {est.replace('_', ' ')}"
         if suspendida:
             msg += " (confianza de origen legítimo suspendida temporalmente)"
-        if prioridad_elevada:
-            msg += " · prioridad elevada +1"
+        if origen_amenaza and decidida_antes:
+            msg += " · marcado después de esta decisión: su prioridad no se recalculó"
+        elif prioridad_elevada:
+            msg += f" · prioridad subida de {prioridad_sin_compromiso} a {prioridad}"
+        elif origen_amenaza and calculada:
+            msg += f" · prioridad ya en el máximo ({prioridad})"
         partes.append(msg)
     return {
         "activo": activo_comp.get("activo") if activo_comp else None,
@@ -236,10 +249,15 @@ def clasificar(alerta, contexto, registro=None):
     # Medida lógica 1: si el host ORIGEN figura como posiblemente comprometido / en investigación,
     # cualquier alerta de amenaza emitida por él hacia otro equipo sube +1 de prioridad (hasta P4).
     origen_comp = contexto.get("origen_comprometido")
+    # La de antes se guarda para que el aviso diga si subió de verdad (en el máximo no sube).
+    sin_compromiso = None
     if (isinstance(origen_comp, dict) and origen_comp.get("estado") in _ESTADOS_COMPROMISO_ACTIVO
             and clase not in CLASES_SIN_AMENAZA):
+        sin_compromiso = prioridad
         prioridad = min(4, prioridad + 1)
     salida = {"clase": clase, "prioridad": prioridad, "confianza": confianza}
+    if sin_compromiso is not None:
+        salida["prioridad_sin_compromiso"] = sin_compromiso
     if ruta is not None:
         salida["ruta"] = ruta
     return salida
