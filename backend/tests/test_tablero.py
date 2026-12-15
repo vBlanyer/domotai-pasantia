@@ -2182,6 +2182,27 @@ class TestRegresionValidacion(unittest.TestCase):
         self.assertEqual(vista.get("prioridad"), 4)
         self.assertEqual(vista.get("severidad"), 4)
 
+    def test_lector_web_fijar_contexto_lleva_lateral_a_la_tarjeta(self):
+        estado = tablero.EstadoTablero()
+        lector = tablero.LectorWeb(estado, timeout=2)
+        lateral = {"origen": "taquilla", "origen_ip": "10.200.0.10", "atacado": "web-banking",
+                   "accion_original": "BLOQUEAR_IP", "aislable": True}
+        dec = {"id_decision": "BCO-3", "clase": "vp_intento_acceso", "prioridad": 3,
+               "accion_final": "AISLAR_NODO", "lateral": lateral}
+        lector.fijar_contexto(dec, {"origen_ip": "10.200.0.10", "activo": "web-banking"})
+        vista = {}
+        hilo = threading.Thread(target=lambda: lector("Elige [1-4]: "))
+        hilo.start()
+        for _ in range(50):
+            pends = estado.pendientes()
+            if pends:
+                vista.update(pends[0])
+                estado.resolver(pends[0]["id"], "2", operador="ana")
+                break
+            time.sleep(0.01)
+        hilo.join(timeout=2)
+        self.assertEqual(vista.get("lateral"), lateral)
+
     def test_memoria_olvidar_origen_y_conectividad_sin_nodo_alcanzable(self):
         from mdr.servicio import stream, conectividad_web
         mem = stream.MemoriaDecisiones()

@@ -29,9 +29,17 @@ const MENSAJE: Record<Exclude<Estado, "listo">, string> = {
   hecho: "Aplicado. Sale de la cola en el próximo refresco.",
 }
 
+const ALTERNATIVAS: Record<string, string> = {
+  "solo bloquear su ip": "Solo bloquear su IP",
+  "solo cortar su conexión": "Solo cortar su conexión",
+}
+
 // Botón a partir de una opción del menú: veredicto (aprobar/rechazar/reclasificar) o una clase.
 function boton(op: Opcion): { etiqueta: string; variante: "default" | "destructive" | "outline" } {
   const base = op.etiqueta.split("—")[0].trim().toLowerCase()
+  // alternativa lateral (D8): «solo bloquear su IP — en <atacado>» / «solo cortar su conexión — en <atacado>»
+  const alt = ALTERNATIVAS[base]
+  if (alt) return { etiqueta: `${alt} en ${op.etiqueta.split("— en ")[1]?.trim() ?? "la víctima"}`, variante: "outline" }
   if (base === "aprobar") return { etiqueta: "Aprobar", variante: "default" }
   if (base === "rechazar") return { etiqueta: "Rechazar", variante: "destructive" }
   if (base === "reclasificar") return { etiqueta: "Reclasificar", variante: "outline" }
@@ -238,6 +246,18 @@ function Inspector({ p, edadMs, estado, trazas, nota, onNota, onPulsar, onUbicac
             {p.compromiso.sugerir_aislar && <span className="rounded bg-card px-1.5 py-0.5 font-medium text-foreground">valorar AISLAR_NODO además de {p.accion_final ?? "la contención"}</span>}
           </div>
         </div>
+      )}
+
+      {p.lateral && (
+        <Seccion titulo="Por qué es lateral">
+          <div className="text-sm">
+            <b className="font-semibold">{p.lateral.origen}</b>{p.lateral.origen_ip && ` (${p.lateral.origen_ip})`}, equipo interno, atacó a {p.lateral.atacado}.
+            {" "}Un equipo interno que ataca a otro está probablemente comprometido: aislarlo frena el ataque en su origen.
+          </div>
+          {p.lateral.aislable
+            ? <div className="mt-1 text-xs text-muted-foreground"><span className="font-medium">Si apruebas:</span> se aísla {p.lateral.origen}{p.lateral.ejecutor && ` en ${p.lateral.ejecutor}`} (deja pasar solo al MDR).</div>
+            : <div className="mt-1 text-xs text-aviso"><span className="font-medium">No se puede aislar:</span> {p.lateral.motivo_no_aislable ?? "el filtro lo impide"}. La tarjeta propone lo de siempre.</div>}
+        </Seccion>
       )}
 
       {!clasificando && (

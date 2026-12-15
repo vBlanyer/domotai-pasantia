@@ -394,6 +394,7 @@ class LectorWeb:
             "tecnica_mitre": est.get("tecnica_mitre") or al.get("mitre") or [],
             "motivo": imp.get("motivo"),
             "cascada": imp.get("activos_afectados_en_cascada") or [],
+            "lateral": dec.get("lateral"),
             "activo": al.get("activo"),
             "origen_ip": origen_ip,
             "sla_seg": _SLA_SEG,

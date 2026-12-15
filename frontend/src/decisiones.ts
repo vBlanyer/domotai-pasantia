@@ -82,6 +82,8 @@ const EJECUCION: Record<EstadoContencion, { estado: Paso["estado"]; texto: strin
   sin_accion: { estado: "neutro", texto: "sin acción" },
 }
 
+const ELEGIDA: Record<string, string> = { AISLAR_NODO: "aislarlo", BLOQUEAR_IP: "bloquear su IP", MATAR_CONEXION: "cortar su conexión" }
+
 export function pasosDe(d: Decision, det: Detalle | null): Paso[] {
   const ev = (det?.justificacion_estructurada?.evidencia ?? {}) as Record<string, unknown>
   const mitre = det?.justificacion_estructurada?.tecnica_mitre ?? d.tecnica_mitre ?? []
@@ -99,6 +101,13 @@ export function pasosDe(d: Decision, det: Detalle | null): Paso[] {
   const ej = EJECUCION[estadoC] ?? EJECUCION.sin_accion
   // equipo comprometido: con D1 la contención no se retiene, así que el aviso tiene que verse aquí
   const avisoCompromiso = (det as { compromiso_contexto?: { texto?: string } | null } | null)?.compromiso_contexto?.texto
+  // respuesta lateral (D8): el motor propuso aislar al origen interno; qué eligió el analista
+  const lat = d.lateral ?? (det as { lateral?: Decision["lateral"] } | null)?.lateral
+  const elegida = d.accion_elegida ?? (det as { accion_elegida?: string | null } | null)?.accion_elegida
+  const fraseLateral = lat
+    ? `; propuso aislar el origen interno ${lat.origen}`
+      + (elegida ? `; el analista eligió ${ELEGIDA[elegida] ?? elegida}` : "")
+    : ""
   return [
     { titulo: "Alerta del SIEM", estado: "ok", etiqueta: regla != null ? `regla ${regla}` : undefined,
       texto: `${origen ? `de ${origen} ` : ""}contra ${activo ?? "—"}${mitre.length ? ` · ATT&CK ${mitre.join(", ")}` : ""}` },
@@ -111,7 +120,7 @@ export function pasosDe(d: Decision, det: Detalle | null): Paso[] {
         + (det?.cadena ? ` · forma parte de una cadena del mismo origen: ${recorridoCadena(det.cadena)}` : "") },
     { titulo: "Propuesta del motor", estado: cascada.length ? "aviso" : propuesta ? "ok" : "neutro",
       texto: `${propuesta ?? "ninguna acción"}${det?.impacto_determinado?.nivel ? ` · impacto ${det.impacto_determinado.nivel}` : ""}`
-        + (cascada.length ? ` · tumba en cascada: ${cascada.join(", ")}` : "") },
+        + (cascada.length ? ` · tumba en cascada: ${cascada.join(", ")}` : "") + fraseLateral.replace(/^; /, " · ") },
     { titulo: "Política del cliente", estado: filtro === "veta" && !final ? "critico" : filtro === "veta" || filtro === "degrada" ? "aviso" : filtro === "permite" ? "ok" : "neutro",
       etiqueta: filtro ?? undefined,
       texto: filtroLegible({ resultado_filtro: filtro, accion_final: final, requiere_humano: humano, veredicto_humano: veredicto }) ?? "sin acción que filtrar" },

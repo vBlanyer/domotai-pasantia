@@ -475,3 +475,42 @@ describe("Aprobaciones — bandeja e inspector", () => {
     expect(screen.getByText(/Página 1 de 2/)).toBeInTheDocument()
   })
 })
+
+describe("Aprobaciones: respuesta lateral", () => {
+  const MENU4 = MENU + "\n  4) solo bloquear su IP — en web-banking"
+  const LAT = { origen: "taquilla", origen_ip: "10.200.0.10", atacado: "web-banking", accion_original: "BLOQUEAR_IP",
+    params_original: { ip: "10.200.0.10" }, nodo_original: "web-banking", aislable: true, motivo_no_aislable: null, ejecutor: "fw-core" }
+  const lateral = (over = {}, menu = MENU4) => tarjeta({ lineas: [INCID, "Acción sugerida: AISLAR_NODO", menu], activo: "web-banking",
+    accion_final: "AISLAR_NODO", origen_ip: "10.200.0.10", lateral: { ...LAT, ...over } })
+  beforeEach(() => { h.aprobar.mockReset(); h.watch = [] })
+
+  it("muestra «Por qué es lateral» y el botón de la alternativa", () => {
+    h.aprobar.mockResolvedValue("ok")
+    h.pendientes = [lateral()]
+    render(vista())
+    expect(screen.getByText("Por qué es lateral")).toBeInTheDocument()
+    expect(screen.getAllByText(/taquilla/).length).toBeGreaterThan(0)
+    fireEvent.click(boton("Solo bloquear su IP en web-banking"))
+    expect(h.aprobar).toHaveBeenCalledWith("7", "4", 0)
+  })
+
+  it("sin lateral no hay bloque ni botón extra", () => {
+    h.pendientes = [tarjeta()]
+    render(vista())
+    expect(screen.queryByText("Por qué es lateral")).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /Solo / })).not.toBeInTheDocument()
+  })
+
+  it("aislable falso explica por qué no se puede aislar", () => {
+    h.pendientes = [lateral({ aislable: false, motivo_no_aislable: "taquilla es el único acceso del MDR" }, MENU)]
+    render(vista())
+    expect(screen.getByText(/taquilla es el único acceso del MDR/)).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /Solo / })).not.toBeInTheDocument()
+  })
+
+  it("MATAR_CONEXION da «Solo cortar su conexión»", () => {
+    h.pendientes = [lateral({ accion_original: "MATAR_CONEXION" }, MENU + "\n  4) solo cortar su conexión — en web-banking")]
+    render(vista())
+    expect(boton("Solo cortar su conexión en web-banking")).toBeInTheDocument()
+  })
+})

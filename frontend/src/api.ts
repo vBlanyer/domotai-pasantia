@@ -47,7 +47,18 @@ export const CausaSchema = z.object({
   dispositivo: z.string().nullable().optional(),          // en el resumen: dónde falló (activo o salto)
 }).passthrough()
 export type CausaFallo = z.infer<typeof CausaSchema>
+// Respuesta lateral (D8): un equipo interno ataca a otro; el motor propone aislar al origen.
+export const LateralSchema = z.object({
+  origen: z.string(), atacado: z.string(),
+  origen_ip: z.string().nullable().optional(), accion_original: z.string().nullable().optional(),
+  params_original: z.record(z.string(), z.unknown()).nullable().optional(),
+  nodo_original: z.string().nullable().optional(), aislable: z.boolean().nullable().optional(),
+  motivo_no_aislable: z.string().nullable().optional(), ejecutor: z.string().nullable().optional(),
+})
+export type Lateral = z.infer<typeof LateralSchema>
 export const DecisionSchema = z.object({
+  lateral: LateralSchema.nullable().optional(),
+  accion_elegida: z.string().nullable().optional(),   // solo en decisiones laterales
   id_decision: z.string().nullable().optional(), timestamp: z.string().nullable().optional(),
   activo: z.string().nullable().optional(), clase: z.string().nullable().optional(),
   confianza: z.number().nullable().optional(), origen_ip: z.string().nullable().optional(),
@@ -289,6 +300,7 @@ export const PendienteSchema = z.object({
   // estado de compromiso activo (activo destino u origen ya comprometido/en vigilancia)
   compromiso: CompromisoContextoSchema.nullable().optional(),
   cadena: CadenaSchema.nullable().optional(),       // la cadena del origen, para el detalle
+  lateral: LateralSchema.nullable().optional(),     // ataque lateral: el motor propone aislar al origen interno
 })
 export const VerificacionSchema = z.object({
   ok: z.boolean(), roto_en: z.number().nullable().optional(), motivo: z.string().optional(),

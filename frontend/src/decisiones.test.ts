@@ -142,3 +142,16 @@ describe("«Decididas por mí»", () => {
     expect(FILTROS_DECISION.some((f) => f.id === "decididas_por_mi")).toBe(true)
   })
 })
+
+describe("pasosDe: respuesta lateral", () => {
+  const lateral = { origen: "taquilla", origen_ip: "10.200.0.10", atacado: "web-banking", accion_original: "BLOQUEAR_IP", aislable: true }
+  const frase = (x: Partial<Decision>) => pasosDe(d(x), null).map((p) => p.texto).join(" | ")
+  it("cuenta qué propuso el motor y qué eligió el analista", () => {
+    expect(frase({ lateral, accion_elegida: "BLOQUEAR_IP", accion_final: "AISLAR_NODO" }))
+      .toContain("propuso aislar el origen interno taquilla; el analista eligió bloquear su IP")
+  })
+  it("si aprobó el aislamiento lo dice, y sin lateral no hay frase", () => {
+    expect(frase({ lateral, accion_elegida: "AISLAR_NODO" })).toContain("el analista eligió aislarlo")
+    expect(frase({ accion_final: "BLOQUEAR_IP" })).not.toContain("origen interno")
+  })
+})
