@@ -8,6 +8,18 @@ capítulo de resultados, y `evaluacion/resultados/`).
 ## [Sin publicar]
 
 ### Cambiado
+- **Mejoras del RAG: recuperación por cupos anclados a la técnica y la familia, consulta agéntica limpia,
+  prompt del justificador corregido y corpus de las 10 familias.**
+  - **Recuperación:** cupos anclados a la técnica MITRE y a la familia de la alerta; la consulta agéntica
+    solo se formula si no hay ficha exacta y se limpia sin romper IP:puerto ni URLs.
+  - **Justificador:** prompt sin IP y con la regla y el contexto de compromiso (versión `llm-8`).
+  - **Corpus y asistente:** fichas de las 10 familias, D3FEND comprobadas, guía de post-explotación y
+    fichas de referencia en las respuestas del asistente de IA.
+  - **Medición** (banco de 43 alertas, mismas condiciones; ver `evaluacion/resultados/rag-agentico-modelos/`):
+    Hit@1 de 0,44 a 0,93, Hit@3 de 0,65 a 1,00 y MRR de 0,56 a 0,97 con la consulta fija; con Pepo, las
+    justificaciones que caen a la plantilla pasan de 5 a 1 de 43 y el término de la regla de 0,12 a 1,00.
+  - **Evaluación:** la decisión no cambia; las cifras canónicas (P 0,931 · R 0,667 · F1 0,777 · FP 0,038,
+    n=417) no se mueven.
 - **Identificadores de decisión estructurados: `BCO-20261123-0042`** (prefijo del cliente, día en UTC y
   orden en ese día), en lugar de `s23`.
   - **No se repiten** entre ficheros de traza ni entre instalaciones, y dicen de qué cliente y de qué día

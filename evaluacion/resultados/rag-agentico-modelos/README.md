@@ -36,3 +36,32 @@ para comparar modelos entre sí, no para fijar una cifra del producto.
 2. `python3 -m evaluacion.simular_ataques_rag --con-sintesis --salida-dir <carpeta temporal>`
 3. Copiar el informe aquí como `AAAA-MM-DD-<modelo>.md`, añadir su fila a esta tabla y a la
    tabla `tab:modelos` del informe (`documentacion/report/ip6_resultados.tex`).
+
+## Antes y después de las mejoras del RAG (15/12/2026)
+
+Mismo banco (43 alertas de 10 familias, `evaluacion/simulaciones/ataques.jsonl`), mismo *embedder*
+(`bge-m3`) y mismas condiciones; solo cambia el código de recuperación, el prompt y el corpus
+(cupos anclados a la técnica y la familia, consulta agéntica limpia, prompt del justificador, fichas
+de las 10 familias). Ficheros: `2026-12-15-antes-{fija,pepo}.md` y `2026-12-15-despues-{fija,pepo}.md`.
+La «fija» se midió con un generador inalcanzable a propósito, así que su columna agéntica es igual a la fija.
+
+| Métrica | Antes (fija) | Después (fija) | Antes (Pepo, agéntica) | Después (Pepo, agéntica) |
+|---|---|---|---|---|
+| Hit Rate@1 | 0,44 | 0,93 | 0,42 | 0,93 |
+| Hit Rate@3 | 0,65 | 1,00 | 0,67 | 1,00 |
+| Hit Rate@5 | 0,70 | 1,00 | 0,67 | 1,00 |
+| MRR | 0,56 | 0,97 | 0,54 | 0,97 |
+
+Con Pepo (`soresu-llm`, plazo de 120 s), la síntesis:
+
+| Síntesis | Antes | Después |
+|---|---|---|
+| Tasa de anclaje | 1,00 | 1,00 |
+| Tasa de término (regla de Wazuh citada) | 0,12 | 1,00 |
+| Cayeron a la plantilla | 5 de 43 | 1 de 43 |
+| Escritas por el modelo | 38 de 43 | 42 de 43 |
+| Llamadas al modelo | 129 | 45 |
+
+Hit Rate@3 por familia (consulta fija): antes, `abuso_de_cuenta`, `exfiltracion` y `malware` daban
+0 de 4; después, las diez familias dan el 100 % (4 de 4 o 5 de 5). La decisión del motor no cambia: las
+cifras canónicas de la campaña (n=417) siguen intactas.
