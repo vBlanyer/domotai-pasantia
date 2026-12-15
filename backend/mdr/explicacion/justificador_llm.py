@@ -6,10 +6,10 @@ from mdr.motor import postura as postura_mod
 from mdr.explicacion import rag
 
 # Sube con cada cambio que altere el texto generado: el enunciado, la invocacion o el modelo.
-VERSION_JUSTIFICADOR = "llm-6"
+VERSION_JUSTIFICADOR = "llm-8"
 # Modo estructurado (salida JSON restringida por esquema): texto distinto, version propia. Las
-# campanas llm-6 se reproducen sin la bandera.
-VERSION_ESTRUCTURADA = "llm-7e"
+# campanas llm-8 se reproducen sin la bandera (las llm-6 y llm-7e usaron el prompt anterior).
+VERSION_ESTRUCTURADA = "llm-8e"
 _MAX_EXPLICACION = 700    # caracteres: holgura suficiente para cerrar la frase completa sin cortes a mitad de palabra
 
 _IP = re.compile(r'\b(?:\d{1,3}\.){3}\d{1,3}\b')

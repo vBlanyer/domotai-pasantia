@@ -175,7 +175,7 @@ class TestVersionJustificador(unittest.TestCase):
     def test_llm_reporta_version_con_modelo(self):
         gen = lambda p: "Fuerza bruta SSH desde 192.168.1.10 contra objetivo-vuln (regla 5760)."
         r = jl.justificar_llm(ALERTA, CTX_EXP, "vp_intento_acceso", gen)
-        self.assertTrue(r["version_justificador"].startswith("llm-6"))
+        self.assertTrue(r["version_justificador"].startswith("llm-8"))
         self.assertIn("llama-3.2-1b-q4.gguf", r["version_justificador"])
 
     def test_degradacion_reporta_plantilla(self):
@@ -189,7 +189,7 @@ class TestVersionJustificador(unittest.TestCase):
         fn = jl.justificar_fn_rag(gen, recuperar_fn)
         r = fn(ALERTA, CTX_EXP, "vp_intento_acceso")
         self.assertIn("texto", r)
-        self.assertTrue(r["version_justificador"].startswith("llm-6"))
+        self.assertTrue(r["version_justificador"].startswith("llm-8"))
         self.assertEqual(r["pasajes_usados"], ["regla-5760"])
 
 
@@ -480,7 +480,7 @@ class TestJustificacionEstructurada(unittest.TestCase):
         self.assertEqual(r["pasajes_usados"], ["T1110"])
 
     def test_sin_bandera_el_modo_libre_no_cambia(self):
-        # Las campañas llm-6 se reproducen igual: el generador se llama sin esquema.
+        # Las campañas llm-8 se reproducen igual: el generador se llama sin esquema.
         llamadas = []
         gen = lambda p: (llamadas.append(p), "Fuerza bruta desde 192.168.1.10 contra objetivo-vuln.")[1]
         r = jl.justificar_llm(ALERTA, CTX_EXP, "vp_intento_acceso", gen)
